@@ -23,7 +23,7 @@ The first milestone is deliberately small: **one AI-controlled player in one per
 | Initial game version | 1.21.11 | Listed as supported by Mineflayer and has a mature Java 21 toolchain |
 | Player body | Mineflayer | Connects as a real protocol player and supplies movement, physics, world, inventory, and interaction APIs |
 | Runtime for body | Node.js 24 LTS | Mature supported LTS line; Mineflayer documents Node.js 18+ |
-| Brain and learning | Python 3.12 + PyTorch CPU | Local neural-network experiments without requiring CUDA |
+| Brain and learning | Python 3.14 + PyTorch CPU | Local neural-network experiments without requiring CUDA |
 | Local bridge | TCP + JSON Lines on 127.0.0.1 | Small, debuggable protocol using built-in networking APIs |
 | Persistent experience | SQLite | One local database file; no separate database server |
 | Model checkpoints | PyTorch state dictionaries | Keep learned weights separate from recorded experiences |
