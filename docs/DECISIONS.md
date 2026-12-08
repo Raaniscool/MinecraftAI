@@ -190,3 +190,26 @@ This file records decisions that affect the experiment. Decisions may be superse
 - Do not secretly script shelter building, food gathering, or mob avoidance into the body.
 - Report untrained behavior separately from trained behavior.
 - Document reward definitions and compare results against a baseline.
+
+---
+
+## ADR-012: Pin Mineflayer and override the vulnerable transitive UUID dependency
+
+**Status:** Accepted provisionally for the first local prototype; revalidate on dependency updates.  
+**Decision:** Use exact Mineflayer version 4.39.0 and npm override `uuid` to 11.1.1 in the root project manifest.
+
+**Reasoning**
+- Mineflayer 4.39.0 installs and exposes `createBot` under the user's Node.js 24.20.0 runtime.
+- The dependency tree initially included UUID 8.3.2 through MSAL Node and UUID 10.0.0 through Yggdrasil; `npm audit` reported six moderate findings.
+- `npm audit fix --force` proposed replacing Mineflayer with 1.4.0, an unacceptable breaking downgrade.
+- A root npm override to UUID 11.1.1 caused both dependency paths to resolve to the patched version, changed the audit result to zero vulnerabilities, and passed CommonJS require smoke tests for Mineflayer, minecraft-protocol, prismarine-auth, @azure/msal-node, and yggdrasil.
+
+**Limitations**
+- Loading modules does not prove Microsoft sign-in, token refresh, or a live Minecraft session works.
+- This is a transitive dependency override. Retest authentication and inspect upstream dependency updates regularly.
+- Keep `package.json` and `package-lock.json` together in version control so installs reproduce the tested tree.
+
+**Consequences**
+- Do not run `npm audit fix --force`.
+- Do not remove the override without first checking whether upstream dependencies have fixed their UUID ranges.
+- Before Phase 1 is considered complete, perform a real local-server connection and player-action smoke test.
