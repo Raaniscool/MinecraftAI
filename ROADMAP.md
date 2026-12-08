@@ -1,0 +1,252 @@
+# MinecraftAI Roadmap
+
+This roadmap covers the first working prototype, then the research expansions that become possible after it works. Phases are intentionally substantial. Each phase must finish its own research, design, implementation, tests, results, and audit before the next phase is treated as active.
+
+## Phase 0 — Research and architecture
+
+**Objective:** Choose a practical, supportable architecture for a local, CPU-friendly Minecraft AI experiment.
+
+### Work areas
+- Compare player-body approaches: a genuine protocol client versus a server-side fake player.
+- Verify Minecraft version compatibility across the game server, Mineflayer, Java, Node.js, and Python.
+- Define a narrow local communication protocol between game adapter and brain.
+- Define the observation boundary and action primitives.
+- Design automatic persistent memory and model checkpointing.
+- Set resource limits and baseline metrics for the target computer.
+- Define what counts as memory, learning, and improvement.
+
+### Deliverables
+- `docs/PHASE_0_RESEARCH.md`
+- `docs/ARCHITECTURE.md`
+- `docs/DECISIONS.md`
+- A version matrix and a Phase 1 smoke-test plan.
+
+### Exit gate
+- Stack and initial Minecraft version are documented.
+- The body approach is justified against alternatives.
+- The message schemas and trust boundaries are written down.
+- Memory and model weights are explicitly separated.
+- Phase 1 can begin without unresolved foundational design questions.
+
+**Status:** Research documented; local version checks and final audit remain.
+
+---
+
+## Phase 1 — Player body and communication bridge
+
+**Objective:** Put one AI-controlled player into a local Minecraft Java world and control it from a separate Python process.
+
+### Build
+- A small Node.js Mineflayer adapter.
+- A local-only TCP server using JSON Lines.
+- A Python bridge client with schema validation and timeouts.
+- Start, stop, disconnect, and reconnect handling.
+- Basic movement, jump, look, attack/use, hotbar selection, and bounded action duration.
+- Minecraft lifecycle events: spawn, health change, death, respawn, disconnect.
+
+### Tests
+- Connect to the pinned Minecraft server version using normal Microsoft authentication.
+- Confirm that the player appears in-world and can be observed.
+- Move in each direction, look around, jump, and stop.
+- Verify action limits and that malformed messages are rejected.
+- Disconnect and reconnect without corrupting the world.
+- Confirm the same account/session is not required to run a second Minecraft client; use a viewer for observation during the bot session.
+
+### Exit gate
+One authenticated AI player reliably joins the local server, receives actions from Python, and emits lifecycle events.
+
+---
+
+## Phase 2 — Sensory system
+
+**Objective:** Give the brain a structured but bounded representation of what the player can perceive.
+
+### Build
+- A versioned observation schema.
+- Position, orientation, health, hunger, selected hotbar slot, and inventory.
+- A local block neighborhood and visible/nearby entity observations.
+- Relative coordinates and stable registry identifiers.
+- Event messages for inventory changes, block changes, damage, death, and respawn.
+- A strict observation boundary: no entire-world map, hidden entity list, recipe encyclopedia, or other privileged information.
+
+### Tests
+- Compare observations with what is actually visible in-game.
+- Check coordinate and orientation correctness.
+- Test unloaded chunks and dimension changes.
+- Confirm that entities or blocks outside the declared sensor boundary are not leaked.
+- Measure observation rate, payload size, and CPU cost.
+
+### Exit gate
+The observation stream is repeatable, versioned, bounded, and accurate enough to drive a policy.
+
+---
+
+## Phase 3 — Untrained exploration baseline
+
+**Objective:** Establish what an untrained agent does before trying to improve it.
+
+### Build
+- A small PyTorch policy network.
+- A compact action space built from primitive controls.
+- A stochastic/untrained policy mode.
+- A reproducible random-action baseline.
+- Metrics for movement, collisions, time alive, distance travelled, deaths, and action distribution.
+
+### Important distinction
+An untrained network or random policy does not automatically understand Minecraft. It is a baseline, not evidence of learning. It may wander, become stuck, or die quickly. We preserve those results rather than hardcoding survival behavior.
+
+### Tests
+- Run repeated trials with recorded seeds and configurations.
+- Check that identical saved configurations can reproduce comparable setup conditions.
+- Confirm that no hidden scripted survival rules are influencing the baseline.
+
+### Exit gate
+We can run, record, replay, and compare baseline behavior.
+
+---
+
+## Phase 4 — Persistent memory
+
+**Objective:** Save an agent's experiences automatically and restore them after a restart.
+
+### Build
+- Per-agent identity and configuration.
+- SQLite event log.
+- Experience/replay records containing observation, action, outcome, and next observation.
+- Memory schema versioning and migrations.
+- Periodic commits and clean shutdown handling.
+- Separate PyTorch checkpoints for learned weights and optimizer state.
+- Experiment metadata linking runs to their agent, world, seed, configuration, and checkpoint.
+
+### Memory categories
+- **Episodic:** ordered events and interaction experiences.
+- **Spatial:** places and environmental features that were actually discovered.
+- **Replay:** transitions that a learning algorithm may sample later.
+- **Model state:** neural weights and training state, stored separately from event memory.
+
+### Tests
+- Restart during and after a run.
+- Recover earlier events and checkpoints.
+- Detect incomplete or incompatible records.
+- Verify one agent cannot accidentally load another agent's data.
+
+### Exit gate
+Memory persists automatically and can be restored without silently mixing it with model training state.
+
+---
+
+## Phase 5 — Learning experiments
+
+**Objective:** Determine whether recorded experience can improve the agent's behavior.
+
+### Research and build
+- Compare suitable reinforcement-learning approaches for the chosen action space.
+- Define one explicit reward/objective per experiment.
+- Implement training from collected transitions.
+- Track training steps, reward curves, losses, evaluation metrics, and checkpoints.
+- Compare trained policies against the Phase 3 baseline.
+- Preserve a fixed evaluation set of world seeds/configurations.
+
+### Guardrails for valid conclusions
+- Memory storage alone is not learning.
+- A higher reward does not necessarily mean better survival or more interesting behavior.
+- Report the reward definition and all changes to it.
+- Compare against random and untrained baselines.
+- Keep evaluation runs separate from training runs where possible.
+
+### Exit gate
+At least one learning experiment is reproducible and demonstrates a measured change against the baseline, whether positive or negative.
+
+---
+
+## Phase 6 — First integrated prototype
+
+**Objective:** Combine the body, senses, policy, memory, and learning loop into one long-running experiment.
+
+### Build
+- A run manager to start and stop experiments.
+- Automatic event and experience recording.
+- Death and respawn continuity.
+- Checkpoint recovery.
+- Console monitoring first; a lightweight dashboard if performance allows.
+- Run summaries and replay tooling.
+
+### Acceptance criteria
+- One AI-controlled player runs in a normal survival world.
+- It chooses actions through the neural policy.
+- It can die and respawn without losing its agent identity.
+- Experiences are saved automatically.
+- The brain and memories survive a full restart.
+- Runs can be compared against baseline metrics.
+- No manual intervention is required during the defined autonomous test window.
+
+**Prototype complete:** when the above engineering criteria pass. The agent does not have to survive the first night.
+
+---
+
+## Phase 7 — Multiple independent agents
+
+**Objective:** Run several agents in one world while preserving individual identity and learning state.
+
+### Research first
+- Compare multiple authenticated Mineflayer clients with server-side agent entities.
+- Investigate Fabric FakePlayer as a possible server-side alternative, including its behavioral differences from a true network client.
+- Measure CPU, memory, server tick rate, and observation throughput.
+- Establish a fair scheduling strategy so agents do not starve one another of compute.
+
+### Build
+- Multi-agent manager.
+- Independent memory stores and checkpoints.
+- Shared world observations only through each agent's permitted sensors.
+- Per-agent run statistics and comparison tools.
+
+### Exit gate
+Multiple agents can operate without data leakage between identities, and the system records each agent's independent experience.
+
+---
+
+## Phase 8 — Knowledge-sharing experiments
+
+**Objective:** Study whether agents benefit from selected knowledge transferred by other agents.
+
+### Experiments
+- No-sharing control group.
+- Shared event summaries.
+- Shared spatial discoveries.
+- Shared learned representations or policy initialization.
+- Measure transfer benefit and negative transfer.
+
+### Exit gate
+Knowledge transfer can be turned on/off per experiment and its effects can be measured against independent-agent controls.
+
+---
+
+## Phase 9 — Advanced architecture research
+
+**Objective:** Compare more ambitious models only after the initial system provides reliable data.
+
+### Candidate research areas
+- Recurrent networks for temporal context.
+- Attention-based policies.
+- Hierarchical action selection.
+- Learned world representations and world models.
+- Curiosity/novelty objectives.
+- Multi-agent learning.
+- Different memory retrieval strategies.
+
+### Exit gate
+Each architecture experiment has a hypothesis, baseline, controlled settings, results, and a documented conclusion. No architecture is adopted just because it is fashionable.
+
+---
+
+## Phase completion rule
+
+A phase is complete only after:
+1. Its research questions and alternatives are documented.
+2. Its requirements and interfaces are defined.
+3. Its implementation is present.
+4. Tests pass or failures are clearly documented.
+5. Results and limitations are recorded.
+6. A phase audit checks every acceptance criterion.
+
+A failed experiment is still a valid result when it is reproducible and honestly documented.
