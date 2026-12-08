@@ -254,9 +254,10 @@ Values reported by the user from the Windows PowerShell environment:
 
 These are local checks, not research assumptions:
 
-- [ ] Record `java -version`.
-- [ ] Record `node --version` and `npm --version`.
-- [ ] Record `python --version`.
+- [ ] Install/verify Java 21 JDK, then record `java -version` and `javac -version`.
+- [x] Record `node --version` — v24.20.0.
+- [ ] Record `npm --version`.
+- [x] Record `python --version` — Python 3.14.6.
 - [ ] Install/verify the pinned Minecraft 1.21.11 server.
 - [ ] Verify normal Microsoft authentication through Mineflayer.
 - [ ] Confirm the bot can join, appear in-world, and be viewed.
