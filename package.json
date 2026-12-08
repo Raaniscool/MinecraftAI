@@ -1,0 +1,31 @@
+{
+  "name": "minecraftai",
+  "version": "0.1.0",
+  "description": "MinecraftAI is an experimental local AI research project. The goal is to place a learning agent inside a normal Minecraft Java survival world, let it act through a player body, record its experiences automatically, and study whether its behavior improves across repeated sessions.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Raaniscool/MinecraftAI.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Raaniscool/MinecraftAI/issues"
+  },
+  "homepage": "https://github.com/Raaniscool/MinecraftAI#readme",
+  "private": "true",
+  "dependencies": {
+    "mineflayer": "4.39.0"
+  },
+  "overrides": {
+    "uuid": "11.1.1"
+  }
+}
