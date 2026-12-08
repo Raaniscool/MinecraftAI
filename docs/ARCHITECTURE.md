@@ -3,6 +3,8 @@
 **Architecture status:** Proposed for Phase 1 implementation.  
 **Scope:** One authenticated Minecraft Java player, one local server, one Python brain.
 
+**Initial local runtime target:** Node.js 24.20.0 and Python 3.14.6 (reported installed on the user's PC); Java 21 JDK is not yet available on PATH. PyTorch's current Windows documentation lists Python 3.10–3.14 as supported. Verify the CPU-only PyTorch installation inside a project virtual environment before pinning dependencies.
+
 ## 1. System boundary
 
 The system has four separate responsibilities:
