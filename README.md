@@ -91,6 +91,6 @@ The first prototype does **not** need to survive the first night, craft tools, o
 
 ## Current status
 
-**Phase 0: research and architecture — research and documentation drafted; local Java 21, Node.js 24.20.0, Python 3.14.6, and Git checks verified. CPU PyTorch 2.15.0+cpu and NumPy 2.5.5 installed and verified in the local Python 3.14.6 virtual environment; the import, matrix multiplication, and tensor-to-NumPy conversion tests passed. Minecraft server/client smoke tests remain before the Phase 0 audit.**
+**Phase 0: research and architecture — local Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 verified. Mineflayer 4.39.0 loads successfully; a UUID 11.1.1 npm override reduced `npm audit` to zero reported vulnerabilities, and the dependency modules load. Actual Minecraft server connection, authentication, and in-world action tests remain before the Phase 0 audit.**
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
