@@ -74,20 +74,20 @@ This file records decisions that affect the experiment. Decisions may be superse
 
 ---
 
-## ADR-005: Use Python 3.12 and CPU PyTorch
+## ADR-005: Use Python 3.14 and CPU PyTorch
 
 **Status:** Provisional  
-**Decision:** Target Python 3.12 with the official Windows CPU PyTorch build.
+**Decision:** Use the installed Python 3.14.6 with the official Windows CPU PyTorch build.
 
 **Reasoning**
-- The current PyTorch installation page requires Python 3.11 or later for the latest stable build.
+- The current PyTorch Windows installation documentation lists Python 3.10 through 3.14 as supported.
 - CPU installation is explicitly supported.
-- Python 3.12 provides a conservative supported runtime for the first experiments.
+- Python 3.14.6 is already installed on the user's machine, avoiding an unnecessary second Python installation.
 
 **Consequences**
 - No CUDA dependency in the first prototype.
 - Neural models stay small until hardware benchmarks justify more.
-- Pin PyTorch after the local install and compatibility test.
+- Verify the CPU wheel in the project's isolated virtual environment, then pin PyTorch after the local compatibility test.
 
 ---
 
