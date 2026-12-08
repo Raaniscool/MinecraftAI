@@ -213,3 +213,23 @@ This file records decisions that affect the experiment. Decisions may be superse
 - Do not run `npm audit fix --force`.
 - Do not remove the override without first checking whether upstream dependencies have fixed their UUID ranges.
 - Before Phase 1 is considered complete, perform a real local-server connection and player-action smoke test.
+
+---
+
+## ADR-013: Use a local authenticated vanilla 1.21.11 server for first connection tests
+
+**Status:** Accepted for Phase 0/1 smoke testing  
+**Decision:** Run the official Mojang Minecraft Java Edition 1.21.11 server JAR in a dedicated directory outside the Git repository. Bind it to loopback (`127.0.0.1`), keep `online-mode=true`, and do not configure router port forwarding.
+
+**Reasoning**
+- The project pins Mineflayer 4.39.0 and Java Edition 1.21.11 for the first protocol compatibility target.
+- A local dedicated server is more reproducible than relying on a single-player integrated server.
+- Loopback-only access keeps the experimental server local to the developer's PC.
+- Online authentication preserves the normal Microsoft account verification path required for a genuine authenticated player connection.
+
+**Consequences**
+- Server JAR, world saves, logs, and EULA files stay outside the repository.
+- Verify the downloaded JAR using its published SHA-256 before running it.
+- The user must read and personally accept the Minecraft EULA before changing `eula=false` to `eula=true`; acceptance is never automated.
+- The normal Minecraft client should disconnect before the same account is used for Mineflayer, then a viewer can be used to observe the bot.
+- The local server must be manually tested with the Java client before Mineflayer authentication is considered.
