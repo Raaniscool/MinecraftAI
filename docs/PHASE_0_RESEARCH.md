@@ -2,7 +2,7 @@
 
 **Research date:** 2026-12-07  
 **Project:** MinecraftAI  
-**Status:** Research draft completed; local environment verification and Phase 0 audit remain.
+**Status:** Research draft completed; Java, Node.js, Python, and repository checks have been confirmed on the user's Windows PC. PyTorch installation and Minecraft server/client smoke tests remain.
 
 ## Executive conclusion
 
@@ -247,17 +247,18 @@ No hardware performance claim is considered proven until we run a local benchmar
 Values reported by the user from the Windows PowerShell environment:
 - Node.js: v24.20.0 (satisfies Mineflayer's documented Node.js 18+ requirement).
 - Python: 3.14.6 (within the current PyTorch Windows documented range of 3.10–3.14).
-- Java: the `java` command is not recognized; install/locate a Java 21 JDK and confirm PATH before proceeding.
+- Java: Eclipse Temurin JDK 21.0.13.1 installed and verified (`java` and `javac` both resolve in a fresh PowerShell window).
 - Repository: cloned successfully; clean `main` branch.
 
 ## 11. Remaining Phase 0 verification checklist
 
 These are local checks, not research assumptions:
 
-- [ ] Install/verify Java 21 JDK, then record `java -version` and `javac -version`.
+- [x] Install/verify Java 21 JDK — Eclipse Temurin 21.0.13.1; `java -version` and `javac -version` verified.
 - [x] Record `node --version` — v24.20.0.
 - [ ] Record `npm --version`.
 - [x] Record `python --version` — Python 3.14.6.
+- [x] Confirm repository clone is synchronized and has a clean working tree.
 - [ ] Install/verify the pinned Minecraft 1.21.11 server.
 - [ ] Verify normal Microsoft authentication through Mineflayer.
 - [ ] Confirm the bot can join, appear in-world, and be viewed.
@@ -266,4 +267,4 @@ These are local checks, not research assumptions:
 - [ ] Measure baseline RAM and CPU usage.
 - [ ] Pin package versions and write the Phase 1 setup instructions.
 
-Phase 0 is ready for its final audit after these local checks. The Phase 1 implementation must not start by assuming these checks passed.
+PyTorch's official Windows page currently lists Python 3.10–3.14 as supported, and CPU-only installation is supported. Install/verify it in the project virtual environment before starting Phase 1. Phase 0 is ready for its final audit after the remaining local checks and a recorded compatibility decision. The Phase 1 implementation must not start by assuming the Minecraft connection smoke test passed.
