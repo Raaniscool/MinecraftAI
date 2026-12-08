@@ -88,9 +88,10 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/PHASE_0_RESEARCH.md` — research areas, evidence, and conclusions.
 - `docs/ARCHITECTURE.md` — component boundaries and protocol design.
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
+- `docs/LOCAL_SERVER_SETUP.md` — local, authenticated Minecraft 1.21.11 server setup and verification.
 
 ## Current status
 
-**Phase 0: research and architecture — local Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 verified. Mineflayer 4.39.0 loads successfully; a UUID 11.1.1 npm override reduced `npm audit` to zero reported vulnerabilities, and the dependency modules load. Actual Minecraft server connection, authentication, and in-world action tests remain before the Phase 0 audit.**
+**Phase 0: research and architecture — local Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 verified. Mineflayer 4.39.0 loads successfully; a UUID 11.1.1 npm override reduced `npm audit` to zero reported vulnerabilities, and the dependency modules load. Mineflayer 4.39.0 and its dependency modules were committed with package-lock; the local UUID 11.1.1 override is recorded and `npm audit` reports zero vulnerabilities. The local Java server has not yet been installed or connection-tested.**
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
