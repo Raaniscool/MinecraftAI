@@ -1,0 +1,52 @@
+# Local development
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+auth-cache/
+profiles/
+tokens/
+*.token
+
+# Local game data
+worlds/
+server/
+server.properties
+eula.txt
+*.jar
+*.log
+crash-reports/
+logs/
+
+# Runtime experiments and generated data
+data/
+runs/
+checkpoints/
+replay_buffer/
+*.db
+*.sqlite
+*.sqlite3
+*.pt
+*.pth
+*.ckpt
+*.npz
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
