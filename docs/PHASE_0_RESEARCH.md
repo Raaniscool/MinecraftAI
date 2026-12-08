@@ -276,7 +276,9 @@ These are local checks, not research assumptions:
 - [x] Install Mineflayer 4.39.0; `require('mineflayer')` exposes `createBot`.
 - [x] Apply npm override `uuid@11.1.1`; `npm audit` reports zero vulnerabilities.
 - [x] Require smoke test passed for `mineflayer`, `minecraft-protocol`, `prismarine-auth`, `@azure/msal-node`, and `yggdrasil`.
-- [ ] Install/verify the pinned Minecraft 1.21.11 server.
+- [x] Commit `package.json` and `package-lock.json` with Mineflayer 4.39.0 and UUID 11.1.1 override; user confirmed push to `main` and clean working tree.
+- [x] Confirm `npm audit` reports zero vulnerabilities after the UUID override.
+- [ ] Download and SHA-256 verify the official Mojang 1.21.11 server JAR; see `docs/LOCAL_SERVER_SETUP.md`.
 - [ ] Verify normal Microsoft authentication through Mineflayer.
 - [ ] Confirm the bot can join, appear in-world, and be viewed.
 - [ ] Verify one movement command and one interaction command.
@@ -284,4 +286,4 @@ These are local checks, not research assumptions:
 - [ ] Measure baseline RAM and CPU usage.
 - [ ] Pin package versions and write the Phase 1 setup instructions.
 
-PyTorch's official Windows page lists Python 3.10–3.14 as supported, and CPU-only installation is verified locally. Mineflayer 4.39.0 and its key dependency modules load after the UUID override, but this does not yet prove that Microsoft authentication or a live Minecraft connection works. The package override must be retained in `package.json` and `package-lock.json`, and rechecked after dependency updates. Phase 0 remains open until the server and live-client smoke tests pass.
+PyTorch's official Windows page lists Python 3.10–3.14 as supported, and CPU-only installation is verified locally. Mineflayer 4.39.0 and its key dependency modules load after the UUID override, but this does not yet prove that Microsoft authentication or a live Minecraft connection works. The package override is now committed in `package.json` and `package-lock.json`; recheck it after dependency updates. The user confirmed commit `4efc56e` was pushed and the working tree is clean. Phase 0 remains open until the server and live-client smoke tests pass.
