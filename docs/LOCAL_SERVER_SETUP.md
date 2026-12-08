@@ -115,10 +115,14 @@ The server's `online-mode=true` setting is intentional. Do not switch it off to 
 
 The same Microsoft account should not be used simultaneously by the normal client and the Mineflayer bot. After manually verifying the server, close the game client before the Mineflayer authentication test. We can use a viewer to observe the bot.
 
+## Current observed status (2026-12-07)
+
+The user downloaded the official 1.21.11 server JAR and the SHA-256 matched the expected value. The first launch unpacked the 1.21.11 server and dependencies, then stopped with the expected EULA message. The initial `server.properties` read warning is expected before the EULA is accepted and the server completes its first startup. The user has not yet reported accepting the EULA or reaching the ready state.
+
 ## Phase 0 / Phase 1 verification record
 
-- [ ] Server JAR downloaded from Mojang CDN.
-- [ ] SHA-256 verified.
+- [x] Server JAR downloaded from Mojang CDN.
+- [x] SHA-256 verified.
 - [ ] EULA reviewed and personally accepted if applicable.
 - [ ] Local-only bind confirmed (`127.0.0.1`).
 - [ ] Online authentication enabled.
