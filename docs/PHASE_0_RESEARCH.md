@@ -246,11 +246,22 @@ No hardware performance claim is considered proven until we run a local benchmar
 
 Values reported by the user from the Windows PowerShell environment:
 - Node.js: v24.20.0 (satisfies Mineflayer's documented Node.js 18+ requirement).
+- npm: 11.19.0.
 - Python: 3.14.6; project-local `.venv` created.
 - PyTorch: 2.15.0+cpu installed in `.venv`; import, CPU matrix multiplication, and tensor-to-NumPy conversion tests passed.
 - NumPy: 2.5.5 installed in `.venv`; import and tensor conversion passed without warnings.
 - Java: Eclipse Temurin JDK 21.0.13.1 installed and verified (`java` and `javac` both resolve in a fresh PowerShell window).
-- Repository: cloned successfully; clean `main` branch.
+- Repository: cloned successfully; the initial clone was clean and synchronized. Local Node/Python manifests are now being prepared for the first project commit.
+
+## 10A. Mineflayer and dependency audit results
+
+Reported from the user's Windows PowerShell environment:
+- Mineflayer: 4.39.0 installed exactly; `require('mineflayer')` succeeds and `createBot` is a function.
+- `npm ls`: `minecraft-protocol@1.68.0`, `prismarine-auth@3.1.1`, `@azure/msal-node@2.16.3`, and `yggdrasil@1.8.0`.
+- An npm override forces transitive `uuid` dependencies to 11.1.1. `npm ls uuid` showed both dependency paths resolved to 11.1.1.
+- `npm audit` reported zero vulnerabilities after the override.
+- A CommonJS load smoke test succeeded for Mineflayer, Minecraft Protocol, Prismarine Auth, MSAL Node, and Yggdrasil.
+- Limitation: module loading is not an end-to-end authentication or Minecraft connection test. The override is a transitive compatibility intervention and must be revisited when upstream packages update.
 
 ## 11. Remaining Phase 0 verification checklist
 
@@ -261,7 +272,10 @@ These are local checks, not research assumptions:
 - [x] Record `npm --version` — 11.19.0.
 - [x] Record `python --version` — Python 3.14.6.
 - [x] Confirm repository clone is synchronized and has a clean working tree.
-- [x] Install CPU PyTorch 2.15.0+cpu into project `.venv` (package installation succeeded; import/runtime smoke test pending).
+- [x] Install CPU PyTorch 2.15.0+cpu into project `.venv`; import, CPU matrix multiplication, and tensor-to-NumPy conversion passed.
+- [x] Install Mineflayer 4.39.0; `require('mineflayer')` exposes `createBot`.
+- [x] Apply npm override `uuid@11.1.1`; `npm audit` reports zero vulnerabilities.
+- [x] Require smoke test passed for `mineflayer`, `minecraft-protocol`, `prismarine-auth`, `@azure/msal-node`, and `yggdrasil`.
 - [ ] Install/verify the pinned Minecraft 1.21.11 server.
 - [ ] Verify normal Microsoft authentication through Mineflayer.
 - [ ] Confirm the bot can join, appear in-world, and be viewed.
@@ -270,4 +284,4 @@ These are local checks, not research assumptions:
 - [ ] Measure baseline RAM and CPU usage.
 - [ ] Pin package versions and write the Phase 1 setup instructions.
 
-PyTorch's official Windows page currently lists Python 3.10–3.14 as supported, and CPU-only installation is supported. Install/verify it in the project virtual environment before starting Phase 1. Phase 0 is ready for its final audit after the remaining local checks and a recorded compatibility decision. The Phase 1 implementation must not start by assuming the Minecraft connection smoke test passed.
+PyTorch's official Windows page lists Python 3.10–3.14 as supported, and CPU-only installation is verified locally. Mineflayer 4.39.0 and its key dependency modules load after the UUID override, but this does not yet prove that Microsoft authentication or a live Minecraft connection works. The package override must be retained in `package.json` and `package-lock.json`, and rechecked after dependency updates. Phase 0 remains open until the server and live-client smoke tests pass.
