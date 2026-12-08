@@ -247,7 +247,8 @@ No hardware performance claim is considered proven until we run a local benchmar
 Values reported by the user from the Windows PowerShell environment:
 - Node.js: v24.20.0 (satisfies Mineflayer's documented Node.js 18+ requirement).
 - Python: 3.14.6; project-local `.venv` created.
-- PyTorch: 2.15.0+cpu wheel installed successfully in `.venv` from the official CPU index; import/runtime verification still pending.
+- PyTorch: 2.15.0+cpu installed in `.venv`; import, CPU matrix multiplication, and tensor-to-NumPy conversion tests passed.
+- NumPy: 2.5.5 installed in `.venv`; import and tensor conversion passed without warnings.
 - Java: Eclipse Temurin JDK 21.0.13.1 installed and verified (`java` and `javac` both resolve in a fresh PowerShell window).
 - Repository: cloned successfully; clean `main` branch.
 
