@@ -91,6 +91,6 @@ The first prototype does **not** need to survive the first night, craft tools, o
 
 ## Current status
 
-**Phase 0: research and architecture — documentation drafted; local environment verification and final Phase 0 audit remain.**
+**Phase 0: research and architecture — research and documentation drafted; local Java 21, Node.js 24.20.0, Python 3.14.6, and Git checks verified. CPU PyTorch installation and Minecraft connection smoke tests remain before the Phase 0 audit.**
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
