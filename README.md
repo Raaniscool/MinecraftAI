@@ -92,6 +92,6 @@ The first prototype does **not** need to survive the first night, craft tools, o
 
 ## Current status
 
-**Phase 0: research and architecture — local Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 verified. Mineflayer 4.39.0 loads successfully; a UUID 11.1.1 npm override reduced `npm audit` to zero reported vulnerabilities, and the dependency modules load. Mineflayer 4.39.0 and its dependency modules were committed with package-lock; the local UUID 11.1.1 override is recorded and `npm audit` reports zero vulnerabilities. The local Java server has not yet been installed or connection-tested.**
+**Phase 0: research and architecture — local Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 verified. Mineflayer 4.39.0 loads successfully; a UUID 11.1.1 npm override reduced `npm audit` to zero reported vulnerabilities, and the dependency modules load. Mineflayer 4.39.0 and its dependency modules were committed with package-lock; the local UUID 11.1.1 override is recorded and `npm audit` reports zero vulnerabilities. The official Minecraft 1.21.11 server JAR has been downloaded and its SHA-256 checksum verified; first launch stopped normally while awaiting the user's EULA decision. Local server readiness and client/bot connections remain untested.**
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
