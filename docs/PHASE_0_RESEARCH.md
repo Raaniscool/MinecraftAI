@@ -246,7 +246,8 @@ No hardware performance claim is considered proven until we run a local benchmar
 
 Values reported by the user from the Windows PowerShell environment:
 - Node.js: v24.20.0 (satisfies Mineflayer's documented Node.js 18+ requirement).
-- Python: 3.14.6 (within the current PyTorch Windows documented range of 3.10–3.14).
+- Python: 3.14.6; project-local `.venv` created.
+- PyTorch: 2.15.0+cpu wheel installed successfully in `.venv` from the official CPU index; import/runtime verification still pending.
 - Java: Eclipse Temurin JDK 21.0.13.1 installed and verified (`java` and `javac` both resolve in a fresh PowerShell window).
 - Repository: cloned successfully; clean `main` branch.
 
@@ -256,9 +257,10 @@ These are local checks, not research assumptions:
 
 - [x] Install/verify Java 21 JDK — Eclipse Temurin 21.0.13.1; `java -version` and `javac -version` verified.
 - [x] Record `node --version` — v24.20.0.
-- [ ] Record `npm --version`.
+- [x] Record `npm --version` — 11.19.0.
 - [x] Record `python --version` — Python 3.14.6.
 - [x] Confirm repository clone is synchronized and has a clean working tree.
+- [x] Install CPU PyTorch 2.15.0+cpu into project `.venv` (package installation succeeded; import/runtime smoke test pending).
 - [ ] Install/verify the pinned Minecraft 1.21.11 server.
 - [ ] Verify normal Microsoft authentication through Mineflayer.
 - [ ] Confirm the bot can join, appear in-world, and be viewed.
