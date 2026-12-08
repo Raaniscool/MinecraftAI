@@ -10,7 +10,7 @@ The first prototype should use a **Minecraft Java Edition server + Mineflayer pl
 
 This is the lowest-risk way to get a genuine network-connected player into a world without first writing our own client protocol or a large custom player implementation. Mineflayer already handles Minecraft protocol details, physics, movement, block and entity tracking, inventory, digging, building, and interaction. Python remains the owner of the learning policy and memory system.
 
-The first target is **Minecraft Java Edition 1.21.11**, with **Node.js 24 LTS**, **Python 3.12**, and a **CPU-only PyTorch installation**. These are initial pins for a reproducible prototype, not a claim that they are the newest possible versions. We will verify the local machine and complete a connection smoke test before locking dependency versions.
+The first target is **Minecraft Java Edition 1.21.11**, with **Node.js 24 LTS**, **Python 3.14**, and a **CPU-only PyTorch installation**. These are initial pins for a reproducible prototype, not a claim that they are the newest possible versions. We will verify the local machine and complete a connection smoke test before locking dependency versions.
 
 A Fabric mod is not required for the first version. It remains a possible future sensor or server-side experiment.
 
@@ -96,9 +96,9 @@ Sources:
 
 ### Python brain
 
-Use Python 3.12 and install the stable PyTorch build through the official Windows CPU selector. PyTorch's current installation page says the latest stable build requires Python 3.11 or later and provides Windows and CPU installation options.
+Use the installed Python 3.14.6 and install the stable PyTorch Windows CPU build. The current PyTorch Windows installation documentation lists Python 3.10 through 3.14 as supported, so there is no reason to downgrade this machine's Python before testing the official CPU wheel.
 
-We should not hardcode a CUDA installation or assume a dedicated NVIDIA GPU. The first models will be small and CPU-friendly.
+We should not hardcode a CUDA installation or assume a dedicated NVIDIA GPU. The first models will be small and CPU-friendly. Verify the actual install in an isolated project virtual environment during Phase 0.
 
 Source: https://pytorch.org/get-started/locally/
 
@@ -233,7 +233,7 @@ No hardware performance claim is considered proven until we run a local benchmar
 | Server | Local dedicated server |
 | Player body | Mineflayer authenticated network client |
 | Body runtime | Node.js 24 LTS |
-| Brain | Python 3.12 + PyTorch CPU |
+| Brain | Python 3.14 + PyTorch CPU |
 | Bridge | Loopback TCP + JSON Lines |
 | Memory | Python `sqlite3` database |
 | Model state | Separate PyTorch checkpoints |
@@ -242,7 +242,15 @@ No hardware performance claim is considered proven until we run a local benchmar
 | Bedrock | Deferred |
 | Initial agent count | One |
 
-## 10. Remaining Phase 0 verification checklist
+## 10. Reported local environment snapshot (2026-12-07)
+
+Values reported by the user from the Windows PowerShell environment:
+- Node.js: v24.20.0 (satisfies Mineflayer's documented Node.js 18+ requirement).
+- Python: 3.14.6 (within the current PyTorch Windows documented range of 3.10–3.14).
+- Java: the `java` command is not recognized; install/locate a Java 21 JDK and confirm PATH before proceeding.
+- Repository: cloned successfully; clean `main` branch.
+
+## 11. Remaining Phase 0 verification checklist
 
 These are local checks, not research assumptions:
 
