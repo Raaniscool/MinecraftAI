@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
+import tempfile
 import unittest
+from pathlib import Path
 
 import torch
 
@@ -42,6 +44,20 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(decision["duration_ticks"], 8)
         self.assertTrue(math.isfinite(decision["value_estimate"]))
         self.assertAlmostEqual(sum(decision["probabilities"]), 1.0, places=5)
+
+    def test_initial_weights_are_saved_and_reloaded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "agent.pt"
+            first = BrainAgent(seed=1234, checkpoint_path=checkpoint)
+            self.assertEqual(first.checkpoint_status, "created_untrained")
+            self.assertTrue(checkpoint.exists())
+
+            second = BrainAgent(seed=99, checkpoint_path=checkpoint)
+            self.assertEqual(second.checkpoint_status, "loaded")
+            for first_parameter, second_parameter in zip(
+                first.model.parameters(), second.model.parameters()
+            ):
+                self.assertTrue(torch.equal(first_parameter, second_parameter))
 
 
 if __name__ == "__main__":
