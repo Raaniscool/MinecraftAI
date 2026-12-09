@@ -7,21 +7,22 @@ The project is using an end-to-end prototype track so we can get a complete loop
 1. Mineflayer observes MINEBRAIN's current local state.
 2. Node.js sends the observation over a TCP JSON Lines connection bound to 127.0.0.1.
 3. Python encodes 12 bounded features and runs a small CPU ActorCritic model.
-4. The untrained policy samples one of nine primitive actions.
-5. Python stores the observation and selected action in SQLite, then returns the action.
+4. The untrained or PPO-trained policy samples one of nine primitive actions.
+5. Python stores the observation and selected action in SQLite, then returns the action. After the next observation arrives, it finalizes the previous observation/action/reward/next-observation transition.
 6. Node.js validates the action against a fixed allowlist and applies it for at most 20 ticks.
 7. Important events, including spawn, health changes, nearby-entity changes, death, and respawn, are recorded.
-8. The initial model weights are saved separately from the SQLite experience database and reused on the next launch.
+8. The untrained baseline and PPO-trained model/optimizer checkpoints are stored separately from the SQLite experience database.
+9. PPO trains from completed spatial-exploration transitions and records update metrics.
 
 The body never receives an arbitrary Python method name or executable command. The only movement actions are idle, forward, backward, strafe left, strafe right, jump, forward+jump, look left, and look right. Attack, use, digging, crafting, and building are not exposed.
 
 ## Important: this policy is not trained yet
 
-The ActorCritic network has a policy head and a value head. Both begin with random initial weights. The policy can turn observations into action probabilities and choose actions, but that is not evidence that it understands Minecraft.
+The ActorCritic network has a policy head and a value head. The first baseline starts untrained. The learning-enabled server can now apply PPO updates from a defined reward, but one update is not proof that MINEBRAIN understands Minecraft or has improved at exploration.
 
-The value output is only an untrained diagnostic. We will not call it a meaningful estimate until a training objective and update algorithm have been implemented and tested.
+The first reward gives +1 for a newly visited 4x4 horizontal grid cell, -0.01 per action step, -0.10 per point of health lost, -0.02 per point of hunger lost, and -2.00 on death. The starting cell receives no discovery reward and each later cell only counts once per run. See [Learning experiment](LEARNING_EXPERIMENT.md) for the PPO settings and evaluation rules.
 
-This prototype is for proving the whole perception -> neural policy -> action -> recorded experience loop. Learning is a separate milestone.
+The original v1 checkpoint is untouched. A new schema-v2 untrained baseline is saved separately from the PPO-trained checkpoint. Training data and metrics remain in SQLite.
 
 ## Run it on Windows
 
@@ -49,9 +50,9 @@ In PowerShell window 1, run:
     cd "$HOME\Documents\MinecraftAI"
     .\.venv\Scripts\python.exe -m brain.server
 
-Expected startup information includes the ActorCritic checkpoint status (created_untrained on first run or loaded later), 12 observation inputs, 9 discrete actions, and listening only on 127.0.0.1:8765.
+Expected startup information includes the checkpoint status, policy mode (PPO learning enabled by default), 12 observation inputs, 9 discrete actions, PPO rollout size of 32, and listening only on 127.0.0.1:8765.
 
-Leave this window open. The first launch creates checkpoints/minebrain_actor_critic.pt. That file stores model weights, not experiences.
+Leave this window open. The first launch creates checkpoints/minebrain_actor_critic_v2.pt as the preserved untrained baseline. PPO updates are saved separately to checkpoints/minebrain_ppo_v2.pt. Both are separate from the SQLite experience database.
 
 ### 4. Start the Mineflayer body
 
@@ -84,6 +85,7 @@ Restart the brain and body. The new session should have a new run ID, while olde
 - One agent only.
 - One-second observation cadence.
 - Nine primitive actions; no combat or inventory interactions.
-- No reinforcement-learning updates yet.
-- No claim of survival skill or improvement.
+- PPO now trains toward spatial novelty, but general survival or Minecraft competence is not claimed.
+- Compare trained and untrained policies over repeated runs before claiming improvement.
+- Partial PPO rollouts smaller than eight transitions remain stored as transitions in SQLite but are not automatically replayed after restarting the brain process.
 - The existing local test server uses offline mode and must remain bound to 127.0.0.1. Do not expose it to a LAN or the internet.
