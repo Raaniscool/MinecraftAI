@@ -18,7 +18,7 @@ The fast-track slice consists of:
 
 **What it proves:** the complete observation -> neural policy -> action -> persistent record loop.
 
-**What it does not prove:** learned behavior, survival skill, or improvement. The first policy is untrained. The next learning milestone must define an explicit objective, algorithm, and evaluation baseline before any training result is claimed.
+**What it does not prove:** general Minecraft competence or reliable exploration improvement. PPO now has an explicit objective and training implementation, but the trained policy must still be compared against the frozen untrained baseline over repeated runs before any performance claim.
 
 See [docs/FAST_TRACK_PROTOTYPE.md](docs/FAST_TRACK_PROTOTYPE.md) for the current run instructions.
 
