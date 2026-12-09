@@ -6,10 +6,11 @@ The SQLite experience store remains part of the fast-track prototype. The integr
 
 - brain/server.py receives observations and events, runs the neural policy, and returns the selected action.
 - brain/agent.py loads or creates the ActorCritic checkpoint and samples actions.
-- memory/store.py validates and stores observations, events, and neural decisions.
+- memory/store.py validates and stores observations, events, neural decisions, completed transitions, and PPO training metrics.
 - memory/inspect.py displays saved runs, records, and decisions.
 - data/minebrain_memory.sqlite3 stores local experience data.
-- checkpoints/minebrain_actor_critic.pt stores model weights separately.
+- checkpoints/minebrain_actor_critic_v2.pt stores the frozen schema-v2 baseline.
+- checkpoints/minebrain_ppo_v2.pt stores the trained policy and optimizer state separately.
 
 ## Run commands
 
@@ -39,6 +40,9 @@ See docs/FAST_TRACK_PROTOTYPE.md for the full setup, stop, and restart procedure
 - Every body process creates a new run ID. The agent ID remains minebrain-001.
 - Observations and events are written to SQLite with protocol and sequence validation.
 - Each observation receives a neural decision stored in a separate decisions table row.
+- Once the next observation arrives, the prior action is finalized as a transition with reward, next observation, and terminal flag.
+- The first exploration objective rewards new 4x4 X/Z cells and applies small step, health, hunger, and death costs.
+- PPO uses clipped policy updates with GAE; default rollout size is 32 transitions and a clean run-end flushes batches of at least 8.
 - The initial model checkpoint is stored separately from the experience database.
 - Existing schema version 1 databases are upgraded additively to schema version 2.
 - A clean body shutdown sends run_ended. Forced termination may leave the run marked active.
