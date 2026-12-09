@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .agent import BrainAgent
+from .agent import BrainAgent, DEFAULT_TRAINED_CHECKPOINT_PATH
 from .rewards import ExplorationReward
 from memory.store import (
     DEFAULT_DB_PATH,
@@ -295,9 +295,24 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--temperature", type=float, default=1.0)
-    parser.add_argument("--baseline", action="store_true",
-                        help="Evaluate the preserved untrained baseline without PPO updates.")
+    policy_group = parser.add_mutually_exclusive_group()
+    policy_group.add_argument(
+        "--baseline",
+        action="store_true",
+        help="Evaluate the preserved untrained baseline without PPO updates.",
+    )
+    policy_group.add_argument(
+        "--eval-trained",
+        action="store_true",
+        help="Evaluate the saved PPO-trained policy without further training.",
+    )
     args = parser.parse_args()
+
+    if args.eval_trained and not DEFAULT_TRAINED_CHECKPOINT_PATH.exists():
+        parser.error(
+            "No trained checkpoint exists yet: "
+            f"{DEFAULT_TRAINED_CHECKPOINT_PATH}. Run PPO training first."
+        )
 
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535.")
@@ -314,14 +329,20 @@ def main() -> None:
     agent = BrainAgent(
         seed=args.seed,
         temperature=args.temperature,
-        train=not args.baseline,
+        train=not (args.baseline or args.eval_trained),
+        evaluation_checkpoint_path=(
+            DEFAULT_TRAINED_CHECKPOINT_PATH if args.eval_trained else None
+        ),
     )
     logging.info("Checkpoint status: %s", agent.checkpoint_status)
     logging.info("Observation inputs: 12 | discrete actions: 9")
-    logging.info(
-        "Policy mode: %s",
-        "baseline evaluation" if args.baseline else "PPO learning enabled",
-    )
+    if args.baseline:
+        policy_mode = "frozen untrained baseline evaluation"
+    elif args.eval_trained:
+        policy_mode = "frozen trained-policy evaluation"
+    else:
+        policy_mode = "PPO learning enabled"
+    logging.info("Policy mode: %s", policy_mode)
     logging.info("Seed: %s", args.seed if args.seed is not None else "random")
     if agent.training_enabled:
         logging.info("PPO rollout size: %s transitions", agent.trainer.rollout_size)
@@ -329,8 +350,16 @@ def main() -> None:
             "PPO trained checkpoint: %s",
             agent.trained_checkpoint_path.resolve(),
         )
+    elif args.eval_trained:
+        logging.info(
+            "Using frozen trained checkpoint: %s",
+            DEFAULT_TRAINED_CHECKPOINT_PATH.resolve(),
+        )
     else:
-        logging.info("Using frozen untrained checkpoint: %s", agent.checkpoint_path.resolve())
+        logging.info(
+            "Using frozen untrained checkpoint: %s",
+            agent.checkpoint_path.resolve(),
+        )
 
     with BrainServer(args.port, args.db, agent) as server:
         logging.info("Listening only on %s:%s", HOST, args.port)
