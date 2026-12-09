@@ -88,7 +88,10 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/PHASE_0_RESEARCH.md` — research areas, evidence, and conclusions.
 - `docs/ARCHITECTURE.md` — component boundaries and protocol design.
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
-- `docs/LOCAL_SERVER_SETUP.md` — local, authenticated Minecraft 1.21.11 server setup and verification.
+- `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
+- `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
+- `brain/` — observation encoder, ActorCritic network, policy sampler, and local decision server.
+- `memory/` — SQLite memory schema, recorder, and inspection utility.
 
 ## Fast-track first prototype
 
