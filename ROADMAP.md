@@ -99,6 +99,20 @@ One authenticated AI player reliably joins the local server, receives actions fr
 ### Exit gate
 The observation stream is repeatable, versioned, bounded, and accurate enough to drive a policy.
 
+### Phase 2.1 — Local navigation and threat awareness
+
+**Prototype implemented; local validation pending.**
+
+- Four short-range directional terrain probes classify clear paths, one-block steps, walls, drops, lava, and unknown terrain.
+- Nearby entities are checked against an explicit hostile-mob allowlist.
+- A reactive safety supervisor redirects movement away from unsafe corridors and chooses a locally safe route away from nearby hostile mobs.
+- Safety overrides are logged, and overridden policy actions are excluded from PPO updates to preserve on-policy training data.
+- Existing v2 model architecture and checkpoints remain unchanged.
+
+This is local reactive steering, not full route planning. The neural policy does not yet consume the navigation sensors directly.
+
+See [docs/PHASE_2_NAVIGATION.md](docs/PHASE_2_NAVIGATION.md) for the sensor boundary, override rules, tests, limitations, and field-validation checklist.
+
 ---
 
 ## Phase 3 — Untrained exploration baseline
