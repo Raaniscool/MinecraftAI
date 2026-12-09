@@ -233,3 +233,32 @@ This file records decisions that affect the experiment. Decisions may be superse
 - The user must read and personally accept the Minecraft EULA before changing `eula=false` to `eula=true`; acceptance is never automated.
 - The normal Minecraft client should disconnect before the same account is used for Mineflayer, then a viewer can be used to observe the bot.
 - The local server must be manually tested with the Java client before Mineflayer authentication is considered.
+
+---
+
+## ADR-014: Start learning with PPO and a spatial-novelty objective
+
+**Status:** Accepted for the first controlled learning experiment; experimental settings.
+
+**Decision:** Use a small CPU PPO implementation with generalized advantage estimation to train the ActorCritic policy toward visiting new 4×4 horizontal X/Z cells.
+
+**Initial reward**
+- +1.00 once per newly visited 4×4 cell in a run.
+- -0.01 per completed decision step.
+- -0.10 per observed health point lost between consecutive observations.
+- -0.02 per observed hunger point lost.
+- -2.00 on death.
+
+**Reasoning**
+- Spatial novelty creates a measurable objective without hand-authoring a Minecraft survival plan.
+- Position is already part of the body's observation, so schema v2 exposes normalized horizontal X/Z position to the policy.
+- PPO is a practical on-policy baseline for a small discrete action space and CPU-sized ActorCritic.
+- Every transition is saved to SQLite so training behavior can be audited independently of the model checkpoint.
+
+**Consequences**
+- The original v1 untrained checkpoint is left untouched.
+- Schema v2 has its own frozen baseline checkpoint at `checkpoints/minebrain_actor_critic_v2.pt`.
+- PPO weights and optimizer state are saved separately to `checkpoints/minebrain_ppo_v2.pt`.
+- SQLite schema v3 adds `transitions` and `training_updates`.
+- A policy trained for spatial novelty is not presumed to have learned general Minecraft competence.
+- Evaluate against the frozen baseline over repeated, comparable runs before claiming improvement.
