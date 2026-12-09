@@ -201,6 +201,14 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             if event_name == "run_ended":
                 metrics = self.server.agent.flush_rollout(minimum_size=8)
                 self._save_update(connection, agent_id, run_id, metrics)
+                if metrics is None:
+                    discarded = self.server.agent.discard_partial_rollout()
+                    if discarded:
+                        logging.info(
+                            "Kept %s transitions in SQLite; discarded undersized "
+                            "on-policy rollout from RAM at run end.",
+                            discarded,
+                        )
 
             self._reply(response)
             return
