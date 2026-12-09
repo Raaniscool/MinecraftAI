@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .agent import BrainAgent
-from ..memory.store import (
+from memory.store import (
     DEFAULT_DB_PATH,
     open_database,
     record_decision,
