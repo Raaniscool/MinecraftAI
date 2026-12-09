@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const PROTOCOL_VERSION = 1;
 
 function createMemoryBridge(options = {}) {
-  const host = options.host || "127.0.0.1";
+  const host = "127.0.0.1";
   const port = options.port || 8765;
   const agentId = options.agentId || "minebrain-001";
   const timestamp = new Date().toISOString().replace(/[-:.TZ]/g, "");
@@ -17,6 +17,8 @@ function createMemoryBridge(options = {}) {
   let closed = false;
   let sequence = 0;
   let responseBuffer = "";
+  let actionHandler =
+    typeof options.onAction === "function" ? options.onAction : null;
 
   function handleResponses(chunk) {
     responseBuffer += chunk;
@@ -27,31 +29,46 @@ function createMemoryBridge(options = {}) {
 
       const line = responseBuffer.slice(0, newlineIndex);
       responseBuffer = responseBuffer.slice(newlineIndex + 1);
-
       if (!line.trim()) continue;
 
       try {
         const response = JSON.parse(line);
+
         if (!response.ok) {
           console.error(
-            "[MEMORY] Python rejected a record:",
-            response.error || "Unknown storage error"
+            "[BRAIN] Python rejected message sequence",
+            response.sequence,
+            ":",
+            response.error || "Unknown error"
           );
+          continue;
+        }
+
+        if (response.action && actionHandler) {
+          try {
+            actionHandler(
+              response.action,
+              response.policy || null,
+              response.sequence
+            );
+          } catch (error) {
+            console.error("[BODY] Action handler failed:", error.message);
+          }
         }
       } catch (error) {
-        console.error("[MEMORY] Invalid response from Python:", error.message);
+        console.error("[BRAIN] Invalid response from Python:", error.message);
       }
     }
   }
 
   function send(messageType, payload) {
     if (!connected || !socket || socket.destroyed || closed) {
-      console.error("[MEMORY] Cannot save record: bridge is not connected.");
+      console.error("[BRAIN] Cannot send record: brain connection is not open.");
       return false;
     }
 
     if (messageType !== "observation" && messageType !== "event") {
-      throw new TypeError("Unsupported memory message type: " + messageType);
+      throw new TypeError("Unsupported message type: " + messageType);
     }
 
     const message = {
@@ -64,15 +81,12 @@ function createMemoryBridge(options = {}) {
       payload
     };
 
-    let encoded;
     try {
-      encoded = JSON.stringify(message);
+      return socket.write(JSON.stringify(message) + "\n");
     } catch (error) {
-      console.error("[MEMORY] Could not encode record:", error.message);
+      console.error("[BRAIN] Could not send record:", error.message);
       return false;
     }
-
-    return socket.write(encoded + "\n");
   }
 
   function connect() {
@@ -83,37 +97,39 @@ function createMemoryBridge(options = {}) {
       const handleError = error => {
         if (!settled) {
           settled = true;
+          socket.destroy();
           reject(
             new Error(
-              "Could not connect to the Python memory server at " +
+              "Could not connect to the Python brain at " +
               host + ":" + port + ". Start it with " +
-              '".\\.venv\\Scripts\\python.exe -m memory.server". ' +
+              '".\\.venv\\Scripts\\python.exe -m brain.server". ' +
               error.message
             )
           );
         } else {
-          console.error("[MEMORY] Bridge connection error:", error.message);
+          console.error("[BRAIN] Connection error:", error.message);
         }
       };
 
-      socket.on("error", handleError);
+      socket.once("error", handleError);
 
       socket.once("connect", () => {
         settled = true;
         connected = true;
+        socket.setNoDelay(true);
         socket.removeListener("error", handleError);
         socket.on("error", error => {
-          console.error("[MEMORY] Bridge connection error:", error.message);
+          console.error("[BRAIN] Connection error:", error.message);
         });
         socket.on("data", handleResponses);
         socket.on("close", () => {
           connected = false;
           if (!closed) {
-            console.error("[MEMORY] Python memory server disconnected.");
+            console.error("[BRAIN] Python brain disconnected unexpectedly.");
           }
         });
 
-        console.log("[MEMORY] Connected to Python memory server.");
+        console.log("[BRAIN] Connected to Python neural brain.");
         send("event", {
           event_type: "run_started",
           timestamp: new Date().toISOString(),
@@ -140,8 +156,18 @@ function createMemoryBridge(options = {}) {
     connect,
     send,
     close,
-    agentId,
-    runId
+    setActionHandler(handler) {
+      if (typeof handler !== "function") {
+        throw new TypeError("Action handler must be a function.");
+      }
+      actionHandler = handler;
+    },
+    get agentId() {
+      return agentId;
+    },
+    get runId() {
+      return runId;
+    }
   };
 }
 
