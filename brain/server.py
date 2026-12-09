@@ -89,20 +89,26 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             observation=pending["observation"],
             next_observation=next_observation,
         )
-        metrics = self.server.agent.add_transition(
-            {
-                "observation": pending["observation"],
-                "action_index": pending["action_index"],
-                "old_log_probability": pending["old_log_probability"],
-                "value_estimate": pending["value_estimate"],
-                "reward": reward,
-                "next_observation": next_observation,
-                "done": done,
-            }
-        )
-        self._save_update(
-            connection, agent_id, run_id, metrics
-        )
+        metrics = None
+        if pending.get("policy_trainable", True):
+            metrics = self.server.agent.add_transition(
+                {
+                    "observation": pending["observation"],
+                    "action_index": pending["action_index"],
+                    "old_log_probability": pending["old_log_probability"],
+                    "value_estimate": pending["value_estimate"],
+                    "reward": reward,
+                    "next_observation": next_observation,
+                    "done": done,
+                }
+            )
+        else:
+            logging.info(
+                "Transition persisted but excluded from PPO because the body "
+                "overrode policy action %s.",
+                pending["action_name"],
+            )
+        self._save_update(connection, agent_id, run_id, metrics)
         logging.info(
             "Transition saved | action=%s | reward=%.4f | done=%s",
             pending["action_name"],
@@ -183,6 +189,15 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             event_name = payload.get("event_type", "unknown")
             logging.info("Saved event: %s", event_name)
 
+            if event_name == "safety_override" and pending is not None:
+                pending["policy_trainable"] = False
+                discarded = self.server.agent.discard_partial_rollout()
+                logging.info(
+                    "Safety override detected; excluded the affected policy action "
+                    "from PPO and discarded %s earlier partial rollout samples.",
+                    discarded,
+                )
+
             if event_name in ("death", "run_ended") and pending is not None:
                 reward, components = reward_tracker.terminal_reward(event_name)
                 self._finish_transition(
@@ -254,6 +269,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             "action_name": decision["action_name"],
             "old_log_probability": decision["log_probability"],
             "value_estimate": decision["value_estimate"],
+            "policy_trainable": True,
         }
         pending_holder[0] = pending
 
