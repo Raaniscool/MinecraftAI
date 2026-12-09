@@ -161,6 +161,11 @@ class BrainAgent:
             self.save_trained_checkpoint()
         return metrics
 
+    def discard_partial_rollout(self) -> int:
+        if not self.training_enabled or self.trainer is None:
+            return 0
+        return self.trainer.discard_partial_rollout()
+
     def save_trained_checkpoint(self) -> None:
         if not self.training_enabled or self.trainer is None:
             return
