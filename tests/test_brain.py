@@ -38,12 +38,15 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(tuple(values.shape), (2,))
 
     def test_agent_returns_allowlisted_action(self) -> None:
-        agent = BrainAgent(seed=1234)
-        decision = agent.choose_action(SAMPLE_OBSERVATION)
-        self.assertIn(decision["action_name"], ACTION_NAMES)
-        self.assertEqual(decision["duration_ticks"], 8)
-        self.assertTrue(math.isfinite(decision["value_estimate"]))
-        self.assertAlmostEqual(sum(decision["probabilities"]), 1.0, places=5)
+        with tempfile.TemporaryDirectory() as directory:
+            agent = BrainAgent(
+                seed=1234, checkpoint_path=Path(directory) / "agent.pt"
+            )
+            decision = agent.choose_action(SAMPLE_OBSERVATION)
+            self.assertIn(decision["action_name"], ACTION_NAMES)
+            self.assertEqual(decision["duration_ticks"], 8)
+            self.assertTrue(math.isfinite(decision["value_estimate"]))
+            self.assertAlmostEqual(sum(decision["probabilities"]), 1.0, places=5)
 
     def test_initial_weights_are_saved_and_reloaded(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
