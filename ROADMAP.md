@@ -167,6 +167,15 @@ Memory persists automatically and can be restored without silently mixing it wit
 - Compare trained policies against the Phase 3 baseline.
 - Preserve a fixed evaluation set of world seeds/configurations.
 
+
+### Fast-track learning implementation
+
+**Implementation added:** The first PPO experiment uses a spatial-novelty objective, position-aware schema-v2 inputs, completed transitions in SQLite, PPO/GAE updates, a preserved untrained baseline checkpoint, a separate trained checkpoint with optimizer state, and persisted update metrics. A clean run end finalizes the outstanding transition and trains a smaller batch when at least eight samples are available.
+
+**Status:** Code and automated tests added; local test suite and live training run still need verification. No learning-performance claim is made until trained and baseline policies are compared over repeated runs.
+
+See [docs/LEARNING_EXPERIMENT.md](docs/LEARNING_EXPERIMENT.md) for the exact reward definition, PPO settings, and evaluation procedure.
+
 ### Guardrails for valid conclusions
 - Memory storage alone is not learning.
 - A higher reward does not necessarily mean better survival or more interesting behavior.
