@@ -225,7 +225,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             reward_tracker.observe_initial(observation)
 
         decision = self.server.agent.choose_action(observation)
-        record_decision(
+        decision_id = record_decision(
             connection,
             agent_id,
             run_id,
@@ -248,7 +248,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         }
         pending_holder[0] = pending
 
-        response["decision_id"] = sequence
+        response["decision_id"] = decision_id
         response["action"] = {
             "name": decision["action_name"],
             "duration_ticks": decision["duration_ticks"],
