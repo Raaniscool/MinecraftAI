@@ -99,6 +99,12 @@ class PPOTrainer:
             return self.update()
         return None
 
+    def discard_partial_rollout(self) -> int:
+        """Discard a too-small on-policy batch after its transitions are persisted."""
+        discarded = len(self.rollout)
+        self.rollout.clear()
+        return discarded
+
     def update(self) -> dict[str, float]:
         if len(self.rollout) < 2:
             raise RuntimeError("PPO needs at least two transitions to update.")
