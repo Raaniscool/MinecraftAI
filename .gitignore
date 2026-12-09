@@ -39,6 +39,8 @@ replay_buffer/
 *.db
 *.sqlite
 *.sqlite3
+*.sqlite3-*
+*.tmp
 *.pt
 *.pth
 *.ckpt
