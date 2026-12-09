@@ -1,11 +1,12 @@
-"""SQLite persistence for MINEBRAIN observations and events.
+"""SQLite persistence for MINEBRAIN observations, events, and decisions.
 
-The database stores what the agent experienced. It does not train or modify
-the agent's neural network.
+The database stores what the agent experienced and which action its current
+policy selected. It does not itself train or modify neural-network weights.
 """
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,7 +14,19 @@ from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+ALLOWED_ACTIONS = {
+    "idle",
+    "forward",
+    "backward",
+    "strafe_left",
+    "strafe_right",
+    "jump",
+    "forward_jump",
+    "look_left",
+    "look_right",
+}
 
 
 def open_database(path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -31,7 +44,7 @@ def open_database(path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
 
 
 def initialize_schema(connection: sqlite3.Connection) -> None:
-    """Create the initial schema and reject databases from newer versions."""
+    """Create or safely extend the schema; reject databases from newer versions."""
     current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
     if current_version > SCHEMA_VERSION:
         raise RuntimeError(
@@ -78,6 +91,26 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_records_type_time
                 ON records(message_type, sent_at_ms);
+
+            CREATE TABLE IF NOT EXISTS decisions (
+                decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                duration_ticks INTEGER NOT NULL,
+                value_estimate REAL NOT NULL,
+                probabilities_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, observation_sequence),
+                FOREIGN KEY (agent_id, run_id)
+                    REFERENCES runs(agent_id, run_id),
+                FOREIGN KEY (agent_id, run_id, observation_sequence)
+                    REFERENCES records(agent_id, run_id, sequence)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_decisions_run
+                ON decisions(agent_id, run_id, decision_id);
             """
         )
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -104,7 +137,7 @@ def record_message(
         raise ValueError("Each incoming message must be a JSON object.")
 
     protocol_version = message.get("protocol_version")
-    if protocol_version != 1:
+    if isinstance(protocol_version, bool) or protocol_version != 1:
         raise ValueError(f"Unsupported protocol_version: {protocol_version!r}")
 
     message_type = message.get("message_type")
@@ -132,7 +165,9 @@ def record_message(
             sent_at_ms / 1000.0, tz=timezone.utc
         ).isoformat(timespec="milliseconds")
     except (TypeError, ValueError, OverflowError) as error:
-        raise ValueError(f"Message contains invalid JSON data or timestamp: {error}") from error
+        raise ValueError(
+            f"Message contains invalid JSON data or timestamp: {error}"
+        ) from error
 
     created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -166,10 +201,7 @@ def record_message(
             ),
         )
 
-        if (
-            message_type == "event"
-            and payload.get("event_type") == "run_ended"
-        ):
+        if message_type == "event" and payload.get("event_type") == "run_ended":
             connection.execute(
                 """
                 UPDATE runs
@@ -178,5 +210,89 @@ def record_message(
                 """,
                 (sent_at, agent_id, run_id),
             )
+
+    return int(cursor.lastrowid)
+
+
+def record_decision(
+    connection: sqlite3.Connection,
+    agent_id: str,
+    run_id: str,
+    observation_sequence: int,
+    decision: dict[str, Any],
+) -> int:
+    """Persist the policy's selected action and diagnostic outputs."""
+    agent_id = _required_text(agent_id, "agent_id")
+    run_id = _required_text(run_id, "run_id")
+
+    if (
+        isinstance(observation_sequence, bool)
+        or not isinstance(observation_sequence, int)
+        or observation_sequence < 1
+    ):
+        raise ValueError("observation_sequence must be a positive integer.")
+    if not isinstance(decision, dict):
+        raise ValueError("decision must be an object.")
+
+    action_name = decision.get("action_name")
+    if action_name not in ALLOWED_ACTIONS:
+        raise ValueError(f"Action is not allowlisted: {action_name!r}")
+
+    duration_ticks = decision.get("duration_ticks")
+    if (
+        isinstance(duration_ticks, bool)
+        or not isinstance(duration_ticks, int)
+        or not 1 <= duration_ticks <= 20
+    ):
+        raise ValueError("duration_ticks must be an integer between 1 and 20.")
+
+    value_estimate = decision.get("value_estimate")
+    if (
+        isinstance(value_estimate, bool)
+        or not isinstance(value_estimate, (int, float))
+        or not math.isfinite(float(value_estimate))
+    ):
+        raise ValueError("value_estimate must be a finite number.")
+
+    probabilities = decision.get("probabilities")
+    if not isinstance(probabilities, list) or not probabilities:
+        raise ValueError("probabilities must be a non-empty list.")
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        or float(value) < 0.0
+        for value in probabilities
+    ):
+        raise ValueError("probabilities must contain finite non-negative numbers.")
+    if not math.isclose(sum(float(value) for value in probabilities), 1.0, abs_tol=1e-4):
+        raise ValueError("probabilities must sum to 1.")
+
+    probabilities_json = json.dumps(
+        [float(value) for value in probabilities],
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+    with connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO decisions(
+                agent_id, run_id, observation_sequence, action_name,
+                duration_ticks, value_estimate, probabilities_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                agent_id,
+                run_id,
+                observation_sequence,
+                action_name,
+                duration_ticks,
+                float(value_estimate),
+                probabilities_json,
+                created_at,
+            ),
+        )
 
     return int(cursor.lastrowid)
