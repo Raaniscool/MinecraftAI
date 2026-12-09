@@ -133,5 +133,107 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 connection.close()
 
 
+    def test_safety_override_discards_partial_rollout_and_skips_action(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database_path = root / "memory.sqlite3"
+            agent = BrainAgent(
+                seed=42,
+                checkpoint_path=root / "baseline.pt",
+                trained_checkpoint_path=root / "trained.pt",
+            )
+            agent.trainer.rollout_size = 8
+            server = BrainServer(0, database_path, agent)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+
+            try:
+                with socket.create_connection(server.server_address, timeout=5) as client:
+                    client.settimeout(5)
+                    with client.makefile("rwb") as stream:
+                        def send_message(sequence: int, message_type: str, payload: dict) -> dict:
+                            message = {
+                                "protocol_version": 1,
+                                "agent_id": "test-agent",
+                                "run_id": "safety-test-run",
+                                "sequence": sequence,
+                                "sent_at_ms": 1_798_000_000_000 + sequence * 1000,
+                                "message_type": message_type,
+                                "payload": payload,
+                            }
+                            stream.write((json.dumps(message) + "\n").encode("utf-8"))
+                            stream.flush()
+                            return json.loads(stream.readline().decode("utf-8"))
+
+                        observation_a = {
+                            "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+                            "health": 20,
+                            "hunger": 20,
+                            "orientation": {"yaw": 0.0, "pitch": 0.0},
+                            "velocity": {"x": 0.0, "y": 0.0, "z": 0.0},
+                            "on_ground": True,
+                            "environment": {"block_below": "grass_block"},
+                            "nearby_entities": [],
+                        }
+                        observation_b = {
+                            **observation_a,
+                            "position": {"x": 4.5, "y": 64.0, "z": 0.0},
+                        }
+                        observation_c = {
+                            **observation_a,
+                            "position": {"x": 9.0, "y": 64.0, "z": 0.0},
+                        }
+
+                        self.assertTrue(
+                            send_message(1, "event", {"event_type": "run_started"})["ok"]
+                        )
+                        self.assertTrue(
+                            send_message(2, "observation", observation_a)["ok"]
+                        )
+                        self.assertTrue(
+                            send_message(3, "observation", observation_b)["ok"]
+                        )
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+
+                        override = send_message(
+                            4,
+                            "event",
+                            {
+                                "event_type": "safety_override",
+                                "policy_action": "forward",
+                                "executed_action": "strafe_left",
+                                "reason": "unsafe_path_forward",
+                            },
+                        )
+                        self.assertTrue(override["ok"])
+                        self.assertEqual(len(agent.trainer.rollout), 0)
+
+                        self.assertTrue(
+                            send_message(5, "observation", observation_c)["ok"]
+                        )
+                        self.assertEqual(len(agent.trainer.rollout), 0)
+
+                        self.assertTrue(
+                            send_message(6, "event", {"event_type": "run_ended"})["ok"]
+                        )
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=5)
+                self.assertFalse(worker.is_alive(), "Brain server did not stop.")
+
+            connection = sqlite3.connect(database_path)
+            try:
+                transitions = connection.execute(
+                    "SELECT COUNT(*) FROM transitions"
+                ).fetchone()[0]
+                self.assertEqual(transitions, 3)
+            finally:
+                connection.close()
+
+            self.assertEqual(agent.trainer.update_count, 0)
+            self.assertEqual(agent.trainer.total_timesteps, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
