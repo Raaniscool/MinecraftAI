@@ -60,6 +60,10 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
             distances.append(_clamp(distance / 8.0, 0.0, 1.0))
     nearest_distance = min(distances) if distances else 1.0
 
+    environment = observation.get("environment")
+    if not isinstance(environment, dict):
+        environment = {}
+
     return [
         health,
         hunger,
@@ -72,5 +76,5 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         1.0 if observation.get("on_ground") is True else 0.0,
         nearby_count,
         nearest_distance,
-        1.0 if observation.get("environment", {}).get("block_below") else 0.0,
+        1.0 if environment.get("block_below") else 0.0,
     ]
