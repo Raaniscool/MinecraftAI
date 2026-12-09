@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
 SCHEMA_VERSION = 3
 
-ALLOWED_ACTIONS = {
+ACTION_NAMES = (
     "idle",
     "forward",
     "backward",
@@ -22,7 +22,8 @@ ALLOWED_ACTIONS = {
     "forward_jump",
     "look_left",
     "look_right",
-}
+)
+ALLOWED_ACTIONS = set(ACTION_NAMES)
 
 
 def open_database(path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -370,10 +371,12 @@ def record_transition(
         raise ValueError("next_observation_sequence must be null or a positive integer.")
     if isinstance(action_index, bool) or not isinstance(action_index, int):
         raise ValueError("action_index must be an integer.")
-    if not 0 <= action_index < len(ALLOWED_ACTIONS):
+    if not 0 <= action_index < len(ACTION_NAMES):
         raise ValueError("action_index is outside the action space.")
     if action_name not in ALLOWED_ACTIONS:
         raise ValueError(f"Action is not allowlisted: {action_name!r}")
+    if ACTION_NAMES[action_index] != action_name:
+        raise ValueError("action_index and action_name do not match.")
     old_log_probability = _finite_number(
         old_log_probability, "old_log_probability"
     )
