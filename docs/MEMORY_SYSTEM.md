@@ -5,7 +5,7 @@ MINEBRAIN understand the events it records.
 
 ## Components
 
-- src/body.js collects observations and game events from Mineflayer.
+- src/body_memory.js collects observations and game events from Mineflayer.
 - src/memory_bridge.js sends versioned JSON Lines messages over TCP.
 - memory/server.py accepts messages on 127.0.0.1:8765 and writes them to SQLite.
 - memory/store.py validates messages and manages the database schema.
