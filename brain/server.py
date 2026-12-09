@@ -129,6 +129,7 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument("--checkpoint", type=Path, default=None)
     args = parser.parse_args()
 
     if not 1 <= args.port <= 65535:
@@ -143,8 +144,12 @@ def main() -> None:
     connection = open_database(args.db)
     connection.close()
 
-    agent = BrainAgent(seed=args.seed, temperature=args.temperature)
-    logging.info("Initialized untrained ActorCritic network on CPU.")
+    agent = BrainAgent(
+        seed=args.seed,
+        temperature=args.temperature,
+        **({"checkpoint_path": args.checkpoint} if args.checkpoint else {}),
+    )
+    logging.info("ActorCritic checkpoint: %s", agent.checkpoint_status)
     logging.info("Observation inputs: 12 | discrete actions: 9")
     logging.info("Seed: %s", args.seed if args.seed is not None else "random")
 
