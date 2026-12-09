@@ -1,0 +1,122 @@
+"""Read-only command-line summary of MINEBRAIN's saved memory."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from .store import DEFAULT_DB_PATH, open_database
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Inspect MINEBRAIN's saved observations and events."
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=DEFAULT_DB_PATH,
+        help="Database path (default: data/minebrain_memory.sqlite3)",
+    )
+    parser.add_argument("--limit", type=int, default=8)
+    args = parser.parse_args()
+
+    if args.limit < 1:
+        parser.error("--limit must be at least 1.")
+
+    if not args.db.exists():
+        print("No memory database exists yet: " + str(args.db))
+        return
+
+    connection = open_database(args.db)
+    try:
+        print("MINEBRAIN MEMORY")
+        print("Database: " + str(args.db.resolve()))
+        print()
+
+        agents = connection.execute(
+            "SELECT agent_id, created_at FROM agents ORDER BY created_at"
+        ).fetchall()
+        print("Agents: " + str(len(agents)))
+        for agent in agents:
+            print("  - " + agent["agent_id"])
+
+        runs = connection.execute(
+            """
+            SELECT agent_id, run_id, started_at, ended_at, status
+            FROM runs
+            ORDER BY started_at DESC
+            """
+        ).fetchall()
+        print("Runs: " + str(len(runs)))
+        for run in runs:
+            print(
+                "  - "
+                + run["run_id"]
+                + " | "
+                + run["status"]
+                + " | started "
+                + run["started_at"]
+            )
+
+        counts = connection.execute(
+            """
+            SELECT message_type, COUNT(*) AS total
+            FROM records
+            GROUP BY message_type
+            ORDER BY message_type
+            """
+        ).fetchall()
+        print()
+        print("Saved records:")
+        if not counts:
+            print("  No records yet.")
+        else:
+            for count in counts:
+                print("  " + count["message_type"] + ": " + str(count["total"]))
+
+        latest = connection.execute(
+            """
+            SELECT record_id, message_type, sequence, sent_at_ms, payload_json
+            FROM records
+            ORDER BY record_id DESC
+            LIMIT ?
+            """,
+            (args.limit,),
+        ).fetchall()
+
+        print()
+        print("Latest records (newest first):")
+        for record in latest:
+            payload = json.loads(record["payload_json"])
+            if record["message_type"] == "observation":
+                position = payload.get("position", {})
+                details = (
+                    "position="
+                    + str(position)
+                    + ", health="
+                    + str(payload.get("health"))
+                    + ", hunger="
+                    + str(payload.get("hunger"))
+                    + ", nearby_entities="
+                    + str(len(payload.get("nearby_entities", [])))
+                )
+            else:
+                details = "event=" + str(payload.get("event_type", "unknown"))
+
+            print(
+                "  #"
+                + str(record["record_id"])
+                + " "
+                + record["message_type"]
+                + " seq="
+                + str(record["sequence"])
+                + " | "
+                + details
+            )
+    finally:
+        connection.close()
+
+
+if __name__ == "__main__":
+    main()
