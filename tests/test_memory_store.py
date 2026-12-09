@@ -196,6 +196,78 @@ class MemoryStoreTests(unittest.TestCase):
         self.assertEqual(update["update_count"], 1)
         self.assertEqual(update["batch_size"], 8)
 
+    def test_schema_v2_database_upgrades_without_losing_records(self) -> None:
+        legacy_path = Path(self.temp_dir.name) / "legacy_v2.sqlite3"
+        legacy = sqlite3.connect(legacy_path)
+        legacy.executescript(
+            """
+            CREATE TABLE agents (
+                agent_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE runs (
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                status TEXT NOT NULL,
+                PRIMARY KEY (agent_id, run_id)
+            );
+            CREATE TABLE records (
+                record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                message_type TEXT NOT NULL,
+                sent_at_ms INTEGER NOT NULL,
+                recorded_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, sequence)
+            );
+            CREATE TABLE decisions (
+                decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                duration_ticks INTEGER NOT NULL,
+                value_estimate REAL NOT NULL,
+                probabilities_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO agents VALUES ('legacy-agent', '2026-12-01T00:00:00Z');
+            INSERT INTO runs VALUES (
+                'legacy-agent', 'legacy-run', '2026-12-01T00:00:00Z',
+                NULL, 'completed'
+            );
+            INSERT INTO records VALUES (
+                1, 'legacy-agent', 'legacy-run', 1, 'observation',
+                1790000000000, '2026-12-01T00:00:00Z', '{"health":20}'
+            );
+            PRAGMA user_version = 2;
+            """
+        )
+        legacy.close()
+
+        upgraded = open_database(legacy_path)
+        try:
+            version = upgraded.execute("PRAGMA user_version").fetchone()[0]
+            self.assertEqual(version, 3)
+            record = upgraded.execute(
+                "SELECT payload_json FROM records WHERE record_id = 1"
+            ).fetchone()
+            self.assertEqual(record["payload_json"], '{"health":20}')
+            tables = {
+                row["name"]
+                for row in upgraded.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            self.assertIn("transitions", tables)
+            self.assertIn("training_updates", tables)
+        finally:
+            upgraded.close()
+
     def test_rejects_unsupported_protocol(self) -> None:
         message = self.make_message("event", 1, {"event_type": "spawned"})
         message["protocol_version"] = 999
