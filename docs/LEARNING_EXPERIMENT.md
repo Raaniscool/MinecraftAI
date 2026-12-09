@@ -1,0 +1,97 @@
+# MINEBRAIN v0.2: Experience-Based Learning
+
+## Objective
+
+Train the existing ActorCritic policy with PPO to improve one explicit behavior: exploring previously unvisited areas of the local survival world. This is a controlled experiment, not a claim that the agent has learned general Minecraft competence.
+
+## Reward definition
+
+Each completed action transition receives:
+
+- +1.00 the first time the agent enters a new 4×4 horizontal X/Z cell during that run.
+- -0.01 per decision step, so remaining still forever is not neutral.
+- -0.10 per point of health lost.
+- -0.02 per point of hunger lost.
+- -2.00 when a death event closes the current episode.
+
+The starting cell receives no discovery reward. A cell can only award discovery once per run. This objective rewards spatial novelty; it does not reward crafting, combat, or surviving for a fixed duration.
+
+## Learning algorithm
+
+- Policy/value network: shared 2-layer MLP ActorCritic, 12 observation features, 9 discrete actions.
+- Algorithm: Proximal Policy Optimization (PPO) with clipped policy objective and generalized advantage estimation (GAE).
+- Discount factor: 0.99.
+- GAE lambda: 0.95.
+- Policy clip ratio: 0.20.
+- Rollout size: 32 completed transitions; a clean run end trains a smaller batch when at least 8 transitions are available.
+- Update epochs: 4.
+- Learning rate: 0.0003.
+- Entropy coefficient: 0.01.
+- Value loss coefficient: 0.5.
+- Gradient norm limit: 0.5.
+
+These are initial experimental settings, not optimized hyperparameters. Training updates are logged with reward mean/sum, policy loss, value loss, entropy, approximate KL, clip fraction, batch size, and cumulative timesteps.
+
+## Transition alignment
+
+A transition is finalized only when the next observation arrives. It stores the prior observation, chosen action, old action log-probability, critic output, reward, next observation, and terminal flag. A death event closes an episode with a terminal penalty. A clean run-end closes the final pending transition and flushes a smaller rollout if it meets the minimum batch size.
+
+Transitions are written to SQLite before being added to the PPO rollout. Thus the recorded experience remains available even if a partial in-memory rollout is too small to train.
+
+## Checkpoint separation
+
+- `checkpoints/minebrain_actor_critic_v2.pt`: schema-v2 untrained baseline, created once and never overwritten by PPO.
+- `checkpoints/minebrain_ppo_v2.pt`: trained policy plus optimizer state, atomically replaced after each PPO update.
+- `data/minebrain_memory.sqlite3`: observations, events, decisions, transitions, and training metrics.
+
+The older v1 checkpoint is not modified. The v2 encoder adds normalized horizontal world position while keeping the input width at 12; its schema version is therefore distinct.
+
+## Run on Windows
+
+Stop old body and brain processes first. Keep the Minecraft 1.21.11 server running on the existing localhost-only configuration.
+
+Pull the changes:
+
+    cd "$HOME\Documents\MinecraftAI"
+    git pull
+
+Run all automated tests:
+
+    .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+    node --check .\src\memory_bridge.js
+    node --check .\src\body_agent.js
+
+Start the Python brain in PowerShell window 1:
+
+    .\.venv\Scripts\python.exe -m brain.server
+
+Start the Mineflayer body in PowerShell window 2:
+
+    node .\src\body_agent.js
+
+Let MINEBRAIN explore for a few minutes so it can collect at least 32 completed transitions. The brain terminal should eventually report a PPO update. For a shorter run, stop the body with Ctrl+C first; if at least 8 transitions are available, the brain will train on the smaller final rollout.
+
+Inspect memory and training metrics:
+
+    .\.venv\Scripts\python.exe -m memory.inspect
+
+Stop the body before stopping the Python brain. On the next launch, the brain should report `loaded_trained` if a PPO checkpoint was saved.
+
+To evaluate the preserved untrained baseline without training, use:
+
+    .\.venv\Scripts\python.exe -m brain.server --baseline
+
+Do not run baseline and training servers simultaneously because both use port 8765.
+
+## Evaluation discipline
+
+One run with a rising reward does not prove learning. Compare the trained checkpoint against the frozen baseline across multiple runs of similar duration and comparable world conditions. Record mean discovery reward, unique cells visited, distance traveled, health loss, deaths, and action distribution. The reward itself can be gamed, so inspect the underlying exploration metrics rather than relying only on PPO loss or reward.
+
+## Current limitations
+
+- The first reward is sparse and spatial; it does not describe a full task or general survival.
+- Observations are low-dimensional structured features, not screenshots or full block grids.
+- The policy is feed-forward and has no recurrent memory inside the network.
+- The rollout buffer is in memory; completed transitions are persistent in SQLite, but partial rollouts smaller than the training threshold are not replayed automatically after a brain-process restart.
+- The trained model should be treated as experimental until it beats the baseline in repeated evaluations.
+- Keep the Minecraft server and bridge bound to 127.0.0.1. Do not expose the offline-mode test server or brain bridge to other devices or the internet.
