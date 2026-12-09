@@ -108,7 +108,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
 
 class BrainServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
-    daemon_threads = True
+    # Wait for request handlers to close their SQLite connections during shutdown.
+    daemon_threads = False
+    block_on_close = True
 
     def __init__(
         self,
