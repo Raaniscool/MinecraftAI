@@ -138,5 +138,60 @@ class BrainTests(unittest.TestCase):
             self.assertEqual(resumed.trainer.update_count, 1)
 
 
+    def test_trained_checkpoint_can_be_loaded_frozen_for_evaluation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline = root / "baseline.pt"
+            trained = root / "trained.pt"
+            learner = BrainAgent(
+                seed=77,
+                checkpoint_path=baseline,
+                trained_checkpoint_path=trained,
+            )
+            learner.trainer.rollout_size = 8
+
+            for index in range(8):
+                observation = dict(SAMPLE_OBSERVATION)
+                observation["position"] = {
+                    "x": float(index * 5),
+                    "y": 64.0,
+                    "z": float(index * 4),
+                }
+                decision = learner.choose_action(observation)
+                next_observation = dict(observation)
+                next_observation["position"] = {
+                    "x": float(index * 5 + 1),
+                    "y": 64.0,
+                    "z": float(index * 4),
+                }
+                learner.add_transition(
+                    {
+                        "observation": observation,
+                        "action_index": decision["action_index"],
+                        "old_log_probability": decision["log_probability"],
+                        "value_estimate": decision["value_estimate"],
+                        "reward": 0.99 if index % 2 == 0 else -0.01,
+                        "next_observation": next_observation,
+                        "done": index == 7,
+                    }
+                )
+
+            evaluator = BrainAgent(
+                seed=99,
+                checkpoint_path=baseline,
+                trained_checkpoint_path=trained,
+                train=False,
+                evaluation_checkpoint_path=trained,
+            )
+            self.assertEqual(evaluator.checkpoint_status, "loaded_trained_frozen")
+            self.assertFalse(evaluator.training_enabled)
+            self.assertIsNone(evaluator.trainer)
+            for trained_parameter, evaluated_parameter in zip(
+                learner.model.parameters(), evaluator.model.parameters()
+            ):
+                self.assertTrue(torch.equal(trained_parameter, evaluated_parameter))
+
+
+
 if __name__ == "__main__":
     unittest.main()
