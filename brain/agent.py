@@ -31,6 +31,7 @@ class BrainAgent:
         checkpoint_path: str | Path = DEFAULT_CHECKPOINT_PATH,
         trained_checkpoint_path: str | Path = DEFAULT_TRAINED_CHECKPOINT_PATH,
         train: bool = True,
+        evaluation_checkpoint_path: str | Path | None = None,
     ) -> None:
         if not math.isfinite(temperature) or not 0.1 <= temperature <= 5.0:
             raise ValueError("temperature must be between 0.1 and 5.0.")
@@ -44,6 +45,13 @@ class BrainAgent:
         self.checkpoint_path = Path(checkpoint_path)
         self.trained_checkpoint_path = Path(trained_checkpoint_path)
         self.training_enabled = train
+        self.evaluation_checkpoint_path = (
+            Path(evaluation_checkpoint_path)
+            if evaluation_checkpoint_path is not None
+            else None
+        )
+        if self.training_enabled and self.evaluation_checkpoint_path is not None:
+            raise ValueError("A frozen evaluation checkpoint cannot be used while training.")
 
         self.model = ActorCritic().cpu()
         baseline_status = self._load_or_create_baseline()
@@ -56,10 +64,14 @@ class BrainAgent:
         trained_status = "training_disabled"
         if self.training_enabled:
             trained_status = self._load_trained_checkpoint()
+        elif self.evaluation_checkpoint_path is not None:
+            trained_status = self._load_frozen_evaluation_checkpoint()
 
         self.checkpoint_status = (
             "loaded_trained"
             if trained_status == "loaded"
+            else "loaded_trained_frozen"
+            if trained_status == "loaded_frozen"
             else baseline_status
         )
         self.model.eval()
@@ -104,6 +116,28 @@ class BrainAgent:
             self.checkpoint_path,
         )
         return "created_untrained"
+
+    def _load_frozen_evaluation_checkpoint(self) -> str:
+        if self.evaluation_checkpoint_path is None:
+            raise RuntimeError("No evaluation checkpoint path was provided.")
+        if not self.evaluation_checkpoint_path.exists():
+            raise FileNotFoundError(
+                "Trained evaluation checkpoint does not exist: "
+                f"{self.evaluation_checkpoint_path}"
+            )
+
+        checkpoint = torch.load(
+            self.evaluation_checkpoint_path, map_location="cpu", weights_only=True
+        )
+        checkpoint = self._validate_checkpoint(
+            checkpoint, "Frozen evaluation checkpoint"
+        )
+        if checkpoint.get("trained") is not True:
+            raise RuntimeError(
+                "Frozen evaluation checkpoint is not marked as trained."
+            )
+        self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+        return "loaded_frozen"
 
     def _load_trained_checkpoint(self) -> str:
         if not self.trained_checkpoint_path.exists():
