@@ -115,18 +115,20 @@ The server's `online-mode=true` setting is intentional. Do not switch it off to 
 
 The same Microsoft account should not be used simultaneously by the normal client and the Mineflayer bot. After manually verifying the server, close the game client before the Mineflayer authentication test. We can use a viewer to observe the bot.
 
-## Current observed status (2026-12-07)
+## Current observed status (2026-12-08)
 
-The user downloaded the official 1.21.11 server JAR and the SHA-256 matched the expected value. The first launch unpacked the 1.21.11 server and dependencies, then stopped with the expected EULA message. The initial `server.properties` read warning is expected before the EULA is accepted and the server completes its first startup. The user has not yet reported accepting the EULA or reaching the ready state.
+The user downloaded the official 1.21.11 server JAR and the SHA-256 matched the expected value. The user then accepted the EULA and the server completed initial startup, reporting Survival as the default game mode, preparing the `world` level, and reaching `Done (1.860s)!`.
+
+**Important:** The startup log reported `Starting Minecraft server on *:25565`. This is a wildcard bind, not the intended loopback-only configuration. Stop the running server, edit `server.properties` so `server-ip=127.0.0.1`, verify `online-mode=true`, and restart before connecting a client or Mineflayer. The server should then report a loopback bind.
 
 ## Phase 0 / Phase 1 verification record
 
 - [x] Server JAR downloaded from Mojang CDN.
 - [x] SHA-256 verified.
-- [ ] EULA reviewed and personally accepted if applicable.
+- [x] EULA accepted by the user; server successfully completed first startup.
 - [ ] Local-only bind confirmed (`127.0.0.1`).
-- [ ] Online authentication enabled.
-- [ ] Server starts and reaches ready state.
+- [ ] Online authentication confirmed (`online-mode=true`).
+- [x] Server starts and reaches ready state (initial startup tested; repeat after local-only configuration).
 - [ ] Java client can join `localhost:25565`.
 - [ ] Clean shutdown preserves the world.
 
