@@ -317,7 +317,7 @@ function startBody() {
   });
 
   bot.once("spawn", () => {
-    console.log("[MINEBRAIN] Spawned. Neural control enabled.");
+    console.log("[MINEBRAIN] Spawned. Neural control and navigation safety enabled.");
 
     previousHealth = Number.isFinite(bot.health) ? bot.health : null;
     previousFood = Number.isFinite(bot.food) ? bot.food : null;
