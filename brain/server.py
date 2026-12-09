@@ -149,6 +149,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     TypeError,
                     ValueError,
                     RuntimeError,
+                    OSError,
                     sqlite3.Error,
                 ) as error:
                     self._reply({"ok": False, "error": str(error)})
