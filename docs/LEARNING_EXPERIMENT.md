@@ -81,7 +81,28 @@ To evaluate the preserved untrained baseline without training, use:
 
     .\.venv\Scripts\python.exe -m brain.server --baseline
 
-Do not run baseline and training servers simultaneously because both use port 8765.
+To evaluate the saved PPO-trained policy without changing its weights, use:
+
+    .\.venv\Scripts\python.exe -m brain.server --eval-trained
+
+The frozen trained-evaluation mode requires an existing
+`checkpoints/minebrain_ppo_v2.pt` file. It exits with a clear error if that
+checkpoint is missing. The `--baseline` and `--eval-trained` modes are
+mutually exclusive, and both disable PPO updates.
+
+After a run ends, inspect recent per-run metrics with:
+
+    .\.venv\Scripts\python.exe -m memory.evaluate --limit 5
+
+To inspect a specific run, pass its ID:
+
+    .\.venv\Scripts\python.exe -m memory.evaluate --run-id <run-id>
+
+The report includes unique 4x4 X/Z cells, horizontal path distance, net
+displacement, health and hunger decreases, deaths, reward, and action counts.
+Use the run ID and startup policy-mode log to identify which policy was tested.
+
+Do not run two brain servers simultaneously because both use port 8765.
 
 ## Evaluation discipline
 
