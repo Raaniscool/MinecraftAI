@@ -88,6 +88,53 @@ def main() -> None:
         for row in decision_counts:
             print("  " + row["action_name"] + ": " + str(row["total"]))
 
+        transition_summary = connection.execute(
+            """
+            SELECT COUNT(*) AS total, COALESCE(SUM(reward), 0.0) AS reward_sum,
+                   COALESCE(AVG(reward), 0.0) AS reward_mean,
+                   COALESCE(SUM(done), 0) AS terminal_count
+            FROM transitions
+            """
+        ).fetchone()
+        print()
+        print("Experience transitions: " + str(transition_summary["total"]))
+        print("  Total recorded reward: " + str(round(transition_summary["reward_sum"], 4)))
+        print("  Mean reward per transition: " + str(round(transition_summary["reward_mean"], 4)))
+        print("  Terminal transitions: " + str(transition_summary["terminal_count"]))
+
+        training_updates = connection.execute(
+            """
+            SELECT update_count, total_timesteps, batch_size, reward_mean,
+                   reward_sum, policy_loss, value_loss, entropy, created_at
+            FROM training_updates
+            ORDER BY training_update_id DESC
+            LIMIT ?
+            """,
+            (args.limit,),
+        ).fetchall()
+        total_updates = connection.execute(
+            "SELECT COUNT(*) AS total FROM training_updates"
+        ).fetchone()["total"]
+        print()
+        print("PPO training updates: " + str(total_updates))
+        if not training_updates:
+            print("  No PPO updates yet.")
+        for update in training_updates:
+            print(
+                "  update "
+                + str(update["update_count"])
+                + " | steps "
+                + str(update["total_timesteps"])
+                + " | batch "
+                + str(update["batch_size"])
+                + " | mean reward "
+                + str(round(update["reward_mean"], 4))
+                + " | policy loss "
+                + str(round(update["policy_loss"], 4))
+                + " | value loss "
+                + str(round(update["value_loss"], 4))
+            )
+
         latest_decisions = connection.execute(
             """
             SELECT observation_sequence, action_name, duration_ticks,
