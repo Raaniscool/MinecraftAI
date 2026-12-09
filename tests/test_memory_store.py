@@ -1,0 +1,96 @@
+"""Tests for MINEBRAIN's persistent memory store."""
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from memory.store import open_database, record_message
+
+
+class MemoryStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.database_path = Path(self.temp_dir.name) / "test_memory.sqlite3"
+        self.connection = open_database(self.database_path)
+
+    def tearDown(self) -> None:
+        self.connection.close()
+        self.temp_dir.cleanup()
+
+    @staticmethod
+    def make_message(
+        message_type: str, sequence: int, payload: dict
+    ) -> dict:
+        return {
+            "protocol_version": 1,
+            "message_type": message_type,
+            "agent_id": "minebrain-test",
+            "run_id": "run-test-001",
+            "sequence": sequence,
+            "sent_at_ms": 1_798_000_000_000,
+            "payload": payload,
+        }
+
+    def test_persists_observation_and_event(self) -> None:
+        observation = self.make_message(
+            "observation",
+            1,
+            {
+                "observation_id": 1,
+                "position": {"x": 1.5, "y": 64, "z": -2.5},
+                "health": 20,
+            },
+        )
+        event = self.make_message(
+            "event",
+            2,
+            {"event_type": "health_decreased", "previous": 20, "current": 16},
+        )
+
+        record_message(self.connection, observation)
+        record_message(self.connection, event)
+
+        rows = self.connection.execute(
+            "SELECT message_type, payload_json FROM records ORDER BY sequence"
+        ).fetchall()
+        self.assertEqual([row["message_type"] for row in rows], ["observation", "event"])
+        self.assertIn('"health":20', rows[0]["payload_json"])
+
+        run = self.connection.execute(
+            "SELECT status FROM runs WHERE run_id = 'run-test-001'"
+        ).fetchone()
+        self.assertEqual(run["status"], "active")
+
+    def test_run_ended_marks_run_completed(self) -> None:
+        record_message(
+            self.connection,
+            self.make_message("event", 1, {"event_type": "run_started"}),
+        )
+        record_message(
+            self.connection,
+            self.make_message("event", 2, {"event_type": "run_ended"}),
+        )
+
+        run = self.connection.execute(
+            "SELECT status, ended_at FROM runs WHERE run_id = 'run-test-001'"
+        ).fetchone()
+        self.assertEqual(run["status"], "completed")
+        self.assertIsNotNone(run["ended_at"])
+
+    def test_rejects_duplicate_sequence(self) -> None:
+        message = self.make_message("event", 1, {"event_type": "spawned"})
+        record_message(self.connection, message)
+        with self.assertRaises(sqlite3.IntegrityError):
+            record_message(self.connection, message)
+
+    def test_rejects_unsupported_protocol(self) -> None:
+        message = self.make_message("event", 1, {"event_type": "spawned"})
+        message["protocol_version"] = 999
+        with self.assertRaises(ValueError):
+            record_message(self.connection, message)
+
+
+if __name__ == "__main__":
+    unittest.main()
