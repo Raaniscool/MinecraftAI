@@ -2,6 +2,26 @@
 
 This roadmap covers the first working prototype, then the research expansions that become possible after it works. Phases are intentionally substantial. Each phase must finish its own research, design, implementation, tests, results, and audit before the next phase is treated as active.
 
+
+## Fast-track prototype track
+
+To reach a complete working system sooner, the first integrated prototype is being assembled as a vertical slice across the body, sensory, untrained-policy, and persistent-memory work. The phase boundaries remain useful for research and audits, but the project does not need to finish every subtask in strict sequence before the first end-to-end test.
+
+The fast-track slice consists of:
+- Mineflayer body with bounded observations and primitive movement controls.
+- A small CPU ActorCritic neural network with a 12-feature input and nine discrete action outputs.
+- A local-only Node.js/Python JSON Lines bridge.
+- Stochastic action selection from the untrained policy, with action duration clamped by the body adapter.
+- SQLite storage for observations, events, and the action chosen for each observation.
+- A separate model checkpoint, not mixed with experience records.
+- Automated unit and TCP integration tests.
+
+**What it proves:** the complete observation -> neural policy -> action -> persistent record loop.
+
+**What it does not prove:** learned behavior, survival skill, or improvement. The first policy is untrained. The next learning milestone must define an explicit objective, algorithm, and evaluation baseline before any training result is claimed.
+
+See [docs/FAST_TRACK_PROTOTYPE.md](docs/FAST_TRACK_PROTOTYPE.md) for the current run instructions.
+
 ## Phase 0 — Research and architecture
 
 **Objective:** Choose a practical, supportable architecture for a local, CPU-friendly Minecraft AI experiment.
