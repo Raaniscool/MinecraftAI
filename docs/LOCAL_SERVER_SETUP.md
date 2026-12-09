@@ -119,7 +119,7 @@ The same Microsoft account should not be used simultaneously by the normal clien
 
 The user downloaded the official 1.21.11 server JAR and the SHA-256 matched the expected value. The user then accepted the EULA and the server completed initial startup, reporting Survival as the default game mode, preparing the `world` level, and reaching `Done (1.860s)!`.
 
-**Important:** The startup log reported `Starting Minecraft server on *:25565`. This is a wildcard bind, not the intended loopback-only configuration. Stop the running server, edit `server.properties` so `server-ip=127.0.0.1`, verify `online-mode=true`, and restart before connecting a client or Mineflayer. The server should then report a loopback bind.
+**Initial startup:** The first server start reported a wildcard bind (`*:25565`). The user replaced the full `server.properties` with a cleaned configuration, including `server-ip=127.0.0.1`, `online-mode=true`, `max-players=2`, `view-distance=6`, and `simulation-distance=4`. The next startup confirmed `Starting Minecraft server on 127.0.0.1:25565`, prepared the `world`, and reached `Done (0.626s)!`. It later logged `Server empty for 60 seconds, pausing`, consistent with `pause-when-empty-seconds=60`; this is not a startup failure. The server is ready for a Java-client join test.
 
 ## Phase 0 / Phase 1 verification record
 
