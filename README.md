@@ -90,6 +90,8 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
 - `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
+- `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
+- `brain/ppo.py` and `brain/rewards.py` — PPO trainer and spatial exploration objective.
 - `brain/` — observation encoder, ActorCritic network, policy sampler, and local decision server.
 - `memory/` — SQLite memory schema, recorder, and inspection utility.
 
@@ -97,7 +99,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 
 The first integrated prototype is being built as a vertical slice rather than waiting for every phase to finish in strict order. The current implementation adds a CPU ActorCritic policy, a local two-way Node/Python bridge, allowlisted primitive movement, SQLite decision recording, and a separate initial model checkpoint. See [Fast-track prototype instructions](docs/FAST_TRACK_PROTOTYPE.md) for setup and tests.
 
-The policy is currently **untrained**. It samples actions from an untrained neural network to verify the complete observation -> decision -> action -> memory loop. It does not yet demonstrate learned Minecraft behavior.
+The first version now includes a PPO learning path. The original v1 untrained checkpoint is preserved, a new schema-v2 baseline is stored separately, and PPO writes trained weights/optimizer state to its own checkpoint. The objective rewards new 4×4 horizontal world cells, with small step and damage costs. This tests a narrow exploration behavior; it does not establish general Minecraft competence.
 
 ## Current status
 
@@ -107,6 +109,8 @@ The policy is currently **untrained**. It samples actions from an untrained neur
 
 **Persistent memory:** The initial Python/SQLite recorder saved observations and events to a local database. Existing schema version 1 databases are extended to version 2 with a separate neural-decision table.
 
-**Fast-track neural prototype:** Added a 12-feature observation encoder, small shared-trunk ActorCritic model, stochastic untrained action selection, a localhost decision server, a Mineflayer movement adapter, action decision persistence, and a separate initial model checkpoint. Automated unit and TCP integration tests are included. The new body/brain combination still needs to be pulled and tested on the user's PC before this milestone can be considered verified.
+**Fast-track neural prototype:** A 12-feature encoder, shared-trunk ActorCritic, localhost Node/Python bridge, allowlisted Mineflayer movement, SQLite observations/events/decisions, and separate model checkpoints are implemented. The live untrained control loop was verified in Minecraft.
+
+**Learning experiment:** Added spatial novelty rewards, completed transition persistence, PPO with GAE, a separate trained checkpoint with optimizer state, training metrics, a baseline-only mode, and tests for the learning pipeline. The PPO implementation must still pass the user's local tests and be observed in a live training run before learning performance is considered verified.
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
