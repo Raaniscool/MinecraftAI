@@ -280,7 +280,7 @@ These are local checks, not research assumptions:
 - [x] Confirm `npm audit` reports zero vulnerabilities after the UUID override.
 - [x] Download the official Mojang 1.21.11 server JAR and verify its SHA-256 checksum.
 - [x] User accepted the EULA and the server completed first startup with `Done (1.860s)!`, default game type Survival, and world `world`.
-- [ ] Change server bind from wildcard `*:25565` to loopback `127.0.0.1` before allowing clients to join. See `docs/LOCAL_SERVER_SETUP.md`.
+- [x] Configure server bind to `127.0.0.1`, retain `online-mode=true`, and restart; user confirmed startup log `Starting Minecraft server on 127.0.0.1:25565` followed by `Done (0.626s)!`.
 - [ ] Verify normal Microsoft authentication through Mineflayer.
 - [ ] Confirm the bot can join, appear in-world, and be viewed.
 - [ ] Verify one movement command and one interaction command.
@@ -288,4 +288,4 @@ These are local checks, not research assumptions:
 - [ ] Measure baseline RAM and CPU usage.
 - [ ] Pin package versions and write the Phase 1 setup instructions.
 
-PyTorch's official Windows page lists Python 3.10–3.14 as supported, and CPU-only installation is verified locally. Mineflayer 4.39.0 and its key dependency modules load after the UUID override, but this does not yet prove that Microsoft authentication or a live Minecraft connection works. The package override is now committed in `package.json` and `package-lock.json`; recheck it after dependency updates. The user confirmed commit `4efc56e` was pushed and the working tree is clean. The server JAR checksum is verified and the EULA was accepted by the user; the server completed initial startup. The observed log showed `Starting Minecraft server on *:25565`, so the server must be stopped and bound to loopback before proceeding. Java-client and Mineflayer connection smoke tests remain.
+PyTorch's official Windows page lists Python 3.10–3.14 as supported, and CPU-only installation is verified locally. Mineflayer 4.39.0 and its key dependency modules load after the UUID override, but this does not yet prove that Microsoft authentication or a live Minecraft connection works. The package override is now committed in `package.json` and `package-lock.json`; recheck it after dependency updates. The user confirmed commit `4efc56e` was pushed and the working tree is clean. The server JAR checksum is verified and the EULA was accepted by the user; the server completed initial startup. The user then corrected the bind to `127.0.0.1`; the server startup log confirmed `Starting Minecraft server on 127.0.0.1:25565` and `Done (0.626s)!`. The subsequent `Server empty for 60 seconds, pausing` message is consistent with the configured empty-server pause behavior. Java-client and Mineflayer connection smoke tests remain.
