@@ -1,0 +1,373 @@
+"use strict";
+
+const mineflayer = require("mineflayer");
+const { createMemoryBridge } = require("./memory_bridge");
+
+const CONTROL_NAMES = [
+  "forward",
+  "back",
+  "left",
+  "right",
+  "jump",
+  "sneak",
+  "sprint",
+  "attack",
+  "use"
+];
+
+const ACTION_CONTROLS = {
+  idle: [],
+  forward: ["forward"],
+  backward: ["back"],
+  strafe_left: ["left"],
+  strafe_right: ["right"],
+  jump: ["jump"],
+  forward_jump: ["forward", "jump"],
+  look_left: [],
+  look_right: []
+};
+
+const ACTION_INTERVAL_MS = 1000;
+const memory = createMemoryBridge({
+  host: "127.0.0.1",
+  port: 8765,
+  agentId: "minebrain-001"
+});
+
+let bot = null;
+let observationNumber = 0;
+let previousHealth = null;
+let previousFood = null;
+let previousNearbyEntityIds = new Set();
+let observationTimer = null;
+let actionTimer = null;
+let shuttingDown = false;
+
+function recordEvent(eventType, details = {}) {
+  const event = {
+    ...details,
+    event_type: eventType,
+    timestamp: new Date().toISOString()
+  };
+
+  console.log("[MINEBRAIN EVENT]", eventType, details);
+  memory.send("event", event);
+}
+
+function clearControls() {
+  if (!bot) return;
+
+  try {
+    if (typeof bot.clearControlStates === "function") {
+      bot.clearControlStates();
+      return;
+    }
+  } catch (error) {
+    console.warn("[BODY] clearControlStates failed:", error.message);
+  }
+
+  for (const control of CONTROL_NAMES) {
+    try {
+      bot.setControlState(control, false);
+    } catch {
+      // Keep clearing the remaining controls if one control is unavailable.
+    }
+  }
+}
+
+function applyAction(action, policy, observationSequence) {
+  if (!bot || !bot.entity || shuttingDown) return;
+
+  if (!action || typeof action.name !== "string") {
+    console.warn("[BODY] Rejected malformed action from Python.");
+    return;
+  }
+
+  const controlList = ACTION_CONTROLS[action.name];
+  if (!controlList) {
+    console.warn("[BODY] Rejected non-allowlisted action:", action.name);
+    recordEvent("action_rejected", {
+      action_name: action.name,
+      reason: "not_allowlisted"
+    });
+    return;
+  }
+
+  const rawDuration = Number(action.duration_ticks);
+  if (!Number.isFinite(rawDuration)) {
+    console.warn("[BODY] Rejected action with invalid duration.");
+    return;
+  }
+
+  const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
+
+  if (actionTimer) clearTimeout(actionTimer);
+  clearControls();
+
+  if (action.name === "look_left" || action.name === "look_right") {
+    const direction = action.name === "look_left" ? -1 : 1;
+    const nextYaw = bot.entity.yaw + direction * 0.35;
+
+    bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
+      console.warn("[BODY] Look action failed:", error.message);
+    });
+  }
+
+  for (const control of controlList) {
+    bot.setControlState(control, true);
+  }
+
+  actionTimer = setTimeout(() => {
+    clearControls();
+    actionTimer = null;
+  }, durationTicks * 50);
+
+  const policyValue =
+    policy && Number.isFinite(policy.value_estimate)
+      ? Number(policy.value_estimate.toFixed(4))
+      : null;
+
+  console.log(
+    "[MINEBRAIN ACTION]",
+    action.name,
+    "|",
+    durationTicks,
+    "ticks",
+    "| observation",
+    observationSequence,
+    "| value estimate",
+    policyValue
+  );
+
+  recordEvent("action_applied", {
+    action_name: action.name,
+    duration_ticks: durationTicks,
+    observation_sequence: observationSequence
+  });
+}
+
+function getObservation() {
+  if (!bot || !bot.entity || !bot.entity.position) return null;
+
+  const position = bot.entity.position;
+  const blockBelow = bot.blockAt(position.offset(0, -1, 0));
+  const velocity = bot.entity.velocity || { x: 0, y: 0, z: 0 };
+
+  const nearbyEntities = Object.values(bot.entities)
+    .filter(entity => {
+      if (!entity || entity === bot.entity || !entity.position) return false;
+      return entity.position.distanceTo(position) <= 8;
+    })
+    .map(entity => ({
+      entity_id: entity.id,
+      name: entity.name || "unknown",
+      username: entity.username || null,
+      type: entity.type || "unknown",
+      position: {
+        x: Number(entity.position.x.toFixed(2)),
+        y: Number(entity.position.y.toFixed(2)),
+        z: Number(entity.position.z.toFixed(2))
+      },
+      distance: Number(entity.position.distanceTo(position).toFixed(2))
+    }));
+
+  return {
+    observation_id: ++observationNumber,
+    timestamp: new Date().toISOString(),
+
+    position: {
+      x: Number(position.x.toFixed(2)),
+      y: Number(position.y.toFixed(2)),
+      z: Number(position.z.toFixed(2))
+    },
+
+    orientation: {
+      yaw: Number(bot.entity.yaw.toFixed(3)),
+      pitch: Number(bot.entity.pitch.toFixed(3))
+    },
+
+    velocity: {
+      x: Number(velocity.x.toFixed(3)),
+      y: Number(velocity.y.toFixed(3)),
+      z: Number(velocity.z.toFixed(3))
+    },
+
+    on_ground: Boolean(bot.entity.onGround),
+    health: Number.isFinite(bot.health) ? bot.health : null,
+    hunger: Number.isFinite(bot.food) ? bot.food : null,
+
+    environment: {
+      block_below: blockBelow ? blockBelow.name : null,
+      dimension: bot.game ? bot.game.dimension : null
+    },
+
+    nearby_entities: nearbyEntities
+  };
+}
+
+function observe() {
+  const observation = getObservation();
+  if (!observation) return;
+
+  console.log("\n[MINEBRAIN OBSERVATION]");
+  console.log(JSON.stringify(observation, null, 2));
+
+  const currentNearbyIds = new Set();
+
+  for (const entity of observation.nearby_entities) {
+    const entityKey = String(entity.entity_id);
+    currentNearbyIds.add(entityKey);
+
+    if (!previousNearbyEntityIds.has(entityKey)) {
+      recordEvent("entity_entered_range", { entity });
+    }
+  }
+
+  for (const entityId of previousNearbyEntityIds) {
+    if (!currentNearbyIds.has(entityId)) {
+      recordEvent("entity_left_range", { entity_id: entityId });
+    }
+  }
+
+  previousNearbyEntityIds = currentNearbyIds;
+  memory.send("observation", observation);
+}
+
+function startBody() {
+  memory.setActionHandler(applyAction);
+
+  bot = mineflayer.createBot({
+    host: "127.0.0.1",
+    port: 25565,
+    username: "MINEBRAIN",
+    auth: "offline",
+    version: "1.21.11"
+  });
+
+  bot.once("login", () => {
+    console.log("[MINEBRAIN] Logged in.");
+    recordEvent("logged_in");
+  });
+
+  bot.once("spawn", () => {
+    console.log("[MINEBRAIN] Spawned. Neural control enabled.");
+
+    previousHealth = Number.isFinite(bot.health) ? bot.health : null;
+    previousFood = Number.isFinite(bot.food) ? bot.food : null;
+
+    recordEvent("spawned", {
+      position: {
+        x: Number(bot.entity.position.x.toFixed(2)),
+        y: Number(bot.entity.position.y.toFixed(2)),
+        z: Number(bot.entity.position.z.toFixed(2))
+      }
+    });
+
+    observe();
+
+    if (observationTimer) clearInterval(observationTimer);
+    observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
+  });
+
+  bot.on("health", () => {
+    const currentHealth = bot.health;
+    const currentFood = bot.food;
+
+    if (
+      previousHealth !== null &&
+      Number.isFinite(currentHealth) &&
+      currentHealth !== previousHealth
+    ) {
+      const eventType =
+        currentHealth < previousHealth ? "health_decreased" : "health_increased";
+
+      recordEvent(eventType, {
+        previous: previousHealth,
+        current: currentHealth
+      });
+    }
+
+    if (
+      previousFood !== null &&
+      Number.isFinite(currentFood) &&
+      currentFood !== previousFood
+    ) {
+      const eventType =
+        currentFood < previousFood ? "hunger_decreased" : "hunger_increased";
+
+      recordEvent(eventType, {
+        previous: previousFood,
+        current: currentFood
+      });
+    }
+
+    previousHealth = Number.isFinite(currentHealth)
+      ? currentHealth
+      : previousHealth;
+    previousFood = Number.isFinite(currentFood) ? currentFood : previousFood;
+  });
+
+  bot.on("death", () => {
+    if (actionTimer) clearTimeout(actionTimer);
+    actionTimer = null;
+    clearControls();
+    recordEvent("death");
+  });
+
+  bot.on("respawn", () => {
+    previousNearbyEntityIds.clear();
+    recordEvent("respawn");
+  });
+
+  bot.on("kicked", reason => {
+    recordEvent("kicked", { reason: String(reason) });
+  });
+
+  bot.on("error", error => {
+    console.error("[MINEBRAIN ERROR]", error.message);
+    recordEvent("adapter_error", { message: error.message });
+  });
+
+  bot.on("end", () => {
+    console.log("[MINEBRAIN] Disconnected.");
+
+    if (observationTimer) clearInterval(observationTimer);
+    if (actionTimer) clearTimeout(actionTimer);
+
+    observationTimer = null;
+    actionTimer = null;
+    recordEvent("adapter_disconnected");
+    memory.close();
+  });
+}
+
+process.once("SIGINT", () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.log("\n[MINEBRAIN] Shutdown requested.");
+  recordEvent("shutdown_requested");
+
+  if (observationTimer) clearInterval(observationTimer);
+  if (actionTimer) clearTimeout(actionTimer);
+  observationTimer = null;
+  actionTimer = null;
+  clearControls();
+
+  if (bot && typeof bot.quit === "function") {
+    bot.quit("MINEBRAIN local shutdown");
+  } else {
+    memory.close();
+  }
+});
+
+memory.connect()
+  .then(() => {
+    console.log("[MINEBRAIN] Agent:", memory.agentId);
+    console.log("[MINEBRAIN] Run:", memory.runId);
+    startBody();
+  })
+  .catch(error => {
+    console.error("[MINEBRAIN] Startup failed:", error.message);
+    process.exitCode = 1;
+  });
