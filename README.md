@@ -90,8 +90,20 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
 - `docs/LOCAL_SERVER_SETUP.md` — local, authenticated Minecraft 1.21.11 server setup and verification.
 
+## Fast-track first prototype
+
+The first integrated prototype is being built as a vertical slice rather than waiting for every phase to finish in strict order. The current implementation adds a CPU ActorCritic policy, a local two-way Node/Python bridge, allowlisted primitive movement, SQLite decision recording, and a separate initial model checkpoint. See [Fast-track prototype instructions](docs/FAST_TRACK_PROTOTYPE.md) for setup and tests.
+
+The policy is currently **untrained**. It samples actions from an untrained neural network to verify the complete observation -> decision -> action -> memory loop. It does not yet demonstrate learned Minecraft behavior.
+
 ## Current status
 
-**Phase 0: research and architecture — local Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 verified. Mineflayer 4.39.0 loads successfully; a UUID 11.1.1 npm override reduced `npm audit` to zero reported vulnerabilities, and the dependency modules load. Mineflayer 4.39.0 and its dependency modules were committed with package-lock; the local UUID 11.1.1 override is recorded and `npm audit` reports zero vulnerabilities. The official Minecraft 1.21.11 server JAR passed SHA-256 verification. The user accepted the EULA and the server reached `Done` in Survival mode, generating the `world` level. After configuration, the server successfully bound to `127.0.0.1:25565` and reached `Done (0.626s)!`; it later paused while empty according to the configured 60-second empty-server pause. Java-client and Mineflayer authentication tests remain pending.**
+**Research and local setup:** Java 21, Node.js 24.20.0, Python 3.14.6, npm 11.19.0, PyTorch 2.15.0+cpu, and NumPy 2.5.5 were verified in the local development environment. Mineflayer 4.39.0 passed module-load checks and the project dependency audit reported zero vulnerabilities after the documented UUID override. The official Minecraft 1.21.11 server JAR passed SHA-256 verification. The local server is configured on loopback for development.
+
+**Body and sensors:** The Mineflayer player successfully connected, spawned, died, respawned, and produced structured observations. Position, health, hunger, block-below, and nearby-entity detection were smoke-tested. Nearby player detection and disappearance were both observed.
+
+**Persistent memory:** The initial Python/SQLite recorder saved observations and events to a local database. Existing schema version 1 databases are extended to version 2 with a separate neural-decision table.
+
+**Fast-track neural prototype:** Added a 12-feature observation encoder, small shared-trunk ActorCritic model, stochastic untrained action selection, a localhost decision server, a Mineflayer movement adapter, action decision persistence, and a separate initial model checkpoint. Automated unit and TCP integration tests are included. The new body/brain combination still needs to be pulled and tested on the user's PC before this milestone can be considered verified.
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
