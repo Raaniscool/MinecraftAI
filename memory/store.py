@@ -301,6 +301,10 @@ def record_decision(
     probabilities = decision.get("probabilities")
     if not isinstance(probabilities, list) or not probabilities:
         raise ValueError("probabilities must be a non-empty list.")
+    if len(probabilities) != len(ACTION_NAMES):
+        raise ValueError(
+            f"probabilities must contain exactly {len(ACTION_NAMES)} action values."
+        )
     normalized_probabilities = [
         _finite_number(value, "probability") for value in probabilities
     ]
