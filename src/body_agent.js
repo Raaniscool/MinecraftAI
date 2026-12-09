@@ -76,7 +76,12 @@ function clearControls() {
 }
 
 function applyAction(action, policy, observationSequence) {
-  if (!bot || !bot.entity || shuttingDown) return;
+  if (
+    !bot ||
+    !bot.entity ||
+    shuttingDown ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) return;
 
   if (!action || typeof action.name !== "string") {
     console.warn("[BODY] Rejected malformed action from Python.");
