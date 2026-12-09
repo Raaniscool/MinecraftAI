@@ -1,8 +1,4 @@
-"""SQLite persistence for MINEBRAIN observations, events, and decisions.
-
-The database stores what the agent experienced and which action its current
-policy selected. It does not itself train or modify neural-network weights.
-"""
+"""SQLite persistence for MINEBRAIN observations, events, decisions, and PPO data."""
 from __future__ import annotations
 
 import json
@@ -14,7 +10,7 @@ from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 ALLOWED_ACTIONS = {
     "idle",
@@ -111,6 +107,54 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_decisions_run
                 ON decisions(agent_id, run_id, decision_id);
+
+            CREATE TABLE IF NOT EXISTS transitions (
+                transition_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                next_observation_sequence INTEGER,
+                action_index INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                old_log_probability REAL NOT NULL,
+                value_estimate REAL NOT NULL,
+                reward REAL NOT NULL,
+                reward_components_json TEXT NOT NULL,
+                done INTEGER NOT NULL CHECK (done IN (0, 1)),
+                observation_json TEXT NOT NULL,
+                next_observation_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, observation_sequence),
+                FOREIGN KEY (agent_id, run_id)
+                    REFERENCES runs(agent_id, run_id),
+                FOREIGN KEY (agent_id, run_id, observation_sequence)
+                    REFERENCES records(agent_id, run_id, sequence)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_transitions_run
+                ON transitions(agent_id, run_id, transition_id);
+
+            CREATE TABLE IF NOT EXISTS training_updates (
+                training_update_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                update_count INTEGER NOT NULL,
+                total_timesteps INTEGER NOT NULL,
+                batch_size INTEGER NOT NULL,
+                policy_loss REAL NOT NULL,
+                value_loss REAL NOT NULL,
+                entropy REAL NOT NULL,
+                approx_kl REAL NOT NULL,
+                clip_fraction REAL NOT NULL,
+                reward_mean REAL NOT NULL,
+                reward_sum REAL NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (agent_id, run_id)
+                    REFERENCES runs(agent_id, run_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_training_updates_run
+                ON training_updates(agent_id, run_id, update_count);
             """
         )
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -125,14 +169,20 @@ def _required_text(value: Any, field: str, max_length: int = 128) -> str:
     return value
 
 
+def _finite_number(value: Any, field: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+    ):
+        raise ValueError(f"{field} must be a finite number.")
+    return float(value)
+
+
 def record_message(
     connection: sqlite3.Connection, message: dict[str, Any]
 ) -> int:
-    """Validate and persist one observation or event message.
-
-    Sequence numbers are unique across all records for an agent/run. Duplicate
-    messages are rejected rather than silently counted twice.
-    """
+    """Validate and persist one observation or event message."""
     if not isinstance(message, dict):
         raise ValueError("Each incoming message must be a JSON object.")
 
@@ -246,32 +296,20 @@ def record_decision(
     ):
         raise ValueError("duration_ticks must be an integer between 1 and 20.")
 
-    value_estimate = decision.get("value_estimate")
-    if (
-        isinstance(value_estimate, bool)
-        or not isinstance(value_estimate, (int, float))
-        or not math.isfinite(float(value_estimate))
-    ):
-        raise ValueError("value_estimate must be a finite number.")
-
+    value_estimate = _finite_number(decision.get("value_estimate"), "value_estimate")
     probabilities = decision.get("probabilities")
     if not isinstance(probabilities, list) or not probabilities:
         raise ValueError("probabilities must be a non-empty list.")
-    if any(
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(float(value))
-        or float(value) < 0.0
-        for value in probabilities
-    ):
-        raise ValueError("probabilities must contain finite non-negative numbers.")
-    if not math.isclose(sum(float(value) for value in probabilities), 1.0, abs_tol=1e-4):
+    normalized_probabilities = [
+        _finite_number(value, "probability") for value in probabilities
+    ]
+    if any(value < 0.0 for value in normalized_probabilities):
+        raise ValueError("probabilities must be non-negative.")
+    if not math.isclose(sum(normalized_probabilities), 1.0, abs_tol=1e-4):
         raise ValueError("probabilities must sum to 1.")
 
     probabilities_json = json.dumps(
-        [float(value) for value in probabilities],
-        separators=(",", ":"),
-        allow_nan=False,
+        normalized_probabilities, separators=(",", ":"), allow_nan=False
     )
     created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -289,10 +327,165 @@ def record_decision(
                 observation_sequence,
                 action_name,
                 duration_ticks,
-                float(value_estimate),
+                value_estimate,
                 probabilities_json,
                 created_at,
             ),
         )
 
+    return int(cursor.lastrowid)
+
+
+def record_transition(
+    connection: sqlite3.Connection,
+    *,
+    agent_id: str,
+    run_id: str,
+    observation_sequence: int,
+    next_observation_sequence: int | None,
+    action_index: int,
+    action_name: str,
+    old_log_probability: float,
+    value_estimate: float,
+    reward: float,
+    reward_components: dict[str, float],
+    done: bool,
+    observation: dict[str, Any],
+    next_observation: dict[str, Any],
+) -> int:
+    """Persist one observation/action/reward/next-observation transition."""
+    agent_id = _required_text(agent_id, "agent_id")
+    run_id = _required_text(run_id, "run_id")
+    if (
+        isinstance(observation_sequence, bool)
+        or not isinstance(observation_sequence, int)
+        or observation_sequence < 1
+    ):
+        raise ValueError("observation_sequence must be a positive integer.")
+    if next_observation_sequence is not None and (
+        isinstance(next_observation_sequence, bool)
+        or not isinstance(next_observation_sequence, int)
+        or next_observation_sequence < 1
+    ):
+        raise ValueError("next_observation_sequence must be null or a positive integer.")
+    if isinstance(action_index, bool) or not isinstance(action_index, int):
+        raise ValueError("action_index must be an integer.")
+    if not 0 <= action_index < len(ALLOWED_ACTIONS):
+        raise ValueError("action_index is outside the action space.")
+    if action_name not in ALLOWED_ACTIONS:
+        raise ValueError(f"Action is not allowlisted: {action_name!r}")
+    old_log_probability = _finite_number(
+        old_log_probability, "old_log_probability"
+    )
+    value_estimate = _finite_number(value_estimate, "value_estimate")
+    reward = _finite_number(reward, "reward")
+    if not isinstance(done, bool):
+        raise ValueError("done must be a boolean.")
+    if not isinstance(reward_components, dict):
+        raise ValueError("reward_components must be an object.")
+    if not isinstance(observation, dict) or not isinstance(next_observation, dict):
+        raise ValueError("observation and next_observation must be objects.")
+
+    observation_json = json.dumps(
+        observation, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
+    next_observation_json = json.dumps(
+        next_observation, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
+    components_json = json.dumps(
+        reward_components, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
+    created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+    with connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO transitions(
+                agent_id, run_id, observation_sequence, next_observation_sequence,
+                action_index, action_name, old_log_probability, value_estimate,
+                reward, reward_components_json, done, observation_json,
+                next_observation_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                agent_id,
+                run_id,
+                observation_sequence,
+                next_observation_sequence,
+                action_index,
+                action_name,
+                old_log_probability,
+                value_estimate,
+                reward,
+                components_json,
+                int(done),
+                observation_json,
+                next_observation_json,
+                created_at,
+            ),
+        )
+    return int(cursor.lastrowid)
+
+
+def record_training_update(
+    connection: sqlite3.Connection,
+    *,
+    agent_id: str,
+    run_id: str,
+    metrics: dict[str, float],
+) -> int:
+    """Persist scalar metrics for one PPO update."""
+    agent_id = _required_text(agent_id, "agent_id")
+    run_id = _required_text(run_id, "run_id")
+    if not isinstance(metrics, dict):
+        raise ValueError("metrics must be an object.")
+
+    integer_fields = ("update_count", "total_timesteps", "batch_size")
+    values: dict[str, int | float] = {}
+    for field in integer_fields:
+        value = metrics.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{field} must be numeric.")
+        if not math.isfinite(float(value)) or int(value) != value or value < 0:
+            raise ValueError(f"{field} must be a non-negative integer.")
+        values[field] = int(value)
+
+    float_fields = (
+        "policy_loss",
+        "value_loss",
+        "entropy",
+        "approx_kl",
+        "clip_fraction",
+        "reward_mean",
+        "reward_sum",
+    )
+    for field in float_fields:
+        values[field] = _finite_number(metrics.get(field), field)
+
+    created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    with connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO training_updates(
+                agent_id, run_id, update_count, total_timesteps, batch_size,
+                policy_loss, value_loss, entropy, approx_kl, clip_fraction,
+                reward_mean, reward_sum, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                agent_id,
+                run_id,
+                values["update_count"],
+                values["total_timesteps"],
+                values["batch_size"],
+                values["policy_loss"],
+                values["value_loss"],
+                values["entropy"],
+                values["approx_kl"],
+                values["clip_fraction"],
+                values["reward_mean"],
+                values["reward_sum"],
+                created_at,
+            ),
+        )
     return int(cursor.lastrowid)
