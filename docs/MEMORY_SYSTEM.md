@@ -1,71 +1,53 @@
 # MINEBRAIN Memory System
 
-This milestone adds persistent recording only. It does not train the policy or make
-MINEBRAIN understand the events it records.
+The SQLite experience store remains part of the fast-track prototype. The integrated neural brain now uses it directly, so the earlier standalone storage-only server is no longer the recommended launch path.
 
 ## Components
 
-- src/body_memory.js collects observations and game events from Mineflayer.
-- src/memory_bridge.js sends versioned JSON Lines messages over TCP.
-- memory/server.py accepts messages on 127.0.0.1:8765 and writes them to SQLite.
-- memory/store.py validates messages and manages the database schema.
-- memory/inspect.py displays a read-only summary of saved records.
-- data/minebrain_memory.sqlite3 is the local runtime database; it is excluded from Git.
+- brain/server.py receives observations and events, runs the neural policy, and returns the selected action.
+- brain/agent.py loads or creates the ActorCritic checkpoint and samples actions.
+- memory/store.py validates and stores observations, events, and neural decisions.
+- memory/inspect.py displays saved runs, records, and decisions.
+- data/minebrain_memory.sqlite3 stores local experience data.
+- checkpoints/minebrain_actor_critic.pt stores model weights separately.
 
-## Start the recorder
+## Run commands
 
-Open a PowerShell window in the repository and start the Python memory receiver:
+Start the neural brain first:
 
-```powershell
-cd "$HOME\Documents\MinecraftAI"
-.\.venv\Scripts\python.exe -m memory.server
-```
+    cd "$HOME\Documents\MinecraftAI"
+    .\.venv\Scripts\python.exe -m brain.server
 
-Leave that window open. It must print that it is listening on 127.0.0.1:8765.
+Then, in a second PowerShell window, start the Mineflayer body:
 
-In a second PowerShell window, start the Minecraft body:
+    cd "$HOME\Documents\MinecraftAI"
+    node .\src\body_agent.js
 
-```powershell
-cd "$HOME\Documents\MinecraftAI"
-node .\src\body.js
-```
+Inspect saved memory in a third PowerShell window:
 
-The Node bridge uses a fixed local address and does not listen for incoming connections.
-Start the memory receiver before the body. The body should refuse to start if the
-receiver cannot be reached.
+    cd "$HOME\Documents\MinecraftAI"
+    .\.venv\Scripts\python.exe -m memory.inspect
 
-## Inspect saved memory
+Run the automated tests:
 
-After observations and events have been recorded, open another PowerShell window and run:
+    .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
-```powershell
-cd "$HOME\Documents\MinecraftAI"
-.\.venv\Scripts\python.exe -m memory.inspect
-```
+See docs/FAST_TRACK_PROTOTYPE.md for the full setup, stop, and restart procedure.
 
-The summary reports agent IDs, runs, observations, events, and a short description
-of the latest records.
+## Persistence boundaries
 
-## Run the storage tests
+- Every body process creates a new run ID. The agent ID remains minebrain-001.
+- Observations and events are written to SQLite with protocol and sequence validation.
+- Each observation receives a neural decision stored in a separate decisions table row.
+- The initial model checkpoint is stored separately from the experience database.
+- Existing schema version 1 databases are upgraded additively to schema version 2.
+- A clean body shutdown sends run_ended. Forced termination may leave the run marked active.
+- The bridge listens only on 127.0.0.1. Do not expose it to a LAN or the public internet.
 
-```powershell
-cd "$HOME\Documents\MinecraftAI"
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
+## Memory is not learning
 
-The tests use a temporary database, not the live MINEBRAIN memory file.
+The SQLite database records inputs, events, and selected actions. It does not itself update network weights. The first ActorCritic policy is untrained, and its value output is diagnostic only. A later learning experiment must define a reward/objective, algorithm, checkpoints, and comparison against the untrained baseline.
 
-## Data and recovery notes
+## Legacy storage-only server
 
-- Each body process creates a new run ID. The agent ID remains minebrain-001.
-- Every message has a protocol version and a sequence number. Duplicate sequence
-  numbers are rejected instead of being silently counted twice.
-- Each message is committed to SQLite before the receiver acknowledges it.
-- WAL mode and a database busy timeout are enabled.
-- A clean body shutdown sends a run_ended event. A forced process termination can
-  leave the run marked active; this is useful evidence that the run ended
-  unexpectedly rather than appearing complete.
-- The bridge is bound to loopback only. Do not change it to 0.0.0.0, port-forward
-  it, or expose it to another device.
-- Observations and event records are not training data until a later experiment
-  defines how to sample them and what objective to learn.
+memory.server remains available for isolated storage tests from the earlier milestone. Do not run it at the same time as brain.server because both use port 8765 by default.
