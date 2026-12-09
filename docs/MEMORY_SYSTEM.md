@@ -50,7 +50,7 @@ See docs/FAST_TRACK_PROTOTYPE.md for the full setup, stop, and restart procedure
 
 ## Memory is not learning
 
-The SQLite database records inputs, events, and selected actions. It does not itself update network weights. The first ActorCritic policy is untrained, and its value output is diagnostic only. A later learning experiment must define a reward/objective, algorithm, checkpoints, and comparison against the untrained baseline.
+The SQLite database records inputs, events, selected actions, completed transitions, and PPO metrics. The default brain server trains a separate ActorCritic policy using the spatial-novelty reward described in docs/LEARNING_EXPERIMENT.md. The original untrained baseline is never overwritten. A single PPO update does not prove that the agent has learned useful exploration; compare trained and baseline policies across repeated runs.
 
 ## Legacy storage-only server
 
