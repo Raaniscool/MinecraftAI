@@ -115,7 +115,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         logging.info("Body connected from %s", peer)
         connection = open_database(self.server.database_path)
         reward_tracker = ExplorationReward()
-        pending: dict[str, Any] | None = None
+        pending_holder: list[dict[str, Any] | None] = [None]
 
         try:
             while True:
@@ -140,11 +140,8 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                             connection,
                             message,
                             reward_tracker,
-                            pending_holder=[pending],
+                            pending_holder=pending_holder,
                         )
-                        # _handle_message returns the updated pending state
-                        # through the holder; kept explicit for each session.
-                    # The state holder is handled below in the inlined helper.
                 except (
                     UnicodeDecodeError,
                     json.JSONDecodeError,
