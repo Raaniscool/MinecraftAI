@@ -6,7 +6,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory.store import open_database, record_decision, record_message
+from memory.store import (
+    open_database,
+    record_decision,
+    record_message,
+    record_training_update,
+    record_transition,
+)
 
 
 class MemoryStoreTests(unittest.TestCase):
@@ -120,6 +126,75 @@ class MemoryStoreTests(unittest.TestCase):
             record_decision(
                 self.connection, "minebrain-test", "run-test-001", 1, decision
             )
+
+    def test_persists_transition_and_training_metrics(self) -> None:
+        observation = self.make_message(
+            "observation",
+            1,
+            {
+                "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+                "health": 20,
+                "hunger": 20,
+            },
+        )
+        next_observation = self.make_message(
+            "observation",
+            2,
+            {
+                "position": {"x": 5.0, "y": 64.0, "z": 0.0},
+                "health": 20,
+                "hunger": 20,
+            },
+        )
+        record_message(self.connection, observation)
+        record_message(self.connection, next_observation)
+
+        record_transition(
+            self.connection,
+            agent_id="minebrain-test",
+            run_id="run-test-001",
+            observation_sequence=1,
+            next_observation_sequence=2,
+            action_index=1,
+            action_name="forward",
+            old_log_probability=-2.1972,
+            value_estimate=0.0,
+            reward=0.99,
+            reward_components={"discovery": 1.0, "step_cost": -0.01},
+            done=False,
+            observation=observation["payload"],
+            next_observation=next_observation["payload"],
+        )
+        transition = self.connection.execute(
+            "SELECT reward, done, action_name FROM transitions"
+        ).fetchone()
+        self.assertAlmostEqual(transition["reward"], 0.99)
+        self.assertEqual(transition["done"], 0)
+        self.assertEqual(transition["action_name"], "forward")
+
+        metrics = {
+            "update_count": 1.0,
+            "total_timesteps": 8.0,
+            "batch_size": 8.0,
+            "policy_loss": 0.01,
+            "value_loss": 0.25,
+            "entropy": 2.19,
+            "approx_kl": 0.001,
+            "clip_fraction": 0.0,
+            "reward_mean": 0.1,
+            "reward_sum": 0.8,
+        }
+        record_training_update(
+            self.connection,
+            agent_id="minebrain-test",
+            run_id="run-test-001",
+            metrics=metrics,
+        )
+        update = self.connection.execute(
+            "SELECT update_count, batch_size FROM training_updates"
+        ).fetchone()
+        self.assertEqual(update["update_count"], 1)
+        self.assertEqual(update["batch_size"], 8)
 
     def test_rejects_unsupported_protocol(self) -> None:
         message = self.make_message("event", 1, {"event_type": "spawned"})
