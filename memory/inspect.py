@@ -157,7 +157,7 @@ def main() -> None:
                 + decision["action_name"]
                 + " ( "
                 + str(decision["duration_ticks"])
-                + " ticks; value estimate "
+                + " ticks; critic output "
                 + str(round(decision["value_estimate"], 4))
                 + " )"
             )
