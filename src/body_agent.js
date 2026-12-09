@@ -2,6 +2,11 @@
 
 const mineflayer = require("mineflayer");
 const { createMemoryBridge } = require("./memory_bridge");
+const {
+  isHostileEntity,
+  scanNavigation,
+  selectSafetyOverride
+} = require("./navigation_safety");
 
 const CONTROL_NAMES = [
   "forward",
@@ -41,6 +46,7 @@ let previousFood = null;
 let previousNearbyEntityIds = new Set();
 let observationTimer = null;
 let actionTimer = null;
+let lastObservation = null;
 let shuttingDown = false;
 
 function recordEvent(eventType, details = {}) {
@@ -88,8 +94,8 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
 
-  const controlList = ACTION_CONTROLS[action.name];
-  if (!controlList) {
+  const policyControls = ACTION_CONTROLS[action.name];
+  if (!policyControls) {
     console.warn("[BODY] Rejected non-allowlisted action:", action.name);
     recordEvent("action_rejected", {
       action_name: action.name,
@@ -104,12 +110,52 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
 
-  const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
+  let executedActionName = action.name;
+  let controlList = [...policyControls];
+  let durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
+  let safetyOverride = null;
 
-  if (actionTimer) clearTimeout(actionTimer);
-  clearControls();
+  if (lastObservation) {
+    safetyOverride = selectSafetyOverride(action.name, lastObservation);
+  }
 
-  if (action.name === "look_left" || action.name === "look_right") {
+  if (safetyOverride) {
+    executedActionName = safetyOverride.action_name;
+    const overrideControls = ACTION_CONTROLS[executedActionName];
+    if (!overrideControls) {
+      console.warn("[BODY] Safety layer returned an invalid action; stopping.");
+      executedActionName = "idle";
+      controlList = [];
+    } else {
+      controlList = [...overrideControls];
+    }
+
+    if (Number.isFinite(safetyOverride.heading)) {
+      bot.look(safetyOverride.heading, bot.entity.pitch, true).catch(error => {
+        console.warn("[BODY] Safety turn failed:", error.message);
+      });
+    }
+
+    if (safetyOverride.sprint && Number(bot.food) > 6) {
+      controlList.push("sprint");
+    }
+
+    const requestedDuration = Number(safetyOverride.duration_ticks);
+    if (Number.isFinite(requestedDuration)) {
+      durationTicks = Math.max(1, Math.min(20, Math.floor(requestedDuration)));
+    }
+
+    recordEvent("safety_override", {
+      policy_action: action.name,
+      executed_action: executedActionName,
+      reason: safetyOverride.reason,
+      direction: safetyOverride.direction || null,
+      hostile_name: safetyOverride.hostile_name || null,
+      hostile_distance: Number.isFinite(Number(safetyOverride.hostile_distance))
+        ? Number(Number(safetyOverride.hostile_distance).toFixed(2))
+        : null
+    });
+  } else if (action.name === "look_left" || action.name === "look_right") {
     const direction = action.name === "look_left" ? -1 : 1;
     const nextYaw = bot.entity.yaw + direction * 0.35;
 
@@ -117,6 +163,9 @@ function applyAction(action, policy, observationSequence) {
       console.warn("[BODY] Look action failed:", error.message);
     });
   }
+
+  if (actionTimer) clearTimeout(actionTimer);
+  clearControls();
 
   for (const control of controlList) {
     bot.setControlState(control, true);
@@ -134,7 +183,8 @@ function applyAction(action, policy, observationSequence) {
 
   console.log(
     "[MINEBRAIN ACTION]",
-    action.name,
+    executedActionName,
+    safetyOverride ? "(safety override from " + action.name + ")" : "",
     "|",
     durationTicks,
     "ticks",
@@ -145,7 +195,9 @@ function applyAction(action, policy, observationSequence) {
   );
 
   recordEvent("action_applied", {
-    action_name: action.name,
+    action_name: executedActionName,
+    policy_action_name: action.name,
+    safety_overridden: Boolean(safetyOverride),
     duration_ticks: durationTicks,
     observation_sequence: observationSequence
   });
@@ -168,6 +220,7 @@ function getObservation() {
       name: entity.name || "unknown",
       username: entity.username || null,
       type: entity.type || "unknown",
+      hostile: isHostileEntity(entity),
       position: {
         x: Number(entity.position.x.toFixed(2)),
         y: Number(entity.position.y.toFixed(2)),
@@ -175,6 +228,13 @@ function getObservation() {
       },
       distance: Number(entity.position.distanceTo(position).toFixed(2))
     }));
+
+  const hostiles = nearbyEntities
+    .filter(entity => entity.hostile)
+    .sort((a, b) => a.distance - b.distance);
+  const navigation = scanNavigation(bot);
+  navigation.hostile_count = hostiles.length;
+  navigation.nearest_hostile = hostiles.length > 0 ? hostiles[0] : null;
 
   return {
     observation_id: ++observationNumber,
@@ -206,6 +266,7 @@ function getObservation() {
       dimension: bot.game ? bot.game.dimension : null
     },
 
+    navigation,
     nearby_entities: nearbyEntities
   };
 }
@@ -214,6 +275,7 @@ function observe() {
   const observation = getObservation();
   if (!observation) return;
 
+  lastObservation = observation;
   console.log("\n[MINEBRAIN OBSERVATION]");
   console.log(JSON.stringify(observation, null, 2));
 
