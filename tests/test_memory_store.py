@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory.store import open_database, record_message
+from memory.store import open_database, record_decision, record_message
 
 
 class MemoryStoreTests(unittest.TestCase):
@@ -84,6 +84,42 @@ class MemoryStoreTests(unittest.TestCase):
         record_message(self.connection, message)
         with self.assertRaises(sqlite3.IntegrityError):
             record_message(self.connection, message)
+
+    def test_records_policy_decision_for_observation(self) -> None:
+        observation = self.make_message(
+            "observation", 1, {"health": 20, "hunger": 20}
+        )
+        record_message(self.connection, observation)
+        decision = {
+            "action_name": "forward",
+            "duration_ticks": 8,
+            "value_estimate": 0.0,
+            "probabilities": [1.0 / 9.0] * 9,
+        }
+        record_decision(
+            self.connection, "minebrain-test", "run-test-001", 1, decision
+        )
+        row = self.connection.execute(
+            "SELECT action_name, duration_ticks FROM decisions"
+        ).fetchone()
+        self.assertEqual(row["action_name"], "forward")
+        self.assertEqual(row["duration_ticks"], 8)
+
+    def test_rejects_non_allowlisted_decision(self) -> None:
+        observation = self.make_message(
+            "observation", 1, {"health": 20, "hunger": 20}
+        )
+        record_message(self.connection, observation)
+        decision = {
+            "action_name": "craft_diamond_sword",
+            "duration_ticks": 8,
+            "value_estimate": 0.0,
+            "probabilities": [1.0 / 9.0] * 9,
+        }
+        with self.assertRaises(ValueError):
+            record_decision(
+                self.connection, "minebrain-test", "run-test-001", 1, decision
+            )
 
     def test_rejects_unsupported_protocol(self) -> None:
         message = self.make_message("event", 1, {"event_type": "spawned"})
