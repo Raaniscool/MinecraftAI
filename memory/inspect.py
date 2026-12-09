@@ -75,6 +75,46 @@ def main() -> None:
             for count in counts:
                 print("  " + count["message_type"] + ": " + str(count["total"]))
 
+        decision_counts = connection.execute(
+            """
+            SELECT action_name, COUNT(*) AS total
+            FROM decisions
+            GROUP BY action_name
+            ORDER BY total DESC, action_name
+            """
+        ).fetchall()
+        decision_total = sum(row["total"] for row in decision_counts)
+        print("Neural decisions: " + str(decision_total))
+        for row in decision_counts:
+            print("  " + row["action_name"] + ": " + str(row["total"]))
+
+        latest_decisions = connection.execute(
+            """
+            SELECT observation_sequence, action_name, duration_ticks,
+                   value_estimate, created_at
+            FROM decisions
+            ORDER BY decision_id DESC
+            LIMIT ?
+            """,
+            (args.limit,),
+        ).fetchall()
+        print()
+        print("Latest neural decisions (newest first):")
+        if not latest_decisions:
+            print("  No decisions yet.")
+        for decision in latest_decisions:
+            print(
+                "  observation "
+                + str(decision["observation_sequence"])
+                + " -> "
+                + decision["action_name"]
+                + " ( "
+                + str(decision["duration_ticks"])
+                + " ticks; value estimate "
+                + str(round(decision["value_estimate"], 4))
+                + " )"
+            )
+
         latest = connection.execute(
             """
             SELECT record_id, message_type, sequence, sent_at_ms, payload_json
