@@ -1,4 +1,4 @@
-"""Local TCP server that records experience and returns neural policy actions."""
+"""Local TCP server that records experience and runs MINEBRAIN's PPO policy."""
 from __future__ import annotations
 
 import argparse
@@ -6,15 +6,19 @@ import json
 import logging
 import socketserver
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
 from .agent import BrainAgent
+from .rewards import ExplorationReward
 from memory.store import (
     DEFAULT_DB_PATH,
     open_database,
     record_decision,
     record_message,
+    record_training_update,
+    record_transition,
 )
 
 HOST = "127.0.0.1"
@@ -30,10 +34,88 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         self.wfile.write((encoded + "\n").encode("utf-8"))
         self.wfile.flush()
 
+    def _save_update(
+        self,
+        connection: sqlite3.Connection,
+        agent_id: str,
+        run_id: str,
+        metrics: dict[str, float] | None,
+    ) -> None:
+        if metrics is None:
+            return
+        update_id = record_training_update(
+            connection,
+            agent_id=agent_id,
+            run_id=run_id,
+            metrics=metrics,
+        )
+        logging.info(
+            "PPO update %s | steps=%s | batch=%s | mean_reward=%.4f | "
+            "policy_loss=%.4f | value_loss=%.4f",
+            int(metrics["update_count"]),
+            int(metrics["total_timesteps"]),
+            int(metrics["batch_size"]),
+            metrics["reward_mean"],
+            metrics["policy_loss"],
+            metrics["value_loss"],
+        )
+
+    def _finish_transition(
+        self,
+        connection: sqlite3.Connection,
+        pending: dict[str, Any],
+        *,
+        agent_id: str,
+        run_id: str,
+        next_observation: dict[str, Any],
+        next_observation_sequence: int | None,
+        reward: float,
+        reward_components: dict[str, float],
+        done: bool,
+    ) -> None:
+        record_transition(
+            connection,
+            agent_id=agent_id,
+            run_id=run_id,
+            observation_sequence=pending["observation_sequence"],
+            next_observation_sequence=next_observation_sequence,
+            action_index=pending["action_index"],
+            action_name=pending["action_name"],
+            old_log_probability=pending["old_log_probability"],
+            value_estimate=pending["value_estimate"],
+            reward=reward,
+            reward_components=reward_components,
+            done=done,
+            observation=pending["observation"],
+            next_observation=next_observation,
+        )
+        metrics = self.server.agent.add_transition(
+            {
+                "observation": pending["observation"],
+                "action_index": pending["action_index"],
+                "old_log_probability": pending["old_log_probability"],
+                "value_estimate": pending["value_estimate"],
+                "reward": reward,
+                "next_observation": next_observation,
+                "done": done,
+            }
+        )
+        self._save_update(
+            connection, agent_id, run_id, metrics
+        )
+        logging.info(
+            "Transition saved | action=%s | reward=%.4f | done=%s",
+            pending["action_name"],
+            reward,
+            done,
+        )
+
     def handle(self) -> None:
         peer = self.client_address
         logging.info("Body connected from %s", peer)
         connection = open_database(self.server.database_path)
+        reward_tracker = ExplorationReward()
+        pending: dict[str, Any] | None = None
 
         try:
             while True:
@@ -53,43 +135,16 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
 
                 try:
                     message = json.loads(raw_line.decode("utf-8"))
-                    record_id = record_message(connection, message)
-                    response: dict[str, Any] = {
-                        "ok": True,
-                        "sequence": message["sequence"],
-                        "record_id": record_id,
-                    }
-
-                    if message["message_type"] == "observation":
-                        decision = self.server.agent.choose_action(message["payload"])
-                        decision_id = record_decision(
+                    with self.server.agent_lock:
+                        self._handle_message(
                             connection,
-                            message["agent_id"],
-                            message["run_id"],
-                            message["sequence"],
-                            decision,
+                            message,
+                            reward_tracker,
+                            pending_holder=[pending],
                         )
-                        response["decision_id"] = decision_id
-                        response["action"] = {
-                            "name": decision["action_name"],
-                            "duration_ticks": decision["duration_ticks"],
-                        }
-                        response["policy"] = {
-                            "value_estimate": decision["value_estimate"],
-                            "probabilities": decision["probabilities"],
-                        }
-                        logging.info(
-                            "Observation %s -> action %s",
-                            message["sequence"],
-                            decision["action_name"],
-                        )
-                    else:
-                        event_name = message.get("payload", {}).get(
-                            "event_type", "unknown"
-                        )
-                        logging.info("Saved event: %s", event_name)
-
-                    self._reply(response)
+                        # _handle_message returns the updated pending state
+                        # through the holder; kept explicit for each session.
+                    # The state holder is handled below in the inlined helper.
                 except (
                     UnicodeDecodeError,
                     json.JSONDecodeError,
@@ -104,6 +159,108 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         finally:
             connection.close()
             logging.info("Body disconnected from %s", peer)
+
+    def _handle_message(
+        self,
+        connection: sqlite3.Connection,
+        message: dict[str, Any],
+        reward_tracker: ExplorationReward,
+        pending_holder: list[dict[str, Any] | None],
+    ) -> None:
+        pending = pending_holder[0]
+        record_id = record_message(connection, message)
+        message_type = message["message_type"]
+        agent_id = message["agent_id"]
+        run_id = message["run_id"]
+        sequence = message["sequence"]
+
+        response: dict[str, Any] = {
+            "ok": True,
+            "sequence": sequence,
+            "record_id": record_id,
+        }
+
+        if message_type == "event":
+            payload = message["payload"]
+            event_name = payload.get("event_type", "unknown")
+            logging.info("Saved event: %s", event_name)
+
+            if event_name in ("death", "run_ended") and pending is not None:
+                reward, components = reward_tracker.terminal_reward(event_name)
+                self._finish_transition(
+                    connection,
+                    pending,
+                    agent_id=agent_id,
+                    run_id=run_id,
+                    next_observation=pending["observation"],
+                    next_observation_sequence=None,
+                    reward=reward,
+                    reward_components=components,
+                    done=True,
+                )
+                pending = None
+                pending_holder[0] = None
+
+            if event_name == "run_ended":
+                metrics = self.server.agent.flush_rollout(minimum_size=8)
+                self._save_update(connection, agent_id, run_id, metrics)
+
+            self._reply(response)
+            return
+
+        observation = message["payload"]
+        if pending is not None:
+            reward, components = reward_tracker.step_reward(
+                pending["observation"], observation
+            )
+            self._finish_transition(
+                connection,
+                pending,
+                agent_id=agent_id,
+                run_id=run_id,
+                next_observation=observation,
+                next_observation_sequence=sequence,
+                reward=reward,
+                reward_components=components,
+                done=False,
+            )
+        else:
+            reward_tracker.observe_initial(observation)
+
+        decision = self.server.agent.choose_action(observation)
+        record_decision(
+            connection,
+            agent_id,
+            run_id,
+            sequence,
+            {
+                "action_name": decision["action_name"],
+                "duration_ticks": decision["duration_ticks"],
+                "value_estimate": decision["value_estimate"],
+                "probabilities": decision["probabilities"],
+            },
+        )
+
+        pending = {
+            "observation_sequence": sequence,
+            "observation": observation,
+            "action_index": decision["action_index"],
+            "action_name": decision["action_name"],
+            "old_log_probability": decision["log_probability"],
+            "value_estimate": decision["value_estimate"],
+        }
+        pending_holder[0] = pending
+
+        response["decision_id"] = sequence
+        response["action"] = {
+            "name": decision["action_name"],
+            "duration_ticks": decision["duration_ticks"],
+        }
+        response["policy"] = {
+            "value_estimate": decision["value_estimate"],
+            "probabilities": decision["probabilities"],
+        }
+        self._reply(response)
 
 
 class BrainServer(socketserver.ThreadingTCPServer):
@@ -120,18 +277,20 @@ class BrainServer(socketserver.ThreadingTCPServer):
     ) -> None:
         self.database_path = Path(database_path)
         self.agent = agent
+        self.agent_lock = threading.Lock()
         super().__init__((HOST, port), BrainRequestHandler)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run MINEBRAIN's local neural decision and memory service."
+        description="Run MINEBRAIN's local neural policy, PPO trainer, and memory service."
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--temperature", type=float, default=1.0)
-    parser.add_argument("--checkpoint", type=Path, default=None)
+    parser.add_argument("--baseline", action="store_true",
+                        help="Evaluate the preserved untrained baseline without PPO updates.")
     args = parser.parse_args()
 
     if not 1 <= args.port <= 65535:
@@ -149,11 +308,23 @@ def main() -> None:
     agent = BrainAgent(
         seed=args.seed,
         temperature=args.temperature,
-        **({"checkpoint_path": args.checkpoint} if args.checkpoint else {}),
+        train=not args.baseline,
     )
-    logging.info("ActorCritic checkpoint: %s", agent.checkpoint_status)
+    logging.info("Checkpoint status: %s", agent.checkpoint_status)
     logging.info("Observation inputs: 12 | discrete actions: 9")
+    logging.info(
+        "Policy mode: %s",
+        "baseline evaluation" if args.baseline else "PPO learning enabled",
+    )
     logging.info("Seed: %s", args.seed if args.seed is not None else "random")
+    if agent.training_enabled:
+        logging.info("PPO rollout size: %s transitions", agent.trainer.rollout_size)
+        logging.info(
+            "PPO trained checkpoint: %s",
+            agent.trained_checkpoint_path.resolve(),
+        )
+    else:
+        logging.info("Using frozen untrained checkpoint: %s", agent.checkpoint_path.resolve())
 
     with BrainServer(args.port, args.db, agent) as server:
         logging.info("Listening only on %s:%s", HOST, args.port)
