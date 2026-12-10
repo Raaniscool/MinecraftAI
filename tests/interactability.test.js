@@ -289,3 +289,50 @@ test("supports hotbar selection, equipment removal, and closing an open window",
   assert.equal(bot.currentWindow, null);
 });
 
+
+test("resolves a neural target index against the latest observed interactable list", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+  const observation = interaction.observe();
+
+  assert.equal(observation.candidates[1].block_name, "barrel");
+  const result = await interaction.execute({
+    name: "open_interactable",
+    target_index: 1
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.block_name, "barrel");
+  assert.equal(bot.openedBlock, "barrel");
+});
+
+test("allows slot clicks only within the currently open container window", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+  await bot.openContainer(bot.blocks[0]);
+
+  const valid = await interaction.execute({
+    name: "window_click",
+    slot: 62,
+    mouse_button: 0
+  });
+  assert.equal(valid.success, true);
+  assert.deepEqual(bot.lastClick, { slot: 62, mouseButton: 0, mode: 0 });
+
+  const invalid = await interaction.execute({
+    name: "window_click",
+    slot: 63,
+    mouse_button: 0
+  });
+  assert.equal(invalid.success, false);
+  assert.equal(invalid.reason, "invalid_window_slot");
+});
+
+test("keeps held cursor item visible when the default player inventory is active", () => {
+  const bot = makeBot();
+  bot.inventory.selectedItem = makeItem("oak_planks", 5, 3);
+  const snapshot = getWindowSnapshot(bot);
+
+  assert.equal(snapshot.is_open, false);
+  assert.equal(snapshot.cursor_item.name, "oak_planks");
+});
