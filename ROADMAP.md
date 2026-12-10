@@ -127,6 +127,19 @@ This is deterministic A* navigation, not evidence that the neural policy has lea
 
 See [docs/GOAL_BASED_NAVIGATION.md](docs/GOAL_BASED_NAVIGATION.md) for the waypoint behavior, conservative movement settings, event names, tests, and limitations.
 
+### Autonomous block actions milestone
+
+**Prototype implemented; local regression tests and live field validation pending.**
+
+- Added a registry-backed catalog of common overworld wood families, common stone variants, basic terrain blocks, and selected ground-cover blocks.
+- Added bounded resource decisions: seek nearby raw wood when wood inventory is low, seek stone only when a compatible pickaxe is available, and seek terrain materials when their inventory category is low.
+- Added optional route-marker placement when the agent has traveled far enough and has a surplus stack of common building blocks.
+- Added protected utility-block exclusions, support-block protection, tool compatibility checks, hostile interruption for active digging, and world-state verification for both breaking and placement.
+- Automatic selection intentionally does not dismantle structural components such as buttons, doors, trapdoors, pressure plates, signs, stairs, fences, or slabs without a future goal-specific intent. The catalog knows these blocks, but the initial selector focuses on resource gathering.
+- Inventory pickup, crafting, and learned target selection remain future milestones. The selector is a hand-authored rule set, not a learned policy.
+
+See [docs/AUTONOMOUS_BLOCK_ACTIONS.md](docs/AUTONOMOUS_BLOCK_ACTIONS.md) for enablement, behavior, limits, events, and acceptance tests.
+
 ---
 
 ## Phase 3 — Untrained exploration baseline
