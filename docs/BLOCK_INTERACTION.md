@@ -57,8 +57,7 @@ Then start the body agent normally:
 - Digging is limited to a single block per process run and a short search radius.
 - The navigation planner is paused during digging so pathfinder movement does not compete with the interaction.
 - If a recognized hostile approaches during the dig, MINEBRAIN requests that the active dig stop and resumes threat handling.
-- This milestone does not yet verify inventory collection, equip tools, or place blocks.
-- Block placing will be added after the breaking experiment is proven, because placement requires reliable inventory-slot selection and a valid target face.
+- This one-shot smoke test does not verify inventory collection or place blocks. The separate opt-in autonomous controller now includes tool-aware resource breaking and verified route-marker placement; see [AUTONOMOUS_BLOCK_ACTIONS.md](AUTONOMOUS_BLOCK_ACTIONS.md).
 
 ## Tests
 
