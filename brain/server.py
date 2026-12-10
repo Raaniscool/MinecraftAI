@@ -81,6 +81,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             next_observation_sequence=next_observation_sequence,
             action_index=pending["action_index"],
             action_name=pending["action_name"],
+            action_parameters=pending["action_parameters"],
             old_log_probability=pending["old_log_probability"],
             value_estimate=pending["value_estimate"],
             reward=reward,
@@ -95,6 +96,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 {
                     "observation": pending["observation"],
                     "action_index": pending["action_index"],
+                    "action_parameters": pending["action_parameters"],
                     "old_log_probability": pending["old_log_probability"],
                     "value_estimate": pending["value_estimate"],
                     "reward": reward,
@@ -263,6 +265,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             sequence,
             {
                 "action_name": decision["action_name"],
+                "action_parameters": decision["action_parameters"],
                 "duration_ticks": decision["duration_ticks"],
                 "value_estimate": decision["value_estimate"],
                 "probabilities": decision["probabilities"],
@@ -274,6 +277,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             "observation": observation,
             "action_index": decision["action_index"],
             "action_name": decision["action_name"],
+            "action_parameters": decision["action_parameters"],
             "old_log_probability": decision["log_probability"],
             "value_estimate": decision["value_estimate"],
             "policy_trainable": True,
@@ -283,6 +287,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         response["decision_id"] = decision_id
         response["action"] = {
             "name": decision["action_name"],
+            **decision["action_parameters"],
             "duration_ticks": decision["duration_ticks"],
         }
         response["policy"] = {
