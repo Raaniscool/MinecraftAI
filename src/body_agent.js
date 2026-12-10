@@ -6,6 +6,7 @@ const { createBlockInteraction } = require("./block_interaction");
 const { createBlockAutonomy } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
+const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
@@ -67,6 +68,8 @@ let blockInteraction = null;
 let blockAutonomy = null;
 let curiosity = null;
 let craftingAutonomy = null;
+let interactability = null;
+const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
 let curiosityTimer = null;
 let craftingInitialTimer = null;
@@ -389,6 +392,99 @@ async function runBlockBreakTrial(trigger = "configured_task") {
   }
 }
 
+async function runInteractionAction(action, policy, observationSequence) {
+  if (!interactability || !bot || !bot.entity || shuttingDown) {
+    recordEvent("interaction_action_rejected", {
+      action_name: action && action.name ? action.name : "unknown",
+      reason: "interactability_not_ready"
+    });
+    return;
+  }
+  if (worldActionBusy || interactability.isBusy()) {
+    recordEvent("interaction_action_rejected", {
+      action_name: action.name,
+      reason: "world_interaction_busy"
+    });
+    return;
+  }
+
+  const threat = lastObservation && lastObservation.navigation
+    ? lastObservation.navigation.nearest_hostile
+    : null;
+  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+    recordEvent("interaction_action_rejected", {
+      action_name: action.name,
+      reason: "hostile_nearby",
+      hostile_name: threat.name || "unknown",
+      hostile_distance: Number(threat.distance)
+    });
+    return;
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_interaction");
+
+  recordEvent("interaction_action_started", {
+    action_name: action.name,
+    observation_sequence: observationSequence,
+    parameters: {
+      position: action.position || null,
+      slot: Number.isInteger(action.slot) ? action.slot : null,
+      destination: action.destination || null,
+      mouse_button: Number.isInteger(action.mouse_button) ? action.mouse_button : null
+    }
+  });
+
+  try {
+    const result = await interactability.execute(action);
+    recordEvent("interaction_action_finished", {
+      action_name: action.name,
+      success: Boolean(result && result.success),
+      reason: result && result.reason ? result.reason : null,
+      block_name: result && result.block_name ? result.block_name : null,
+      position: result && result.position ? result.position : action.position || null,
+      slot: result && Number.isInteger(result.slot) ? result.slot : null,
+      destination: result && result.destination ? result.destination : null,
+      window_open: Boolean(result && result.window && result.window.is_open)
+    });
+  } catch (error) {
+    recordEvent("interaction_action_failed", {
+      action_name: action.name,
+      message: error && error.message ? error.message : String(error)
+    });
+  } finally {
+    worldActionBusy = false;
+    const windowOpen = Boolean(
+      interactability &&
+      interactability.observe().window &&
+      interactability.observe().window.is_open
+    );
+    if (
+      !windowOpen &&
+      !shuttingDown &&
+      bot &&
+      bot.entity &&
+      Number(bot.health) > 0 &&
+      navigator
+    ) {
+      try {
+        navigator.start("neural_interaction_finished");
+        const currentThreat = lastObservation && lastObservation.navigation
+          ? lastObservation.navigation.nearest_hostile
+          : null;
+        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
+          navigator.suspendForThreat(currentThreat);
+        }
+      } catch (error) {
+        console.warn("[MINEBRAIN PLANNER] Could not resume after interaction:", error.message);
+      }
+    }
+  }
+}
+
 function applyAction(action, policy, observationSequence) {
   if (
     !bot ||
@@ -399,6 +495,11 @@ function applyAction(action, policy, observationSequence) {
 
   if (!action || typeof action.name !== "string") {
     console.warn("[BODY] Rejected malformed action from Python.");
+    return;
+  }
+
+  if (INTERACTION_ACTION_SET.has(action.name)) {
+    void runInteractionAction(action, policy, observationSequence);
     return;
   }
 
@@ -423,6 +524,18 @@ function applyAction(action, policy, observationSequence) {
       controller: "block_interaction",
       policy_action: action.name,
       reason: "world_interaction"
+    });
+    return;
+  }
+
+  if (
+    interactability &&
+    interactability.observe().window.is_open
+  ) {
+    recordEvent("control_override", {
+      controller: "open_interaction_window",
+      policy_action: action.name,
+      reason: "window_must_be_closed_before_movement"
     });
     return;
   }
@@ -609,6 +722,19 @@ function getObservation() {
     },
 
     inventory: createInventorySnapshot(bot),
+    interaction: interactability
+      ? interactability.observe()
+      : {
+          candidates: [],
+          window: {
+            is_open: false,
+            window_id: null,
+            window_type: null,
+            slot_count: 0,
+            cursor_item: null,
+            slots: []
+          }
+        },
     curiosity: curiosity ? curiosity.latest : null,
     navigation,
     nearby_entities: nearbyEntities
@@ -709,6 +835,9 @@ function startBody() {
     }
     if (!craftingAutonomy) {
       craftingAutonomy = createCraftingAutonomy(bot, { recordEvent });
+    }
+    if (!interactability) {
+      interactability = createInteractability(bot, { recordEvent });
     }
     lastInventorySignature = null;
 
