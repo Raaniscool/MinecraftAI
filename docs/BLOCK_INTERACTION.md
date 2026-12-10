@@ -18,7 +18,7 @@ When the body agent is started with the environment variable `MINEBRAIN_TASK=bre
 6. Reads the same world position again and reports success only if it now observes air.
 7. Resumes A* navigation after the interaction finishes.
 
-A grass block is included because breaking it normally yields dirt. Pink Petals is a thin, breakable ground-cover block that may be generated over the terrain. This is a one-block capability test, not yet an inventory-aware resource-gathering system.
+A grass block is included because breaking it normally yields dirt. Pink Petals is a decorative ground-cover block that naturally generates in cherry grove biomes. This is a one-block capability test, not yet an inventory-aware resource-gathering system.
 
 ## Enable the one-block trial
 
