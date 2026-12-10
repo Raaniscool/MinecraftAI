@@ -13,6 +13,7 @@ on:
       - ".build/dashboard-source-last1.b64"
       - ".build/dashboard-source-last2.b64"
       - ".build/dashboard-source-part4b-tail.b64"
+      - ".build/dashboard-app-icon.b64"
       - ".github/workflows/dashboard-portable-build.yml"
   workflow_dispatch:
 
@@ -59,6 +60,15 @@ jobs:
           Expand-Archive -LiteralPath $sourceZip -DestinationPath $restore -Force
           Copy-Item (Join-Path $restore "dashboard") -Destination "$env:GITHUB_WORKSPACE\dashboard" -Recurse -Force
           Copy-Item (Join-Path $restore "README-PORTABLE.txt") -Destination "$env:GITHUB_WORKSPACE\README-PORTABLE.txt" -Force
+
+      - name: Install 256px Windows app icon
+        shell: pwsh
+        run: |
+          $iconB64 = (Get-Content ".build/dashboard-app-icon.b64" -Raw).Trim()
+          if ($iconB64 -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
+            throw "Dashboard app icon is not valid Base64."
+          }
+          [IO.File]::WriteAllBytes("dashboard/assets/app.ico", [Convert]::FromBase64String($iconB64))
 
       - name: Install dependencies and build Windows app
         working-directory: dashboard
