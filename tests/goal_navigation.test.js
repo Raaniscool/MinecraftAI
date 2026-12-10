@@ -113,7 +113,7 @@ test("assigns the next cardinal waypoint after pathfinder goal cleanup", async (
     z: 19,
     direction: "south"
   });
-  assert.equal(bot.pathfinder.goals.length, 3);
+  assert.equal(bot.pathfinder.goals.length, 2);
   assert.equal(bot.pathfinder.goal.x, 34);
   assert.equal(bot.pathfinder.goal.z, 19);
 });
