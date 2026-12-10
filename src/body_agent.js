@@ -432,10 +432,14 @@ async function runInteractionAction(action, policy, observationSequence) {
     action_name: action.name,
     observation_sequence: observationSequence,
     parameters: {
-      position: action.position || null,
-      slot: Number.isInteger(action.slot) ? action.slot : null,
-      destination: action.destination || null,
-      mouse_button: Number.isInteger(action.mouse_button) ? action.mouse_button : null
+      target_index: Number.isInteger(action.target_index) ? action.target_index : null,
+      window_slot: Number.isInteger(action.window_slot) ? action.window_slot : null,
+      mouse_button: Number.isInteger(action.mouse_button) ? action.mouse_button : null,
+      inventory_slot: Number.isInteger(action.inventory_slot) ? action.inventory_slot : null,
+      equipment_destination: Number.isInteger(action.equipment_destination)
+        ? action.equipment_destination
+        : null,
+      hotbar_slot: Number.isInteger(action.hotbar_slot) ? action.hotbar_slot : null
     }
   });
 
