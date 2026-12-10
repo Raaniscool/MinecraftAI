@@ -31,7 +31,7 @@ If the pathfinder reports `noPath`, goal control stops and the existing neural p
 
 ## Hostile response
 
-The body continues to scan nearby entities. When a recognized hostile mob is within the existing six-block evasion threshold, the goal navigator pauses its route. The existing reactive safety layer then chooses a locally safe direction away from the threat. When no recognized hostile remains within that threshold, the navigator resumes its previous goal.
+The body continues to scan nearby entities. When a recognized hostile mob is within the existing six-block evasion threshold, the goal navigator immediately clears its active path goal while retaining the destination in memory. The existing reactive safety layer then chooses a locally safe direction away from the threat. When no recognized hostile remains within that threshold, the navigator restores the previous goal and A* plans the route again.
 
 This is a first integration. It does not guarantee escape from every mob or terrain configuration.
 
