@@ -53,6 +53,7 @@ function createGoalNavigator(bot, options = {}) {
     movements.allow1by1towers = false;
     movements.allowParkour = false;
     movements.allowSprinting = false;
+    movements.canOpenDoors = false;
     movements.allowFreeMotion = false;
     movements.maxDropDown = 1;
     movements.scafoldingBlocks = [];
