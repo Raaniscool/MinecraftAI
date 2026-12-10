@@ -67,7 +67,7 @@ Mineflayer's recipe lookup is inventory-aware through \`bot.recipesFor\`, and \`
 
 The curiosity navigator, slot snapshot, and crafting controller are body-side systems. The current Python ActorCritic still encodes the existing 12 movement features; the raw slot array is persisted with observations but is not yet embedded into the neural model. The PPO model therefore has not learned crafting, inventory management, or a curiosity representation.
 
-Likewise, the current resource-break controller remains a bounded hand-authored policy. It still does not walk to dropped item entities or verify pickup. Those are later steps.
+Likewise, the current resource-break controller remains a bounded hand-authored policy. After a verified break, it now makes one bounded attempt to approach a nearby item-drop entity and confirms collection from the `playerCollect` event or an inventory increase plus entity disappearance. It does not yet plan multi-step gathering trips or seek drops from far away.
 
 ## Timings
 
