@@ -1,0 +1,167 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const test = require("node:test");
+
+const { createGoalNavigator } = require("../src/goal_navigation");
+
+class FakeMovements {
+  constructor() {
+    this.blocksToAvoid = new Set();
+  }
+}
+
+class FakeGoalNearXZ {
+  constructor(x, z, range) {
+    this.x = x;
+    this.z = z;
+    this.range = range;
+  }
+}
+
+function makeBot() {
+  const bot = new EventEmitter();
+  bot.entity = {
+    position: { x: 10, y: 64, z: -5 }
+  };
+  bot.registry = {
+    blocksByName: {
+      lava: { id: 10 },
+      flowing_lava: { id: 11 },
+      fire: { id: 12 },
+      soul_fire: { id: 13 }
+    }
+  };
+  bot.pathfinder = {
+    goals: [],
+    stopCount: 0,
+    movements: null,
+    setMovements(movements) {
+      this.movements = movements;
+    },
+    setGoal(goal) {
+      this.goals.push(goal);
+      this.goal = goal;
+    },
+    stop() {
+      this.stopCount += 1;
+    }
+  };
+  return bot;
+}
+
+function makeNavigator(bot, events = []) {
+  return createGoalNavigator(bot, {
+    recordEvent(name, details) {
+      events.push({ name, details });
+    },
+    hostileEntityNames: ["zombie", "skeleton"],
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+}
+
+test("starts with a nearby A* destination and conservative movement settings", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  assert.equal(navigator.start("test"), true);
+  assert.equal(navigator.isControlling(), true);
+  assert.deepEqual(navigator.target, {
+    x: 34,
+    z: -5,
+    direction: "east"
+  });
+
+  const goal = bot.pathfinder.goal;
+  assert.ok(goal instanceof FakeGoalNearXZ);
+  assert.equal(goal.x, 34);
+  assert.equal(goal.z, -5);
+  assert.equal(goal.range, 2);
+
+  const movements = bot.pathfinder.movements;
+  assert.equal(movements.canDig, false);
+  assert.equal(movements.allow1by1towers, false);
+  assert.equal(movements.allowParkour, false);
+  assert.equal(movements.allowSprinting, false);
+  assert.equal(movements.maxDropDown, 1);
+  assert.deepEqual([...movements.entitiesToAvoid].sort(), ["skeleton", "zombie"]);
+  assert.deepEqual([...movements.blocksToAvoid].sort((a, b) => a - b), [10, 11, 12, 13]);
+  assert.equal(events[0].name, "navigation_goal_set");
+});
+
+test("assigns the next cardinal waypoint after reaching a goal", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+
+  navigator.start("test");
+  bot.entity.position = { x: 34, y: 64, z: -5 };
+  bot.emit("goal_reached");
+
+  assert.deepEqual(navigator.target, {
+    x: 34,
+    z: 19,
+    direction: "south"
+  });
+  assert.equal(bot.pathfinder.goals.length, 2);
+});
+
+test("pauses A* for a nearby hostile and resumes the same goal afterward", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  navigator.start("test");
+  const originalGoal = bot.pathfinder.goal;
+
+  assert.equal(
+    navigator.suspendForThreat({ name: "zombie", distance: 4.2 }),
+    true
+  );
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.isSuspended(), true);
+  assert.equal(bot.pathfinder.stopCount, 1);
+
+  assert.equal(navigator.resumeAfterThreat(), true);
+  assert.equal(navigator.isControlling(), true);
+  assert.equal(navigator.isSuspended(), false);
+  assert.equal(bot.pathfinder.goal, originalGoal);
+  assert.equal(events.some(event => event.name === "navigation_suspended"), true);
+  assert.equal(events.some(event => event.name === "navigation_resumed"), true);
+});
+
+test("stops goal control when A* reports no path", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  navigator.start("test");
+  bot.emit("path_update", { status: "noPath", path: [] });
+
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.target, null);
+  assert.equal(events.some(event => event.name === "navigation_goal_failed"), true);
+});
+
+test("records path resets so automatic replanning can be audited", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  navigator.start("test");
+  bot.emit("path_reset", "block_updated");
+
+  assert.equal(navigator.isControlling(), true);
+  assert.equal(
+    events.some(
+      event =>
+        event.name === "navigation_path_reset" &&
+        event.details.reason === "block_updated"
+    ),
+    true
+  );
+});
