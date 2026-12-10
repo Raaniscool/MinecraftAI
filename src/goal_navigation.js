@@ -40,6 +40,7 @@ function createGoalNavigator(bot, options = {}) {
   let suspended = false;
   let listenersBound = false;
   let nextDirection = 0;
+  let goalAdvancePending = false;
 
   function targetDetails() {
     return activeTarget ? { ...activeTarget } : null;
@@ -106,6 +107,7 @@ function createGoalNavigator(bot, options = {}) {
     };
 
     activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
+    goalAdvancePending = false;
     activeTarget = {
       ...target,
       direction: direction.name
@@ -113,7 +115,7 @@ function createGoalNavigator(bot, options = {}) {
     enabled = true;
     suspended = false;
 
-    bot.pathfinder.setGoal(activeGoal);
+    if (!suspended) bot.pathfinder.setGoal(activeGoal);
     recordEvent("navigation_goal_set", {
       target: targetDetails(),
       range: goalRadius,
@@ -127,17 +129,25 @@ function createGoalNavigator(bot, options = {}) {
     listenersBound = true;
 
     bot.on("goal_reached", () => {
-      if (!enabled || suspended || !activeGoal) return;
+      if (!enabled || suspended || !activeGoal || goalAdvancePending) return;
 
+      const reachedTarget = targetDetails();
+      goalAdvancePending = true;
       recordEvent("navigation_goal_reached", {
-        target: targetDetails()
+        target: reachedTarget
       });
 
-      if (bot.entity && bot.entity.position) {
-        assignNextGoal(bot.entity.position, "goal_reached");
-      } else {
-        stop("goal_reached_without_position");
-      }
+      // The pathfinder clears its completed goal after emitting this event.
+      // Defer the next setGoal call so that cleanup cannot erase the new target.
+      setImmediate(() => {
+        if (!enabled || !goalAdvancePending) return;
+        goalAdvancePending = false;
+        if (bot.entity && bot.entity.position) {
+          assignNextGoal(bot.entity.position, "goal_reached");
+        } else {
+          stop("goal_reached_without_position");
+        }
+      });
     });
 
     bot.on("path_update", result => {
@@ -158,6 +168,7 @@ function createGoalNavigator(bot, options = {}) {
         const failedTarget = targetDetails();
         enabled = false;
         suspended = false;
+        goalAdvancePending = false;
         activeGoal = null;
         activeTarget = null;
         bot.pathfinder.setGoal(null);
@@ -192,6 +203,7 @@ function createGoalNavigator(bot, options = {}) {
     bindEvents();
     enabled = true;
     suspended = false;
+    goalAdvancePending = false;
     return assignNextGoal(bot.entity.position, reason);
   }
 
@@ -199,6 +211,7 @@ function createGoalNavigator(bot, options = {}) {
     const hadGoal = Boolean(activeGoal);
     enabled = false;
     suspended = false;
+    goalAdvancePending = false;
     activeGoal = null;
     activeTarget = null;
 
@@ -244,7 +257,7 @@ function createGoalNavigator(bot, options = {}) {
   }
 
   function isControlling() {
-    return enabled && Boolean(activeGoal) && !suspended;
+    return enabled && (Boolean(activeGoal) || goalAdvancePending) && !suspended;
   }
 
   function isSuspended() {
