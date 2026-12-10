@@ -1,0 +1,291 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const {
+  createInteractability,
+  findNearbyInteractables,
+  INTERACTABLE_BLOCK_CATALOG,
+  getWindowSnapshot
+} = require("../src/interactability");
+
+function makeItem(name, type, count = 1) {
+  return { name, displayName: name, type, count, metadata: 0 };
+}
+
+function makeBot() {
+  const slots = Array(46).fill(null);
+  slots[36] = makeItem("oak_planks", 5, 8);
+
+  const blocks = [
+    {
+      name: "chest",
+      type: 54,
+      position: { x: 2, y: 64, z: 0 }
+    },
+    {
+      name: "barrel",
+      type:  barrelType(),
+      position: { x: 3, y: 64, z: 0 }
+    },
+    {
+      name: "crafting_table",
+      type: 58,
+      position: { x: 4, y: 64, z: 0 }
+    },
+    {
+      name: "furnace",
+      type: 61,
+      position: { x: 7, y: 64, z: 0 }
+    }
+  ];
+
+  const bot = {
+    health: 20,
+    entity: { position: { x: 0, y: 64, z: 0 } },
+    inventory: { slots },
+    currentWindow: null,
+    quickBarSlot: 0,
+    visible: true,
+    blocks,
+    async openContainer(block) {
+      const window = {
+        id: 1,
+        type: "chest",
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        selectedItem: null,
+        slots: Array(63).fill(null)
+      };
+      window.slots[0] = makeItem("cobblestone", 4, 12);
+      this.currentWindow = window;
+      this.openedBlock = block.name;
+      return window;
+    },
+    async clickWindow(slot, mouseButton, mode) {
+      this.lastClick = { slot, mouseButton, mode };
+    },
+    async closeWindow(window) {
+      assert.equal(window, this.currentWindow);
+      this.currentWindow = null;
+    },
+    setQuickBarSlot(slot) {
+      this.quickBarSlot = slot;
+    },
+    updateHeldItem() {
+      this.heldItem = this.inventory.slots[36 + this.quickBarSlot] || null;
+    },
+    async equip(item, destination) {
+      this.lastEquip = { item, destination };
+    },
+    async unequip(destination) {
+      this.lastUnequip = destination;
+    },
+    findBlocks({ matching, maxDistance, count }) {
+      assert.equal(maxDistance, 6);
+      return this.blocks
+        .filter(block => matching(block))
+        .slice(0, count)
+        .map(block => block.position);
+    },
+    blockAt(position) {
+      return this.blocks.find(block =>
+        block.position.x === Math.floor(position.x) &&
+        block.position.y === Math.floor(position.y) &&
+        block.position.z === Math.floor(position.z)
+      ) || null;
+    },
+    canSeeBlock() {
+      return this.visible;
+    }
+  };
+
+  return bot;
+}
+
+function barrelType() {
+  return 100;
+}
+
+test("catalog includes the requested workstation and world-interaction families", () => {
+  for (const name of [
+    "crafting_table",
+    "furnace",
+    "chest",
+    "barrel",
+    "bed",
+    "campfire",
+    "composter",
+    "stonecutter",
+    "loom",
+    "cartography_table",
+    "blast_furnace",
+    "smoker",
+    "grindstone",
+    "anvil",
+    "enchanting_table",
+    "brewing_stand",
+    "smithing_table",
+    "cauldron",
+    "lectern"
+  ]) {
+    assert.ok(INTERACTABLE_BLOCK_CATALOG[name], name + " is missing");
+  }
+});
+
+test("discovers nearby interactables in distance order and marks implemented support", () => {
+  const bot = makeBot();
+  const found = findNearbyInteractables(bot);
+
+  assert.deepEqual(found.map(entry => entry.block_name), [
+    "chest",
+    "barrel",
+    "crafting_table"
+  ]);
+  assert.equal(found[0].implemented, true);
+  assert.equal(found[0].available_operation, "open_container");
+  assert.equal(found[2].implemented, false);
+});
+
+test("observes the active window including item and cursor slots", async () => {
+  const bot = makeBot();
+  await bot.openContainer(bot.blocks[0]);
+
+  const snapshot = getWindowSnapshot(bot);
+  assert.equal(snapshot.is_open, true);
+  assert.equal(snapshot.window_type, "chest");
+  assert.equal(snapshot.slot_count, 63);
+  assert.equal(snapshot.slots[0].item.name, "cobblestone");
+  assert.equal(snapshot.cursor_item, null);
+});
+
+test("opens a nearby chest and records a verified window snapshot", async () => {
+  const bot = makeBot();
+  const events = [];
+  const interaction = createInteractability(bot, {
+    recordEvent(name, details) {
+      events.push({ name, details });
+    }
+  });
+
+  const result = await interaction.execute({
+    name: "open_interactable",
+    position: { x: 2, y: 64, z: 0 }
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.block_name, "chest");
+  assert.equal(result.window.is_open, true);
+  assert.equal(result.window.window_type, "chest");
+  assert.equal(events.at(-1).name, "interaction_completed");
+});
+
+test("rejects workstation interactions that have not been implemented yet", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+
+  const result = await interaction.execute({
+    name: "open_interactable",
+    position: { x: 4, y: 64, z: 0 }
+  });
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "interaction_not_implemented");
+  assert.equal(bot.currentWindow, null);
+});
+
+test("rejects targets that are too far away or not visible", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+
+  const farResult = await interaction.execute({
+    name: "open_interactable",
+    position: { x: 7, y: 64, z: 0 }
+  });
+  assert.equal(farResult.success, false);
+  assert.equal(farResult.reason, "target_too_far");
+
+  bot.visible = false;
+  const hiddenResult = await interaction.execute({
+    name: "open_interactable",
+    position: { x: 2, y: 64, z: 0 }
+  });
+  assert.equal(hiddenResult.success, false);
+  assert.equal(hiddenResult.reason, "target_not_visible");
+});
+
+test("supports ordinary inventory clicks but rejects drop and shift-click modes", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+
+  const result = await interaction.execute({
+    name: "window_click",
+    slot: 36,
+    mouse_button: 1
+  });
+  assert.equal(result.success, true);
+  assert.deepEqual(bot.lastClick, { slot: 36, mouseButton: 1, mode: 0 });
+
+  const invalidButton = await interaction.execute({
+    name: "window_click",
+    slot: 36,
+    mouse_button: 4
+  });
+  assert.equal(invalidButton.success, false);
+  assert.equal(invalidButton.reason, "invalid_mouse_button");
+});
+
+test("validates slots and equipment destinations before changing inventory", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+
+  const equipped = await interaction.execute({
+    name: "inventory_equip",
+    slot: 36,
+    destination: "hand"
+  });
+  assert.equal(equipped.success, true);
+  assert.equal(bot.lastEquip.item.name, "oak_planks");
+
+  const empty = await interaction.execute({
+    name: "inventory_equip",
+    slot: 10,
+    destination: "hand"
+  });
+  assert.equal(empty.success, false);
+  assert.equal(empty.reason, "empty_inventory_slot");
+
+  const invalid = await interaction.execute({
+    name: "inventory_equip",
+    slot: 36,
+    destination: "invalid"
+  });
+  assert.equal(invalid.success, false);
+  assert.equal(invalid.reason, "invalid_equipment_destination");
+});
+
+test("supports hotbar selection, equipment removal, and closing an open window", async () => {
+  const bot = makeBot();
+  const interaction = createInteractability(bot);
+
+  const selected = await interaction.execute({
+    name: "inventory_select_hotbar",
+    slot: 2
+  });
+  assert.equal(selected.success, true);
+  assert.equal(bot.quickBarSlot, 2);
+
+  const removed = await interaction.execute({
+    name: "inventory_unequip",
+    destination: "head"
+  });
+  assert.equal(removed.success, true);
+  assert.equal(bot.lastUnequip, "head");
+
+  await bot.openContainer(bot.blocks[0]);
+  const closed = await interaction.execute({ name: "window_close" });
+  assert.equal(closed.success, true);
+  assert.equal(bot.currentWindow, null);
+});
+
