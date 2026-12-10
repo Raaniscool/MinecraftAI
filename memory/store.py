@@ -451,7 +451,7 @@ def record_transition(
                 old_log_probability, value_estimate, reward,
                 reward_components_json, done, observation_json,
                 next_observation_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 agent_id,
@@ -460,6 +460,7 @@ def record_transition(
                 next_observation_sequence,
                 action_index,
                 action_name,
+                action_parameters_json,
                 old_log_probability,
                 value_estimate,
                 reward,
