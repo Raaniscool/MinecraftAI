@@ -113,6 +113,20 @@ This is local reactive steering, not full route planning. The neural policy does
 
 See [docs/PHASE_2_NAVIGATION.md](docs/PHASE_2_NAVIGATION.md) for the sensor boundary, override rules, tests, limitations, and field-validation checklist.
 
+### Goal-Based Navigation milestone
+
+**Prototype implemented; local dependency installation, tests, and live field validation pending.**
+
+- Added the pinned `mineflayer-pathfinder` A* planner and a sequence of nearby cardinal waypoints.
+- The body follows planned routes and records goal, path-update, reset, and failure events.
+- The initial movement profile disables digging, scaffolding, parkour, sprinting, and drops greater than one block; it assigns extra cost to liquids/entities and avoids registered lava/fire blocks and recognized hostile mobs.
+- When a recognized hostile approaches, A* pauses and the Phase 2.1 reactive escape controller takes over. The existing route resumes when the hostile is no longer within the evasion threshold.
+- Neural actions are recorded but not executed while the planner owns movement. Those transitions are persisted but excluded from PPO so the trainer is not taught from actions the body never performed.
+
+This is deterministic A* navigation, not evidence that the neural policy has learned route planning. The existing Phase 3 exploration-baseline experiment below remains a separate research phase.
+
+See [docs/GOAL_BASED_NAVIGATION.md](docs/GOAL_BASED_NAVIGATION.md) for the waypoint behavior, conservative movement settings, event names, tests, and limitations.
+
 ---
 
 ## Phase 3 — Untrained exploration baseline
