@@ -166,12 +166,21 @@ function createGoalNavigator(bot, options = {}) {
         bot.pathfinder.goal === activeGoal
       ) {
         const failedTarget = targetDetails();
+        const failedGoal = activeGoal;
         enabled = false;
         suspended = false;
         goalAdvancePending = false;
         activeGoal = null;
         activeTarget = null;
-        bot.pathfinder.setGoal(null);
+
+        // path_update is emitted before the pathfinder assigns its result.path.
+        // Defer setGoal(null) so a partial best-path cannot overwrite the stop.
+        setImmediate(() => {
+          if (bot.pathfinder.goal === failedGoal) {
+            bot.pathfinder.setGoal(null);
+          }
+        });
+
         recordEvent("navigation_goal_failed", {
           reason: result.status === "noPath" ? "no_path" : "timeout",
           target: failedTarget
