@@ -65,7 +65,7 @@ Mineflayer's recipe lookup is inventory-aware through \`bot.recipesFor\`, and \`
 
 ## Important distinction: symbolic controller versus learned policy
 
-The curiosity navigator, slot snapshot, and crafting controller are body-side systems. The current Python ActorCritic still encodes the existing 12 movement features; the raw slot array is persisted with observations but is not yet embedded into the neural model. The PPO model therefore has not learned crafting, inventory management, or a curiosity representation.
+The curiosity navigator, crafting controller, and resource-break controller remain symbolic body-side systems. The separate Interactability Layer now adds a version-3 neural observation encoder that includes player inventory slots, nearby interactable affordances, and open-window slot contents. Its 15-action ActorCritic can select inventory/container operations and their parameters, and PPO persists and trains on those selected parameters. This makes the operations available to the neural policy; it does not mean the policy has learned useful inventory management or workstation skills. The current PPO reward is still spatial exploration, not a dedicated interaction-learning objective. See [Interactability Layer](INTERACTABILITY.md) for its boundaries and current support.
 
 Likewise, the current resource-break controller remains a bounded hand-authored policy. After a verified break, it now makes one bounded attempt to approach a nearby item-drop entity and confirms collection from the `playerCollect` event or an inventory increase plus entity disappearance. It does not yet plan multi-step gathering trips or seek drops from far away.
 
