@@ -2,6 +2,7 @@
 
 const mineflayer = require("mineflayer");
 const { createMemoryBridge } = require("./memory_bridge");
+const { createBlockInteraction } = require("./block_interaction");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const {
@@ -37,6 +38,7 @@ const ACTION_CONTROLS = {
 };
 
 const ACTION_INTERVAL_MS = 1000;
+const BLOCK_TASK = String(process.env.MINEBRAIN_TASK || "").trim().toLowerCase();
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
@@ -52,6 +54,10 @@ let observationTimer = null;
 let actionTimer = null;
 let lastObservation = null;
 let navigator = null;
+let blockInteraction = null;
+let blockTaskTimer = null;
+let blockTaskStarted = false;
+let worldActionBusy = false;
 let shuttingDown = false;
 
 function recordEvent(eventType, details = {}) {
@@ -86,6 +92,56 @@ function clearControls() {
   }
 }
 
+async function runBlockBreakTrial(trigger = "configured_task") {
+  if (!bot || !bot.entity || !blockInteraction || worldActionBusy || shuttingDown) return;
+
+  const threat = lastObservation && lastObservation.navigation
+    ? lastObservation.navigation.nearest_hostile
+    : null;
+  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+    recordEvent("block_task_skipped", {
+      reason: "hostile_nearby",
+      hostile_name: threat.name || "unknown",
+      hostile_distance: Number(threat.distance)
+    });
+    return;
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("block_interaction");
+
+  recordEvent("block_task_started", {
+    task: "break_one_nearby_soil_block",
+    trigger,
+    max_distance: 4
+  });
+
+  try {
+    const result = await blockInteraction.breakNearestSafeBlock({ maxDistance: 4 });
+    recordEvent("block_task_result", {
+      task: "break_one_nearby_soil_block",
+      ...result
+    });
+  } catch (error) {
+    recordEvent("block_task_failed", {
+      task: "break_one_nearby_soil_block",
+      message: error && error.message ? error.message : String(error)
+    });
+  } finally {
+    worldActionBusy = false;
+    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+      try {
+        navigator.start("block_task_finished");
+      } catch (error) {
+        console.warn("[MINEBRAIN PLANNER] Could not resume after block interaction:", error.message);
+      }
+    }
+  }
+}
+
 function applyAction(action, policy, observationSequence) {
   if (
     !bot ||
@@ -112,6 +168,15 @@ function applyAction(action, policy, observationSequence) {
   const rawDuration = Number(action.duration_ticks);
   if (!Number.isFinite(rawDuration)) {
     console.warn("[BODY] Rejected action with invalid duration.");
+    return;
+  }
+
+  if (worldActionBusy) {
+    recordEvent("control_override", {
+      controller: "block_interaction",
+      policy_action: action.name,
+      reason: "world_interaction"
+    });
     return;
   }
 
@@ -353,6 +418,10 @@ function startBody() {
   bot.once("spawn", () => {
     console.log("[MINEBRAIN] Spawned. Neural policy, A* goal navigation, and safety enabled.");
 
+    if (!blockInteraction) {
+      blockInteraction = createBlockInteraction(bot, { recordEvent });
+    }
+
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
@@ -378,6 +447,14 @@ function startBody() {
     });
 
     observe();
+
+    if (BLOCK_TASK === "break_dirt" && !blockTaskStarted) {
+      blockTaskStarted = true;
+      blockTaskTimer = setTimeout(() => {
+        blockTaskTimer = null;
+        void runBlockBreakTrial("environment_task");
+      }, 1500);
+    }
 
     if (observationTimer) clearInterval(observationTimer);
     observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
@@ -422,6 +499,8 @@ function startBody() {
   });
 
   bot.on("death", () => {
+    if (blockTaskTimer) clearTimeout(blockTaskTimer);
+    blockTaskTimer = null;
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
@@ -458,6 +537,8 @@ function startBody() {
   bot.on("end", () => {
     console.log("[MINEBRAIN] Disconnected.");
 
+    if (blockTaskTimer) clearTimeout(blockTaskTimer);
+    blockTaskTimer = null;
     if (observationTimer) clearInterval(observationTimer);
     if (actionTimer) clearTimeout(actionTimer);
 
@@ -476,6 +557,8 @@ process.once("SIGINT", () => {
   console.log("\n[MINEBRAIN] Shutdown requested.");
   recordEvent("shutdown_requested");
 
+  if (blockTaskTimer) clearTimeout(blockTaskTimer);
+  blockTaskTimer = null;
   if (observationTimer) clearInterval(observationTimer);
   if (actionTimer) clearTimeout(actionTimer);
   observationTimer = null;
