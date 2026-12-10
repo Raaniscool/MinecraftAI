@@ -44,6 +44,7 @@ Then start the body agent normally:
 - `block_break_unverified`: the dig call returned, but world state did not confirm removal.
 - `block_break_skipped`: no safe target was available or the target changed.
 - `block_break_failed`: Mineflayer reported a dig error.
+- `block_break_cancel_requested` / `block_break_interrupted`: a nearby hostile caused the active dig to stop.
 - `block_task_result`: the overall trial result.
 - `control_override`: policy movement was ignored while the interaction controller owned the bot.
 - `navigation_goal_set`: A* resumed after the interaction.
@@ -55,6 +56,7 @@ Then start the body agent normally:
 - The directly supporting block under the bot is excluded.
 - Digging is limited to a single block per process run and a short search radius.
 - The navigation planner is paused during digging so pathfinder movement does not compete with the interaction.
+- If a recognized hostile approaches during the dig, MINEBRAIN requests that the active dig stop and resumes threat handling.
 - This milestone does not yet verify inventory collection, equip tools, or place blocks.
 - Block placing will be added after the breaking experiment is proven, because placement requires reliable inventory-slot selection and a valid target face.
 
