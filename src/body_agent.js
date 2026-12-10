@@ -307,8 +307,11 @@ async function runAutonomousBlockCycle(trigger = "scheduled") {
 
 function startBlockAutonomyLoop(trigger = "spawn") {
   if (
-    BLOCK_AUTONOMY_MODE !== "blocks" || !blockAutonomy || shuttingDown ||
-    blockAutonomyInitialTimer || blockAutonomyTimer
+    (BLOCK_AUTONOMY_MODE !== "blocks" && !CURIOSITY_ENABLED) ||
+    !blockAutonomy ||
+    shuttingDown ||
+    blockAutonomyInitialTimer ||
+    blockAutonomyTimer
   ) return;
 
   recordEvent("block_autonomy_enabled", {
