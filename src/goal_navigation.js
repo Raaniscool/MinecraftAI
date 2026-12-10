@@ -99,7 +99,6 @@ function createGoalNavigator(bot, options = {}) {
     }
 
     const direction = DIRECTIONS[nextDirection % DIRECTIONS.length];
-    nextDirection += 1;
 
     const target = {
       x: Math.round(Number(origin.x) + direction.x * goalDistance),
@@ -142,6 +141,7 @@ function createGoalNavigator(bot, options = {}) {
       setImmediate(() => {
         if (!enabled || !goalAdvancePending) return;
         goalAdvancePending = false;
+        nextDirection += 1;
         if (bot.entity && bot.entity.position) {
           assignNextGoal(bot.entity.position, "goal_reached");
         } else {
