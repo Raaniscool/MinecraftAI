@@ -1,6 +1,8 @@
 "use strict";
 
 const { Vec3 } = require("vec3");
+const { goals: pathfinderGoals } = require("mineflayer-pathfinder");
+const { isHostileEntity, HOSTILE_EVADE_DISTANCE } = require("./navigation_safety");
 
 const WOOD_TYPES = [
   "oak",
@@ -352,6 +354,156 @@ function isPlayerSupportBlock(bot, block) {
     Math.floor(Number(block.position.z)) === Math.floor(Number(position.z)) &&
     Math.floor(Number(block.position.y)) === supportY
   );
+}
+
+
+
+function inventoryTotalsByName(bot) {
+  const totals = {};
+  for (const item of inventoryItems(bot)) {
+    if (!item || typeof item.name !== "string") continue;
+    totals[item.name] = (totals[item.name] || 0) + Math.max(0, Number(item.count) || 0);
+  }
+  return totals;
+}
+
+function inventoryDelta(before, after) {
+  const changes = {};
+  for (const [name, count] of Object.entries(after)) {
+    const difference = Number(count) - (Number(before[name]) || 0);
+    if (difference > 0) changes[name] = difference;
+  }
+  return changes;
+}
+
+async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
+  const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
+  if (
+    !bot ||
+    !bot.entity ||
+    !bot.entities ||
+    !bot.pathfinder ||
+    typeof bot.pathfinder.goto !== "function" ||
+    typeof GoalNear !== "function"
+  ) {
+    return { attempted: false, success: false, reason: "pickup_navigation_unavailable" };
+  }
+
+  await new Promise(resolve => setTimeout(resolve, 250));
+
+  const maxDistance = Number.isFinite(Number(options.maxDistance))
+    ? Math.max(2, Math.min(8, Number(options.maxDistance)))
+    : 6;
+  const drops = Object.values(bot.entities)
+    .filter(entity => {
+      if (!entity || !entity.position) return false;
+      return String(entity.name || "").toLowerCase() === "item" ||
+        String(entity.objectType || "").toLowerCase() === "item";
+    })
+    .map(entity => ({
+      entity,
+      distance: origin && typeof entity.position.distanceTo === "function"
+        ? entity.position.distanceTo(origin)
+        : entity.position.distanceTo(bot.entity.position)
+    }))
+    .filter(entry => Number.isFinite(entry.distance) && entry.distance <= maxDistance)
+    .sort((a, b) => a.distance - b.distance);
+
+  if (drops.length === 0) {
+    return { attempted: false, success: false, reason: "no_nearby_item_drop" };
+  }
+
+  const nearbyHostile = Object.values(bot.entities).find(entity =>
+    entity &&
+    entity !== bot.entity &&
+    entity.position &&
+    isHostileEntity(entity) &&
+    entity.position.distanceTo(bot.entity.position) <= HOSTILE_EVADE_DISTANCE
+  );
+  if (nearbyHostile) {
+    recordEvent("item_pickup_paused", {
+      reason: "hostile_nearby",
+      hostile_name: nearbyHostile.name || "unknown"
+    });
+    return { attempted: false, success: false, reason: "hostile_nearby" };
+  }
+
+  const target = drops[0].entity;
+  const before = inventoryTotalsByName(bot);
+  let collectionEventSeen = false;
+  const onCollect = (collector, collected) => {
+    if (
+      collector &&
+      bot.entity &&
+      collector.id === bot.entity.id &&
+      collected &&
+      collected.id === target.id
+    ) {
+      collectionEventSeen = true;
+    }
+  };
+
+  if (typeof bot.on === "function") bot.on("playerCollect", onCollect);
+  recordEvent("item_pickup_started", {
+    entity_id: target.id,
+    distance: Number(drops[0].distance.toFixed(2)),
+    target: {
+      x: Number(target.position.x),
+      y: Number(target.position.y),
+      z: Number(target.position.z)
+    }
+  });
+
+  let timeoutId = null;
+  try {
+    const goal = new GoalNear(
+      Number(target.position.x),
+      Number(target.position.y),
+      Number(target.position.z),
+      1
+    );
+    await Promise.race([
+      bot.pathfinder.goto(goal),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), 4500);
+      })
+    ]);
+
+    if (typeof bot.waitForTicks === "function") {
+      await bot.waitForTicks(10);
+    } else {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+
+    const after = inventoryTotalsByName(bot);
+    const delta = inventoryDelta(before, after);
+    const entityGone = !bot.entities[target.id];
+    const verified = collectionEventSeen || (entityGone && Object.keys(delta).length > 0);
+    const result = {
+      attempted: true,
+      success: verified,
+      reason: verified ? "pickup_verified" : "pickup_not_verified",
+      entity_id: target.id,
+      inventory_delta: delta
+    };
+    recordEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
+    return result;
+  } catch (error) {
+    const result = {
+      attempted: true,
+      success: false,
+      reason: "pickup_navigation_failed",
+      entity_id: target.id,
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("item_pickup_failed", result);
+    return result;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (typeof bot.removeListener === "function") {
+      bot.removeListener("playerCollect", onCollect);
+    }
+  }
 }
 
 function findCompatibleTool(bot, block) {
@@ -724,6 +876,15 @@ function createBlockAutonomy(bot, options = {}) {
           currentDigReason ? "block_break_interrupted" : "block_break_unverified",
         result
       );
+
+      if (verified) {
+        result.pickup = await collectNearestItemDrop(
+          bot,
+          target.position,
+          recordEvent,
+          { maxDistance: 6 }
+        );
+      }
       return result;
     } catch (error) {
       const result = {
@@ -957,6 +1118,9 @@ module.exports = {
   isPlayerSupportBlock,
   isProtectedUtilityName,
   findCompatibleTool,
+  inventoryTotalsByName,
+  inventoryDelta,
+  collectNearestItemDrop,
   isSafeCommonBlock,
   findNearbyBlocks,
   chooseAutonomousBreakTarget,
