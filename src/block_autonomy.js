@@ -35,6 +35,8 @@ const WOOD_COMPONENT_SUFFIXES = [
 ];
 
 const BAMBOO_BLOCKS = [
+  "bamboo",
+  "bamboo",
   "bamboo_block",
   "stripped_bamboo_block",
   "bamboo_planks",
@@ -53,6 +55,21 @@ const BAMBOO_BLOCKS = [
   "bamboo_wall_sign",
   "bamboo_hanging_sign",
   "bamboo_wall_hanging_sign"
+];
+
+const RAW_STONE_BLOCKS = [
+  "stone",
+  "cobblestone",
+  "granite",
+  "diorite",
+  "andesite",
+  "deepslate",
+  "cobbled_deepslate",
+  "tuff",
+  "calcite",
+  "dripstone_block",
+  "sandstone",
+  "red_sandstone"
 ];
 
 const STONE_BLOCKS = [
@@ -149,7 +166,10 @@ const PROTECTED_BLOCKS = new Set([
   "structure_block",
   "jigsaw",
   "respawn_anchor",
-  "end_portal_frame"
+  "end_portal_frame",
+  "campfire",
+  "soul_campfire",
+  "composter"
 ]);
 
 const MARKER_ITEM_NAMES = new Set([
@@ -197,7 +217,7 @@ function buildCommonBlockCatalog(blocksByName = {}) {
   for (const wood of WOOD_TYPES) {
     for (const suffix of WOOD_COMPONENT_SUFFIXES) {
       const name = wood + "_" + suffix;
-      const raw = suffix === "log" || suffix === "wood";
+      const raw = suffix === "log";
       addRegistryBlock(
         catalog,
         availableNames,
@@ -221,13 +241,13 @@ function buildCommonBlockCatalog(blocksByName = {}) {
       catalog,
       availableNames,
       "stripped_" + wood + "_wood",
-      "wood_raw",
-      { placeable: true }
+      "wood_component",
+      { structural: true, placeable: true }
     );
   }
 
   for (const name of BAMBOO_BLOCKS) {
-    const raw = name === "bamboo_block" || name === "stripped_bamboo_block";
+    const raw = name === "bamboo";
     addRegistryBlock(
       catalog,
       availableNames,
@@ -244,8 +264,18 @@ function buildCommonBlockCatalog(blocksByName = {}) {
     );
   }
 
+  for (const name of RAW_STONE_BLOCKS) {
+    addRegistryBlock(catalog, availableNames, name, "stone_raw", { placeable: true });
+  }
   for (const name of STONE_BLOCKS) {
-    addRegistryBlock(catalog, availableNames, name, "stone", { placeable: true });
+    if (RAW_STONE_BLOCKS.includes(name)) continue;
+    addRegistryBlock(
+      catalog,
+      availableNames,
+      name,
+      "stone_component",
+      { structural: true, placeable: true }
+    );
   }
 
   for (const name of TERRAIN_BLOCKS) {
@@ -287,6 +317,8 @@ function countItems(items, predicate) {
 function isWoodStockItem(name) {
   return (
     /^(stripped_)?(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak)_(log|wood|planks)$/.test(name) ||
+    name === "bamboo_block" ||
+    name === "bamboo" ||
     name === "bamboo_block" ||
     name === "stripped_bamboo_block" ||
     name === "bamboo_planks"
@@ -354,11 +386,16 @@ function findCompatibleTool(bot, block) {
   return { required: true, item: candidate || null };
 }
 
+function isProtectedUtilityName(name) {
+  const value = String(name || "").toLowerCase();
+  return PROTECTED_BLOCKS.has(value) || value.endsWith("_shulker_box") || value.endsWith("_bed");
+}
+
 function isSafeCommonBlock(bot, block, catalog, options = {}) {
   if (!bot || !block || !block.position || !catalog || !catalog.has(block.name)) {
     return false;
   }
-  if (PROTECTED_BLOCKS.has(block.name) || block.diggable === false) return false;
+  if (isProtectedUtilityName(block.name) || block.diggable === false) return false;
 
   const definition = catalog.get(block.name);
   if (
@@ -407,9 +444,21 @@ function findNearbyBlocks(bot, catalog, categories, options = {}) {
 
   if (!Array.isArray(positions)) return [];
 
+  const protectedPositions = bot.findBlocks({
+    matching: block => Boolean(block && isProtectedUtilityName(block.name)),
+    maxDistance: Math.min(16, maxDistance + 3),
+    count: 64
+  });
+  const protectedBlocks = Array.isArray(protectedPositions)
+    ? protectedPositions
+    : [];
+
   return positions
     .map(position => bot.blockAt(position))
     .filter(block => isSafeCommonBlock(bot, block, catalog, options))
+    .filter(block => !protectedBlocks.some(position =>
+      blockDistance(position, block.position) <= 2.5
+    ))
     .sort((a, b) =>
       blockDistance(a.position, bot.entity.position) -
       blockDistance(b.position, bot.entity.position)
@@ -444,7 +493,7 @@ function chooseAutonomousBreakTarget(bot, catalog, options = {}) {
   const hasPickaxe = items.some(item => /_pickaxe$/.test(String(item.name || ""))) ||
     Boolean(bot && bot.heldItem && /_pickaxe$/.test(String(bot.heldItem.name || "")));
   if (stoneCount < minimum && hasPickaxe) {
-    const stone = findNearbyBlocks(bot, catalog, ["stone"], {
+    const stone = findNearbyBlocks(bot, catalog, ["stone_raw"], {
       maxDistance: searchDistance
     })[0];
     if (stone) {
@@ -527,7 +576,7 @@ function findSafeMarkerPlacement(bot, options = {}) {
   for (const [dx, dz] of offsets) {
     const support = bot.blockAt(new Vec3(baseX + dx, baseY, baseZ + dz));
     if (!support || support.boundingBox !== "block") continue;
-    if (PROTECTED_BLOCKS.has(support.name)) continue;
+    if (isProtectedUtilityName(support.name)) continue;
     if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(support)) continue;
 
     const faceVector = new Vec3(0, 1, 0);
@@ -892,6 +941,7 @@ module.exports = {
   WOOD_TYPES,
   WOOD_COMPONENT_SUFFIXES,
   BAMBOO_BLOCKS,
+  RAW_STONE_BLOCKS,
   STONE_BLOCKS,
   TERRAIN_BLOCKS,
   GROUND_COVER_BLOCKS,
@@ -907,6 +957,7 @@ module.exports = {
   isStoneStockItem,
   isTerrainStockItem,
   isPlayerSupportBlock,
+  isProtectedUtilityName,
   findCompatibleTool,
   isSafeCommonBlock,
   findNearbyBlocks,
