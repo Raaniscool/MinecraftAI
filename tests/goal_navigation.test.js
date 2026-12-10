@@ -96,7 +96,7 @@ test("starts with a nearby A* destination and conservative movement settings", (
   assert.equal(events[0].name, "navigation_goal_set");
 });
 
-test("assigns the next cardinal waypoint after reaching a goal", () => {
+test("assigns the next cardinal waypoint after pathfinder goal cleanup", async () => {
   const bot = makeBot();
   const navigator = makeNavigator(bot);
 
@@ -104,12 +104,18 @@ test("assigns the next cardinal waypoint after reaching a goal", () => {
   bot.entity.position = { x: 34, y: 64, z: -5 };
   bot.emit("goal_reached");
 
+  // The pathfinder clears the completed goal after emitting goal_reached.
+  bot.pathfinder.goal = null;
+  await new Promise(resolve => setImmediate(resolve));
+
   assert.deepEqual(navigator.target, {
     x: 34,
     z: 19,
     direction: "south"
   });
-  assert.equal(bot.pathfinder.goals.length, 2);
+  assert.equal(bot.pathfinder.goals.length, 3);
+  assert.equal(bot.pathfinder.goal.x, 34);
+  assert.equal(bot.pathfinder.goal.z, 19);
 });
 
 test("pauses A* for a nearby hostile and resumes the same goal afterward", () => {
