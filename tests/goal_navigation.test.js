@@ -126,7 +126,8 @@ test("pauses A* for a nearby hostile and resumes the same goal afterward", () =>
   );
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.isSuspended(), true);
-  assert.equal(bot.pathfinder.stopCount, 1);
+  assert.equal(bot.pathfinder.goal, null);
+  assert.equal(bot.pathfinder.goals.includes(null), true);
 
   assert.equal(navigator.resumeAfterThreat(), true);
   assert.equal(navigator.isControlling(), true);
@@ -146,6 +147,7 @@ test("stops goal control when A* reports no path", () => {
 
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.target, null);
+  assert.equal(bot.pathfinder.goal, null);
   assert.equal(events.some(event => event.name === "navigation_goal_failed"), true);
 });
 
