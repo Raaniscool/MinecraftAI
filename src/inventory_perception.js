@@ -135,6 +135,7 @@ function inventorySignature(snapshot) {
 
 module.exports = {
   INVENTORY_SLOT_LAYOUT,
+  cleanItem,
   createInventorySnapshot,
   inventorySignature,
   slotDescriptor
