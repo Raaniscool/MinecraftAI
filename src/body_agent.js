@@ -457,10 +457,9 @@ async function runInteractionAction(action, policy, observationSequence) {
     });
   } finally {
     worldActionBusy = false;
+    const interactionState = interactability ? interactability.observe() : null;
     const windowOpen = Boolean(
-      interactability &&
-      interactability.observe().window &&
-      interactability.observe().window.is_open
+      interactionState && interactionState.window && interactionState.window.is_open
     );
     if (
       !windowOpen &&
