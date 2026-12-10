@@ -82,3 +82,27 @@ test("discovers an available recipe, crafts it, and verifies the inventory chang
 
   fs.rmSync(directory, { recursive: true, force: true });
 });
+
+
+test("crafting action budget resets per process while recipe memory persists", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-crafting-budget-"));
+  const statePath = path.join(directory, "crafting.json");
+  fs.writeFileSync(statePath, JSON.stringify({
+    version: 1,
+    craftedOutputs: [],
+    actionsCompleted: 12
+  }));
+
+  const crafting = createCraftingAutonomy(makeBot(), {
+    statePath,
+    maxActions: 1
+  });
+
+  const decision = crafting.chooseDecision();
+  assert.equal(decision.action, "craft");
+  assert.equal(crafting.actionsCompleted, 0);
+  assert.equal(crafting.summary().actions_completed_total, 12);
+  assert.equal(crafting.summary().actions_this_run, 0);
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});
