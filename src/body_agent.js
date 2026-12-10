@@ -359,7 +359,12 @@ function startBody() {
         hostileEntityNames: [...HOSTILE_ENTITY_NAMES]
       });
     }
-    navigator.start("spawn");
+    try {
+      navigator.start("spawn");
+    } catch (error) {
+      console.error("[MINEBRAIN PLANNER] Could not start goal navigation:", error.message);
+      recordEvent("navigation_start_failed", { message: error.message });
+    }
 
     previousHealth = Number.isFinite(bot.health) ? bot.health : null;
     previousFood = Number.isFinite(bot.food) ? bot.food : null;
