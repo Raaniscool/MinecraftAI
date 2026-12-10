@@ -118,6 +118,21 @@ test("assigns the next cardinal waypoint after pathfinder goal cleanup", async (
   assert.equal(bot.pathfinder.goal.z, 19);
 });
 
+test("retries the same waypoint direction after a stop before arrival", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+
+  navigator.start("test");
+  assert.equal(navigator.target.direction, "east");
+
+  navigator.stop("test_death");
+  navigator.start("respawn");
+
+  assert.equal(navigator.target.direction, "east");
+  assert.equal(navigator.target.x, 34);
+  assert.equal(navigator.target.z, -5);
+});
+
 test("keeps hostile suspension if a threat appears during waypoint handoff", async () => {
   const bot = makeBot();
   const navigator = makeNavigator(bot);
