@@ -6,9 +6,12 @@ on:
       - dashboard/portable-build
     paths:
       - ".build/dashboard-source-part1.b64"
+      - ".build/dashboard-source-part1-tail.b64"
       - ".build/dashboard-source-part2.b64"
       - ".build/dashboard-source-part3.b64"
-      - ".build/dashboard-source-part4.b64"
+      - ".build/dashboard-source-part4a.b64"
+      - ".build/dashboard-source-part4b.b64"
+      - ".build/dashboard-source-part4b-tail.b64"
       - ".github/workflows/dashboard-portable-build.yml"
   workflow_dispatch:
 
@@ -28,13 +31,58 @@ jobs:
       - name: Restore dashboard source bundle
         shell: pwsh
         run: |
-          $parts = @(
-            Get-Content ".build/dashboard-source-part1.b64" -Raw
-            Get-Content ".build/dashboard-source-part2.b64" -Raw
-            Get-Content ".build/dashboard-source-part3.b64" -Raw
-            Get-Content ".build/dashboard-source-part4.b64" -Raw
+          $partFiles = @(
+            ".build/dashboard-source-part1.b64",
+            ".build/dashboard-source-part1-tail.b64",
+            ".build/dashboard-source-part2.b64",
+            ".build/dashboard-source-part3.b64",
+            ".build/dashboard-source-part4a.b64",
+            ".build/dashboard-source-part4b.b64",
+            ".build/dashboard-source-part4b-tail.b64"
           )
-          $encoded = ($parts -join "").Trim()
+          $encoded = (($partFiles | ForEach-Object { (Get-Content $_ -Raw).Trim() }) -join "")
+          if ($encoded.Length -ne 27792 -or $encoded -notmatch '^[A-Za-z0-9+/]+=*
+          [IO.File]::WriteAllBytes($sourceZip, [Convert]::FromBase64String($encoded))
+          $restore = Join-Path $env:RUNNER_TEMP "dashboard-source"
+          Expand-Archive -LiteralPath $sourceZip -DestinationPath $restore -Force
+          Copy-Item (Join-Path $restore "dashboard") -Destination "$env:GITHUB_WORKSPACE\dashboard" -Recurse -Force
+          Copy-Item (Join-Path $restore "README-PORTABLE.txt") -Destination "$env:GITHUB_WORKSPACE\README-PORTABLE.txt" -Force
+
+      - name: Install dependencies and build Windows app
+        working-directory: dashboard
+        shell: pwsh
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist:portable
+          if (-not (Test-Path "release/win-unpacked/MINEBRAIN Dashboard.exe")) {
+            throw "The portable Windows executable was not generated."
+          }
+
+      - name: Package portable folder
+        shell: pwsh
+        run: |
+          $version = (Get-Content "dashboard/package.json" -Raw | ConvertFrom-Json).version
+          $stage = Join-Path $env:RUNNER_TEMP "MINEBRAIN-Dashboard-Portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "dashboard/release/win-unpacked/*" -Destination $stage -Recurse -Force
+          Copy-Item "README-PORTABLE.txt" -Destination $stage -Force
+          $zip = "MINEBRAIN-Dashboard-Portable-v$version.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$zip.sha256" -Value "$hash  $zip" -Encoding ascii
+          "PORTABLE_ZIP=$zip" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MINEBRAIN-Dashboard-Portable
+          path: |
+            ${{ env.PORTABLE_ZIP }}
+            ${{ env.PORTABLE_ZIP }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+) {
+            throw "Dashboard source bundle is incomplete or contains invalid Base64."
+          }
           $sourceZip = Join-Path $env:RUNNER_TEMP "dashboard-source.zip"
           [IO.File]::WriteAllBytes($sourceZip, [Convert]::FromBase64String($encoded))
           $restore = Join-Path $env:RUNNER_TEMP "dashboard-source"
