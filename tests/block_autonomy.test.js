@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const test = require("node:test");
 const { Vec3 } = require("vec3");
 
@@ -343,4 +344,48 @@ test("refuses to place a marker before enough travel or without a surplus stack"
 
   assert.equal(autonomy.chooseDecision().action, "idle");
   assert.equal(findMarkerItem(bot, 4), null);
+});
+
+
+test("collects a nearby item drop after a verified block break", async () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const { bot } = makeBot([log]);
+  const emitter = new EventEmitter();
+  bot.on = emitter.on.bind(emitter);
+  bot.removeListener = emitter.removeListener.bind(emitter);
+  bot.waitForTicks = async () => {};
+  bot.entity.id = 1;
+
+  const drop = {
+    id: 42,
+    name: "item",
+    type: "object",
+    position: new Vec3(13, 64, -6)
+  };
+  bot.entities[drop.id] = drop;
+  bot.pathfinder = {
+    async goto(goal) {
+      bot.entity.position = new Vec3(goal.x, goal.y, goal.z);
+      delete bot.entities[drop.id];
+      emitter.emit("playerCollect", bot.entity, drop);
+    }
+  };
+
+  const events = [];
+  const autonomy = createBlockAutonomy(bot, {
+    maxActions: 1,
+    recordEvent(name, details) {
+      events.push({ name, details });
+    }
+  });
+
+  const result = await autonomy.runCycle("pickup_test");
+
+  assert.equal(result.success, true);
+  assert.equal(result.pickup.success, true);
+  assert.equal(result.pickup.reason, "pickup_verified");
+  assert.equal(
+    events.some(event => event.name === "item_pickup_verified"),
+    true
+  );
 });
