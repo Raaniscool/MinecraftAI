@@ -65,7 +65,7 @@ test("does not select the block directly supporting the player", () => {
   assert.equal(findNearestSafeBlock(bot), nearby);
 });
 
-test("only considers visible, diggable dirt and grass blocks", () => {
+test("only considers visible, diggable dirt, grass, and leaf litter blocks", () => {
   const hidden = block("dirt", 11, 63, -6, { visible: false });
   const outOfReach = block("grass_block", 12, 63, -6, { diggable: false });
   const forbidden = block("oak_log", 11, 64, -6);
@@ -93,6 +93,32 @@ test("breaks one safe target and verifies the position became air", async () => 
   assert.deepEqual(
     events.map(event => event.name),
     ["block_break_started", "block_break_verified"]
+  );
+});
+
+
+test("finds and breaks visible leaf litter", async () => {
+  const target = block("leaf_litter", 11, 63, -6);
+  const { bot } = makeBot([target]);
+  const events = [];
+  const interaction = createBlockInteraction(bot, {
+    recordEvent(name, details) {
+      events.push({ name, details });
+    }
+  });
+
+  const selected = interaction.findNearestSafeBlock(4);
+  assert.equal(selected, target);
+
+  const result = await interaction.breakNearestSafeBlock();
+
+  assert.equal(result.success, true);
+  assert.equal(result.reason, "block_removed");
+  assert.equal(result.block_name, "leaf_litter");
+  assert.equal(result.resulting_block, "air");
+  assert.equal(
+    events.some(event => event.name === "block_break_verified"),
+    true
   );
 });
 
