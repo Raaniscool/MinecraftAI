@@ -33,6 +33,8 @@ function makeBot(blocks = [], items = [], options = {}) {
     ...blocks.map(block => block.name),
     "oak_log",
     "stripped_oak_log",
+    "oak_wood",
+    "stripped_oak_wood",
     "oak_planks",
     "oak_button",
     "oak_pressure_plate",
@@ -41,6 +43,8 @@ function makeBot(blocks = [], items = [], options = {}) {
     "bamboo_block",
     "bamboo_mosaic",
     "stone",
+    "polished_granite",
+    "stone_bricks",
     "cobblestone",
     "dirt",
     "grass_block",
@@ -124,6 +128,8 @@ function makeBot(blocks = [], items = [], options = {}) {
 test("builds a data-driven catalog for overworld wood families and common blocks", () => {
   const catalog = buildCommonBlockCatalog({
     oak_log: {},
+    oak_wood: {},
+    stripped_oak_wood: {},
     oak_planks: {},
     oak_button: {},
     oak_pressure_plate: {},
@@ -132,6 +138,8 @@ test("builds a data-driven catalog for overworld wood families and common blocks
     bamboo_block: {},
     bamboo_mosaic: {},
     stone: {},
+    polished_granite: {},
+    stone_bricks: {},
     cobblestone: {},
     dirt: {},
     pink_petals: {},
@@ -139,12 +147,16 @@ test("builds a data-driven catalog for overworld wood families and common blocks
   });
 
   assert.equal(catalog.get("oak_log").category, "wood_raw");
+  assert.equal(catalog.get("oak_wood").structural, true);
+  assert.equal(catalog.get("stripped_oak_wood").structural, true);
   assert.equal(catalog.get("oak_planks").category, "wood_component");
   assert.equal(catalog.get("oak_button").structural, true);
   assert.equal(catalog.get("oak_pressure_plate").structural, true);
   assert.equal(catalog.get("pale_oak_log").category, "wood_raw");
   assert.equal(catalog.get("bamboo_block").category, "wood_raw");
-  assert.equal(catalog.get("stone").category, "stone");
+  assert.equal(catalog.get("stone").category, "stone_raw");
+  assert.equal(catalog.get("polished_granite").category, "stone_component");
+  assert.equal(catalog.get("stone_bricks").structural, true);
   assert.equal(catalog.get("pink_petals").category, "ground_cover");
   assert.equal(catalog.has("chest"), false);
 });
@@ -173,6 +185,18 @@ test("does not choose structural wood components for automatic resource gatherin
   const decision = chooseAutonomousBreakTarget(bot, catalog);
   assert.equal(decision, null);
   assert.equal(isSafeCommonBlock(bot, button, catalog), false);
+});
+
+
+test("does not automatically dismantle processed stone building blocks", () => {
+  const polished = makeBlock("polished_granite", 11, 63, -6);
+  const bricks = makeBlock("stone_bricks", 10, 63, -4);
+  const { bot } = makeBot([polished, bricks]);
+  const catalog = buildCommonBlockCatalog(bot.registry.blocksByName);
+
+  assert.equal(isSafeCommonBlock(bot, polished, catalog), false);
+  assert.equal(isSafeCommonBlock(bot, bricks, catalog), false);
+  assert.equal(chooseAutonomousBreakTarget(bot, catalog), null);
 });
 
 test("only chooses stone when a compatible pickaxe is available", () => {
