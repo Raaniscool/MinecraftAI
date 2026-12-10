@@ -92,10 +92,13 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
-- `docs/CURIOSITY_AND_CRAFTING.md` — general novelty-driven exploration, full inventory snapshots, recipe-aware crafting, enablement, and limitations.
-- `src/curiosity.js`, `src/inventory_perception.js`, and `src/crafting_autonomy.js` — persistent curiosity memory, complete player-slot perception, and bounded crafting experiments.
-- `brain/ppo.py` and `brain/rewards.py` — PPO trainer and spatial exploration objective.
-- `brain/` — observation encoder, ActorCritic network, policy sampler, and local decision server.
+- `docs/CURIOSITY_AND_CRAFTING.md` — experimental symbolic exploration/crafting systems and their limitations.
+- `docs/INTERACTABILITY.md` — neural inventory/container actions, observation schema, support matrix, validation, and next steps.
+- `src/interactability.js` and `src/interaction_action_adapter.js` — bounded block/window observations and verified Mineflayer interaction calls.
+- `brain/actions.py`, `brain/encoder.py`, `brain/model.py`, and `brain/agent.py` — neural action vocabulary, affordance masks, structured observation encoder, and conditional action-parameter heads.
+- `brain/ppo.py` and `brain/rewards.py` — PPO trainer and the current spatial exploration objective.
+- `memory/` — SQLite memory schema, recorder, and inspection utility.
+- `tests/` and `tests_python/` — JavaScript body-adapter tests and Python neural/memory tests.
 - `memory/` — SQLite memory schema, recorder, and inspection utility.
 
 ## Fast-track first prototype
@@ -110,14 +113,14 @@ The first version now includes a PPO learning path. The original v1 untrained ch
 
 **Body and sensors:** The Mineflayer player successfully connected, spawned, died, respawned, and produced structured observations. Position, health, hunger, block-below, and nearby-entity detection were smoke-tested. Nearby player detection and disappearance were both observed.
 
-**Persistent memory:** The initial Python/SQLite recorder saved observations and events to a local database. Existing schema version 1 databases are extended to version 2 with a separate neural-decision table.
+**Persistent memory:** The Python/SQLite recorder saves observations, events, decisions, transitions, and training updates. The current branch advances the database schema to version 4, adding action-parameter records while migrating earlier databases in place.
 
-**Fast-track neural prototype:** A 12-feature encoder, shared-trunk ActorCritic, localhost Node/Python bridge, allowlisted Mineflayer movement, SQLite observations/events/decisions, and separate model checkpoints are implemented. The live untrained control loop was verified in Minecraft.
+**Neural interaction policy:** The current branch adds observation schema v3 (465 numeric features), a 15-action ActorCritic, conditional neural parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and versioned v3 checkpoints that preserve the earlier v2 files. The live movement loop was verified in an earlier prototype; this expanded interaction policy still needs CI and a live Minecraft field test.
 
 **Learning experiment:** Added spatial novelty rewards, completed transition persistence, PPO with GAE, a separate trained checkpoint with optimizer state, training metrics, a baseline-only mode, and tests for the learning pipeline. The PPO implementation must still pass the user's local tests and be observed in a live training run before learning performance is considered verified.
 
 **Autonomous block actions:** Added an opt-in Node-side block catalog and bounded controller. It can choose nearby common resource blocks based on low inventory categories, use a compatible tool for stone, and place a route marker when it has surplus building blocks and has traveled far enough. Multi-step gathering routes and learned target selection are still not implemented. See [autonomous block actions](docs/AUTONOMOUS_BLOCK_ACTIONS.md).
 
-**General curiosity and crafting:** Added an opt-in `curious` mode with persistent region visits, first-seen nearby block/entity types, local environment-pattern novelty, and eight-direction underexplored waypoint selection. Observations now include the complete 46-slot player inventory, including crafting grid/output, four armor slots, main inventory, hotbar, and offhand. A version-aware crafting controller checks available recipes, runs bounded safe crafting experiments, places a crafting table when a safe location exists, and verifies outputs in inventory. This remains a symbolic body-side controller; the 12-feature neural policy has not yet learned inventory reasoning or curiosity. See [general curiosity, inventory, and crafting](docs/CURIOSITY_AND_CRAFTING.md). The branch still requires local tests and a live field test before its behavior is considered verified.
+**General curiosity and crafting:** The opt-in `curious` mode still uses symbolic region novelty and a bounded crafting controller; it is not a learned curiosity system. The separate neural observation/policy now receives inventory contents and interaction affordances, but the spatial exploration reward does not yet teach useful inventory or crafting behavior. See [general curiosity, inventory, and crafting](docs/CURIOSITY_AND_CRAFTING.md).
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
