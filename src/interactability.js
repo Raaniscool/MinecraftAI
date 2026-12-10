@@ -76,12 +76,15 @@ function normalizePosition(position) {
 function getWindowSnapshot(bot) {
   const window = bot && bot.currentWindow;
   if (!window) {
+    const inventory = bot && bot.inventory;
     return {
       is_open: false,
       window_id: null,
       window_type: null,
       slot_count: 0,
-      cursor_item: null,
+      cursor_item: cleanItem(inventory && inventory.selectedItem
+        ? inventory.selectedItem
+        : null),
       slots: []
     };
   }
