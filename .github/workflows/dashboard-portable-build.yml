@@ -13,7 +13,6 @@ on:
       - ".build/dashboard-source-last1.b64"
       - ".build/dashboard-source-last2.b64"
       - ".build/dashboard-source-part4b-tail.b64"
-      - ".build/dashboard-app-icon.b64"
       - ".github/workflows/dashboard-portable-build.yml"
   workflow_dispatch:
 
@@ -61,14 +60,44 @@ jobs:
           Copy-Item (Join-Path $restore "dashboard") -Destination "$env:GITHUB_WORKSPACE\dashboard" -Recurse -Force
           Copy-Item (Join-Path $restore "README-PORTABLE.txt") -Destination "$env:GITHUB_WORKSPACE\README-PORTABLE.txt" -Force
 
-      - name: Install 256px Windows app icon
+      - name: Generate 256px Windows app icon
         shell: pwsh
         run: |
-          $iconB64 = (Get-Content ".build/dashboard-app-icon.b64" -Raw).Trim()
-          if ($iconB64 -notmatch '^[A-Za-z0-9+/]+={0,2}$') {
-            throw "Dashboard app icon is not valid Base64."
+          Add-Type -AssemblyName System.Drawing
+          $source = [System.Drawing.Image]::FromFile("dashboard/assets/tray.png")
+          $bitmap = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::Transparent)
+          $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+          $graphics.DrawImage($source, 0, 0, 256, 256)
+          $pngStream = New-Object System.IO.MemoryStream
+          $bitmap.Save($pngStream, [System.Drawing.Imaging.ImageFormat]::Png)
+          $pngBytes = $pngStream.ToArray()
+          $iconStream = New-Object System.IO.MemoryStream
+          $writer = New-Object System.IO.BinaryWriter($iconStream)
+          $writer.Write([UInt16]0)
+          $writer.Write([UInt16]1)
+          $writer.Write([UInt16]1)
+          $writer.Write([Byte]0)
+          $writer.Write([Byte]0)
+          $writer.Write([Byte]0)
+          $writer.Write([Byte]0)
+          $writer.Write([UInt16]1)
+          $writer.Write([UInt16]32)
+          $writer.Write([UInt32]$pngBytes.Length)
+          $writer.Write([UInt32]22)
+          $writer.Write($pngBytes)
+          [IO.File]::WriteAllBytes("dashboard/assets/app.ico", $iconStream.ToArray())
+          $writer.Dispose()
+          $iconStream.Dispose()
+          $pngStream.Dispose()
+          $graphics.Dispose()
+          $bitmap.Dispose()
+          $source.Dispose()
+          if ((Get-Item "dashboard/assets/app.ico").Length -lt 1024) {
+            throw "Generated Windows icon is unexpectedly small."
           }
-          [IO.File]::WriteAllBytes("dashboard/assets/app.ico", [Convert]::FromBase64String($iconB64))
 
       - name: Install dependencies and build Windows app
         working-directory: dashboard
