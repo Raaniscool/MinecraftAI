@@ -1,0 +1,84 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+
+const { createCraftingAutonomy, isSafeCraftOutput } = require("../src/crafting_autonomy");
+
+function makeBot() {
+  const items = [{ name: "oak_log", count: 1, type: 1, slot: 9 }];
+  const plankRecipe = {
+    requiresTable: false,
+    result: { id: 2, count: 4 },
+    ingredients: [{ id: 1, count: 1 }]
+  };
+
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 } },
+    registry: {
+      itemsByName: {
+        oak_planks: { id: 2, name: "oak_planks" },
+        sticks: { id: 3, name: "sticks" },
+        wooden_pickaxe: { id: 4, name: "wooden_pickaxe" },
+        wooden_sword: { id: 5, name: "wooden_sword" }
+      },
+      blocksByName: {}
+    },
+    inventory: { items: () => items },
+    findBlock() {
+      return null;
+    },
+    recipesFor(id) {
+      if (id === 2 && items.some(item => item.name === "oak_log" && item.count > 0)) {
+        return [plankRecipe];
+      }
+      return [];
+    },
+    async craft(recipe) {
+      assert.equal(recipe, plankRecipe);
+      const log = items.find(item => item.name === "oak_log");
+      log.count -= 1;
+      items.push({ name: "oak_planks", count: 4, type: 2, slot: 10 });
+    }
+  };
+
+  return bot;
+}
+
+test("craft output filter allows useful building outputs and excludes weapon outputs", () => {
+  assert.equal(isSafeCraftOutput("oak_planks"), true);
+  assert.equal(isSafeCraftOutput("crafting_table"), true);
+  assert.equal(isSafeCraftOutput("wooden_pickaxe"), true);
+  assert.equal(isSafeCraftOutput("oak_stairs"), true);
+  assert.equal(isSafeCraftOutput("wooden_sword"), false);
+  assert.equal(isSafeCraftOutput("bow"), false);
+  assert.equal(isSafeCraftOutput("shield"), false);
+});
+
+test("discovers an available recipe, crafts it, and verifies the inventory change", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-crafting-"));
+  const events = [];
+  const bot = makeBot();
+  const crafting = createCraftingAutonomy(bot, {
+    statePath: path.join(directory, "crafting.json"),
+    recordEvent(name, details) {
+      events.push({ name, details });
+    }
+  });
+
+  const decision = crafting.chooseDecision();
+  assert.equal(decision.action, "craft");
+  assert.equal(decision.output, "oak_planks");
+
+  const result = await crafting.runCycle("test", decision);
+  assert.equal(result.success, true);
+  assert.equal(result.output, "oak_planks");
+  assert.equal(result.count_after, 4);
+  assert.equal(crafting.summary().crafted_outputs.includes("oak_planks"), true);
+  assert.equal(events.some(event => event.name === "crafting_verified"), true);
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});
