@@ -10,7 +10,8 @@ on:
       - ".build/dashboard-source-part2.b64"
       - ".build/dashboard-source-part3.b64"
       - ".build/dashboard-source-part4a.b64"
-      - ".build/dashboard-source-part4b.b64"
+      - ".build/dashboard-source-last1.b64"
+      - ".build/dashboard-source-last2.b64"
       - ".build/dashboard-source-part4b-tail.b64"
       - ".github/workflows/dashboard-portable-build.yml"
   workflow_dispatch:
@@ -37,7 +38,8 @@ jobs:
             ".build/dashboard-source-part2.b64",
             ".build/dashboard-source-part3.b64",
             ".build/dashboard-source-part4a.b64",
-            ".build/dashboard-source-part4b.b64",
+            ".build/dashboard-source-last1.b64",
+            ".build/dashboard-source-last2.b64",
             ".build/dashboard-source-part4b-tail.b64"
           )
           $segments = @()
@@ -48,8 +50,8 @@ jobs:
           if ($encoded.Length -ne 27792) {
             throw "Dashboard source bundle length mismatch: $($encoded.Length)"
           }
-          if ($encoded -notmatch '^[A-Za-z0-9+/]+=*$') {
-            throw "Dashboard source bundle contains invalid Base64 characters."
+          if ($encoded.IndexOf('=') -ne ($encoded.Length - 1) -or $encoded -notmatch '^[A-Za-z0-9+/]+=$') {
+            throw "Dashboard source bundle has incorrect Base64 padding or invalid characters."
           }
           $sourceZip = Join-Path $env:RUNNER_TEMP "dashboard-source.zip"
           [IO.File]::WriteAllBytes($sourceZip, [Convert]::FromBase64String($encoded))
