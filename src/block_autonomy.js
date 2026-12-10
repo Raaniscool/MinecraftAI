@@ -455,6 +455,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
   });
 
   let timeoutId = null;
+  let threatInterval = null;
   try {
     const goal = new GoalNear(
       Number(target.position.x),
@@ -462,8 +463,25 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
       Number(target.position.z),
       1
     );
+
+    const threatPromise = new Promise((_, reject) => {
+      threatInterval = setInterval(() => {
+        const threat = Object.values(bot.entities).find(entity =>
+          entity &&
+          entity !== bot.entity &&
+          entity.position &&
+          isHostileEntity(entity) &&
+          entity.position.distanceTo(bot.entity.position) <= HOSTILE_EVADE_DISTANCE
+        );
+        if (threat) {
+          reject(new Error("hostile_nearby"));
+        }
+      }, 200);
+    });
+
     await Promise.race([
       bot.pathfinder.goto(goal),
+      threatPromise,
       new Promise((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), 4500);
       })
@@ -489,17 +507,28 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
     recordEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
     return result;
   } catch (error) {
+    if (bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
+      bot.pathfinder.setGoal(null);
+    }
+
+    const reason = error && error.message === "hostile_nearby"
+      ? "hostile_nearby"
+      : "pickup_navigation_failed";
     const result = {
       attempted: true,
       success: false,
-      reason: "pickup_navigation_failed",
+      reason,
       entity_id: target.id,
       message: error && error.message ? error.message : String(error)
     };
-    recordEvent("item_pickup_failed", result);
+    recordEvent(
+      reason === "hostile_nearby" ? "item_pickup_paused" : "item_pickup_failed",
+      result
+    );
     return result;
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+    if (threatInterval) clearInterval(threatInterval);
     if (typeof bot.removeListener === "function") {
       bot.removeListener("playerCollect", onCollect);
     }
