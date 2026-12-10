@@ -795,7 +795,7 @@ function createBlockAutonomy(bot, options = {}) {
     };
   }
 
-  async function runCycle(trigger = "scheduled") {
+  async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) {
       return { success: false, action: "idle", reason: "interaction_busy" };
     }
@@ -810,7 +810,7 @@ function createBlockAutonomy(bot, options = {}) {
       return { success: false, action: "idle", reason: "action_limit_reached" };
     }
 
-    const decision = chooseDecision();
+    const decision = plannedDecision || chooseDecision();
     recordEvent("block_autonomy_decision", {
       trigger,
       action: decision.action,
