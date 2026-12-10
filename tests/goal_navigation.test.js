@@ -89,6 +89,7 @@ test("starts with a nearby A* destination and conservative movement settings", (
   assert.equal(movements.allowParkour, false);
   assert.equal(movements.allowSprinting, false);
   assert.equal(movements.maxDropDown, 1);
+  assert.deepEqual(movements.scafoldingBlocks, []);
   assert.deepEqual([...movements.entitiesToAvoid].sort(), ["skeleton", "zombie"]);
   assert.deepEqual([...movements.blocksToAvoid].sort((a, b) => a - b), [10, 11, 12, 13]);
   assert.equal(events[0].name, "navigation_goal_set");
