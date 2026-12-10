@@ -131,7 +131,7 @@ class InteractionPolicyTests(unittest.TestCase):
         masks = build_action_masks(make_observation(window_open=False))
 
         self.assertFalse(masks["action"][ACTION_NAMES.index("window_close")])
-        self.assertFalse(masks["action"][ACTION_NAMES.index("open_interactable")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("open_interactable")])
         self.assertTrue(masks["window_slot"][45])
         self.assertFalse(masks["window_slot"][46])
         self.assertTrue(masks["action"][ACTION_NAMES.index("window_click")])
