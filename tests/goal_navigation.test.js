@@ -118,6 +118,31 @@ test("assigns the next cardinal waypoint after pathfinder goal cleanup", async (
   assert.equal(bot.pathfinder.goal.z, 19);
 });
 
+test("keeps hostile suspension if a threat appears during waypoint handoff", async () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+
+  navigator.start("test");
+  bot.emit("goal_reached");
+  assert.equal(navigator.suspendForThreat({ name: "zombie", distance: 4.5 }), true);
+
+  // The pathfinder clears the old completed goal after emitting goal_reached.
+  bot.pathfinder.goal = null;
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(navigator.isSuspended(), true);
+  assert.equal(navigator.isControlling(), false);
+  assert.deepEqual(navigator.target, {
+    x: 10,
+    z: 19,
+    direction: "south"
+  });
+  assert.equal(bot.pathfinder.goal, null);
+
+  assert.equal(navigator.resumeAfterThreat(), true);
+  assert.equal(bot.pathfinder.goal.z, 19);
+});
+
 test("pauses A* for a nearby hostile and resumes the same goal afterward", () => {
   const bot = makeBot();
   const events = [];
