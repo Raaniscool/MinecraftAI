@@ -40,6 +40,10 @@ function makeBot(blocks, options = {}) {
     }
   };
 
+  if (typeof options.stopDigging === "function") {
+    bot.stopDigging = options.stopDigging;
+  }
+
   return { bot, byPosition };
 }
 
@@ -149,4 +153,43 @@ test("rejects concurrent block interactions", async () => {
   const firstResult = await first;
   assert.equal(firstResult.success, false);
   assert.equal(firstResult.reason, "block_removal_not_verified");
+});
+
+
+test("cancels an active dig when a hostile approaches", async () => {
+  const target = block("dirt", 11, 63, -6);
+  let finishDig;
+  const { bot } = makeBot([target], {
+    dig() {
+      return new Promise(resolve => {
+        finishDig = resolve;
+      });
+    },
+    stopDigging() {
+      finishDig();
+    }
+  });
+  const events = [];
+  const interaction = createBlockInteraction(bot, {
+    recordEvent(name, details) {
+      events.push({ name, details });
+    }
+  });
+
+  const pending = interaction.breakNearestSafeBlock();
+  assert.equal(interaction.isBusy(), true);
+  assert.equal(interaction.cancelCurrentDig("hostile_nearby"), true);
+
+  const result = await pending;
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "hostile_nearby");
+  assert.equal(interaction.isBusy(), false);
+  assert.equal(
+    events.some(event => event.name === "block_break_cancel_requested"),
+    true
+  );
+  assert.equal(
+    events.some(event => event.name === "block_break_interrupted"),
+    true
+  );
 });
