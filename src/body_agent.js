@@ -438,8 +438,29 @@ async function runInteractionAction(action, policy, observationSequence) {
     }
   });
 
+  const equipmentDestinations = [
+    "hand",
+    "head",
+    "torso",
+    "legs",
+    "feet",
+    "off-hand"
+  ];
+  const interactionRequest = { ...action };
+
+  if (action.name === "window_click") {
+    interactionRequest.slot = action.window_slot;
+  } else if (action.name === "inventory_equip") {
+    interactionRequest.slot = action.inventory_slot;
+    interactionRequest.destination = equipmentDestinations[action.equipment_destination];
+  } else if (action.name === "inventory_unequip") {
+    interactionRequest.destination = equipmentDestinations[action.equipment_destination];
+  } else if (action.name === "inventory_select_hotbar") {
+    interactionRequest.slot = action.hotbar_slot;
+  }
+
   try {
-    const result = await interactability.execute(action);
+    const result = await interactability.execute(interactionRequest);
     recordEvent("interaction_action_finished", {
       action_name: action.name,
       success: Boolean(result && result.success),
