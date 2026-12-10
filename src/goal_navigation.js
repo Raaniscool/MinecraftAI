@@ -160,7 +160,7 @@ function createGoalNavigator(bot, options = {}) {
       });
 
       if (
-        result.status === "noPath" &&
+        (result.status === "noPath" || result.status === "timeout") &&
         enabled &&
         !suspended &&
         bot.pathfinder.goal === activeGoal
@@ -173,7 +173,7 @@ function createGoalNavigator(bot, options = {}) {
         activeTarget = null;
         bot.pathfinder.setGoal(null);
         recordEvent("navigation_goal_failed", {
-          reason: "no_path",
+          reason: result.status === "noPath" ? "no_path" : "timeout",
           target: failedTarget
         });
       }
