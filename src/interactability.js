@@ -184,10 +184,12 @@ function createInteractability(bot, options = {}) {
   const recordEvent =
     typeof options.recordEvent === "function" ? options.recordEvent : () => {};
   let busy = false;
+  let latestCandidates = [];
 
   function observe() {
+    latestCandidates = findNearbyInteractables(bot);
     return {
-      candidates: findNearbyInteractables(bot),
+      candidates: latestCandidates,
       window: getWindowSnapshot(bot)
     };
   }
@@ -261,9 +263,16 @@ function createInteractability(bot, options = {}) {
         await bot.unequip(destination);
         details = { destination };
       } else if (name === "open_interactable") {
-        const targetPosition = normalizePosition(action.position);
+        const candidate = Number.isInteger(action.target_index)
+          ? latestCandidates.find(entry => entry.index === action.target_index)
+          : null;
+        const targetPosition = normalizePosition(
+          action.position || (candidate && candidate.position)
+        );
         if (!targetPosition) {
-          return reject(name, "invalid_target_position");
+          return reject(name, "invalid_target_position", {
+            target_index: action.target_index
+          });
         }
         if (bot.currentWindow) {
           return reject(name, "window_already_open");
