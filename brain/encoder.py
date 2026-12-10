@@ -1,13 +1,25 @@
-"""Convert bounded Mineflayer observations into a fixed neural input vector."""
+"""Encode body, inventory, nearby interactables, and open-window state."""
 from __future__ import annotations
 
 import math
 from typing import Any
 
-# Schema v2 adds normalized world position so the policy can condition
-# exploration decisions on where it currently is.
-OBSERVATION_SIZE = 12
-OBSERVATION_SCHEMA_VERSION = 2
+BASE_OBSERVATION_SIZE = 12
+PLAYER_INVENTORY_SLOT_COUNT = 46
+INTERACTABLE_COUNT = 8
+WINDOW_SLOT_COUNT = 90
+ITEM_FEATURES_PER_SLOT = 3
+INTERACTABLE_FEATURES_PER_TARGET = 5
+WINDOW_META_FEATURES = 5
+
+OBSERVATION_SIZE = (
+    BASE_OBSERVATION_SIZE
+    + PLAYER_INVENTORY_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
+    + INTERACTABLE_COUNT * INTERACTABLE_FEATURES_PER_TARGET
+    + WINDOW_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
+    + WINDOW_META_FEATURES
+)
+OBSERVATION_SCHEMA_VERSION = 3
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -21,16 +33,30 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
-def encode_observation(observation: dict[str, Any]) -> list[float]:
-    """Encode 12 bounded features from the body observation.
+def _item_features(item: Any) -> list[float]:
+    if not isinstance(item, dict):
+        return [0.0, 0.0, 0.0]
+    item_type = _number(item.get("type"), 0.0)
+    count = _number(item.get("count"), 0.0)
+    max_durability = _number(item.get("max_durability"), 0.0)
+    durability_used = _number(item.get("durability_used"), 0.0)
+    durability_remaining = (
+        _clamp((max_durability - durability_used) / max_durability, 0.0, 1.0)
+        if max_durability > 0.0
+        else 0.0
+    )
+    return [
+        _clamp(item_type / 16384.0, 0.0, 1.0),
+        _clamp(count / 64.0, 0.0, 1.0),
+        durability_remaining,
+    ]
 
-    Feature order:
-      0 health fraction, 1 hunger fraction,
-      2 yaw sine, 3 yaw cosine,
-      4-5 normalized horizontal position x/z,
-      6-7 normalized horizontal velocity x/z,
-      8 on-ground flag, 9 nearby-entity count,
-      10 nearest-entity distance, 11 block-below-present flag.
+
+def encode_observation(observation: dict[str, Any]) -> list[float]:
+    """Encode a fixed-size numeric vector from the bounded body observation.
+
+    The vector keeps slot and target positions stable. Registry type IDs are
+    exposed as identifiers, not treated as a hand-written item-priority list.
     """
     if not isinstance(observation, dict):
         raise ValueError("Observation must be an object.")
@@ -71,7 +97,7 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
     if not isinstance(environment, dict):
         environment = {}
 
-    return [
+    features = [
         health,
         hunger,
         math.sin(yaw),
@@ -85,3 +111,74 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         nearest_distance,
         1.0 if environment.get("block_below") else 0.0,
     ]
+
+    inventory = observation.get("inventory")
+    if not isinstance(inventory, dict):
+        inventory = {}
+    inventory_slots = inventory.get("slots")
+    if not isinstance(inventory_slots, list):
+        inventory_slots = []
+    slots_by_index = {}
+    for entry in inventory_slots:
+        if isinstance(entry, dict) and isinstance(entry.get("slot"), int):
+            slots_by_index[entry["slot"]] = entry.get("item")
+    for slot in range(PLAYER_INVENTORY_SLOT_COUNT):
+        features.extend(_item_features(slots_by_index.get(slot)))
+
+    interaction = observation.get("interaction")
+    if not isinstance(interaction, dict):
+        interaction = {}
+    candidates = interaction.get("candidates")
+    if not isinstance(candidates, list):
+        candidates = []
+
+    for index in range(INTERACTABLE_COUNT):
+        candidate = candidates[index] if index < len(candidates) else None
+        if not isinstance(candidate, dict):
+            features.extend([0.0] * INTERACTABLE_FEATURES_PER_TARGET)
+            continue
+        block_type = _number(candidate.get("block_type"), 0.0)
+        candidate_position = candidate.get("position")
+        if not isinstance(candidate_position, dict):
+            candidate_position = {}
+        delta_x = _number(candidate_position.get("x")) - _number(position.get("x"))
+        delta_y = _number(candidate_position.get("y")) - _number(position.get("y"))
+        delta_z = _number(candidate_position.get("z")) - _number(position.get("z"))
+        distance = _number(candidate.get("distance"), 0.0)
+        features.extend([
+            _clamp(block_type / 16384.0, 0.0, 1.0),
+            _clamp(delta_x / 8.0, -1.0, 1.0),
+            _clamp(delta_y / 8.0, -1.0, 1.0),
+            _clamp(delta_z / 8.0, -1.0, 1.0),
+            _clamp(distance / 8.0, 0.0, 1.0),
+        ])
+
+    window = interaction.get("window")
+    if not isinstance(window, dict):
+        window = {}
+    window_slots = window.get("slots")
+    if not isinstance(window_slots, list):
+        window_slots = []
+    window_by_index = {}
+    for entry in window_slots:
+        if isinstance(entry, dict) and isinstance(entry.get("slot"), int):
+            window_by_index[entry["slot"]] = entry.get("item")
+    for slot in range(WINDOW_SLOT_COUNT):
+        features.extend(_item_features(window_by_index.get(slot)))
+
+    cursor_item = window.get("cursor_item")
+    cursor_features = _item_features(cursor_item)
+    selected_hotbar_slot = _number(inventory.get("selected_hotbar_slot"), 0.0)
+    features.extend([
+        1.0 if window.get("is_open") is True else 0.0,
+        _clamp(_number(window.get("slot_count"), 0.0) / WINDOW_SLOT_COUNT, 0.0, 1.0),
+        cursor_features[0],
+        cursor_features[1],
+        _clamp(selected_hotbar_slot / 8.0, 0.0, 1.0),
+    ])
+
+    if len(features) != OBSERVATION_SIZE:
+        raise RuntimeError(
+            f"Encoded observation has {len(features)} features; expected {OBSERVATION_SIZE}."
+        )
+    return features
