@@ -91,6 +91,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
+- `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
 - `brain/ppo.py` and `brain/rewards.py` — PPO trainer and spatial exploration objective.
 - `brain/` — observation encoder, ActorCritic network, policy sampler, and local decision server.
 - `memory/` — SQLite memory schema, recorder, and inspection utility.
@@ -112,5 +113,7 @@ The first version now includes a PPO learning path. The original v1 untrained ch
 **Fast-track neural prototype:** A 12-feature encoder, shared-trunk ActorCritic, localhost Node/Python bridge, allowlisted Mineflayer movement, SQLite observations/events/decisions, and separate model checkpoints are implemented. The live untrained control loop was verified in Minecraft.
 
 **Learning experiment:** Added spatial novelty rewards, completed transition persistence, PPO with GAE, a separate trained checkpoint with optimizer state, training metrics, a baseline-only mode, and tests for the learning pipeline. The PPO implementation must still pass the user's local tests and be observed in a live training run before learning performance is considered verified.
+
+**Autonomous block actions:** Added an opt-in Node-side block catalog and bounded controller. It can choose nearby common resource blocks based on low inventory categories, use a compatible tool for stone, and place a route marker when it has surplus building blocks and has traveled far enough. Inventory pickup, crafting, and learned target selection are not implemented yet. See [autonomous block actions](docs/AUTONOMOUS_BLOCK_ACTIONS.md). The feature still requires local tests and a live field test before its behavior is considered verified.
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.
