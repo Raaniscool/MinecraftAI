@@ -368,7 +368,10 @@ function createCraftingAutonomy(bot, options = {}) {
         }
 
         recordEvent(verified ? "crafting_table_placed" : "crafting_table_place_failed", result);
-        if (verified) memory.actionsCompleted += 1;
+        if (verified) {
+          memory.actionsCompleted += 1;
+          saveMemory();
+        }
         return result;
       }
 
