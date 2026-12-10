@@ -79,6 +79,7 @@ function createBlockInteraction(bot, options = {}) {
   const recordEvent =
     typeof options.recordEvent === "function" ? options.recordEvent : () => {};
   let busy = false;
+  let activeDigInterrupt = null;
 
   async function breakNearestSafeBlock({ maxDistance = DEFAULT_MAX_DISTANCE } = {}) {
     if (busy) {
@@ -118,6 +119,7 @@ function createBlockInteraction(bot, options = {}) {
     }
 
     busy = true;
+    activeDigInterrupt = null;
     recordEvent("block_break_started", {
       target: position,
       block_name: blockName
@@ -132,13 +134,20 @@ function createBlockInteraction(bot, options = {}) {
 
       const result = {
         success: verified,
-        reason: verified ? "block_removed" : "block_removal_not_verified",
+        reason: verified
+          ? "block_removed"
+          : activeDigInterrupt || "block_removal_not_verified",
         target: position,
         block_name: blockName,
         resulting_block: remainingBlock ? remainingBlock.name : null
       };
 
-      recordEvent(verified ? "block_break_verified" : "block_break_unverified", result);
+      const eventName = verified
+        ? "block_break_verified"
+        : activeDigInterrupt
+          ? "block_break_interrupted"
+          : "block_break_unverified";
+      recordEvent(eventName, result);
       return result;
     } catch (error) {
       const result = {
@@ -152,12 +161,30 @@ function createBlockInteraction(bot, options = {}) {
       return result;
     } finally {
       busy = false;
+      activeDigInterrupt = null;
+    }
+  }
+
+  function cancelCurrentDig(reason = "cancelled") {
+    if (!busy || typeof bot.stopDigging !== "function") return false;
+    activeDigInterrupt = String(reason);
+    try {
+      bot.stopDigging();
+      recordEvent("block_break_cancel_requested", { reason: activeDigInterrupt });
+      return true;
+    } catch (error) {
+      recordEvent("block_break_cancel_failed", {
+        reason: activeDigInterrupt,
+        message: error && error.message ? error.message : String(error)
+      });
+      return false;
     }
   }
 
   return {
     breakNearestSafeBlock,
     findNearestSafeBlock: maxDistance => findNearestSafeBlock(bot, maxDistance),
+    cancelCurrentDig,
     isBusy: () => busy
   };
 }
