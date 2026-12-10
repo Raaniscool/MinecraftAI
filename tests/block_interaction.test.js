@@ -109,7 +109,7 @@ test("does not claim success when the server state does not show air", async () 
 
   assert.equal(result.success, false);
   assert.equal(result.reason, "block_removal_not_verified");
-  assert.equal(result.resulting_block, null);
+  assert.equal(result.resulting_block, "dirt");
 });
 
 test("reports a dig error without crashing the controller", async () => {
