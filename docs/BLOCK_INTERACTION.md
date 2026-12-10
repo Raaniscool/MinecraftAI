@@ -10,7 +10,7 @@ The first experiment is limited to breaking one nearby ground-cover block. MINEB
 
 When the body agent is started with the environment variable `MINEBRAIN_TASK=break_dirt`, it waits briefly after spawning and then:
 
-1. Searches within four blocks for a visible, reachable `dirt`, `grass_block`, or `leaf_litter`.
+1. Searches within four blocks for a visible, reachable `dirt`, `grass_block`, or `pink_petals`.
 2. Refuses to target the block directly supporting the bot.
 3. Rechecks the block immediately before acting.
 4. Temporarily stops A* navigation and ignores neural movement commands while the dig is in progress.
@@ -18,7 +18,7 @@ When the body agent is started with the environment variable `MINEBRAIN_TASK=bre
 6. Reads the same world position again and reports success only if it now observes air.
 7. Resumes A* navigation after the interaction finishes.
 
-A grass block is included because breaking it normally yields dirt. Leaf litter is a thin, breakable ground-cover block that may be generated over the terrain. This is a one-block capability test, not yet an inventory-aware resource-gathering system.
+A grass block is included because breaking it normally yields dirt. Pink Petals is a thin, breakable ground-cover block that may be generated over the terrain. This is a one-block capability test, not yet an inventory-aware resource-gathering system.
 
 ## Enable the one-block trial
 
@@ -52,7 +52,7 @@ Then start the body agent normally:
 ## Safety and scope
 
 - The feature is opt-in and does nothing during ordinary runs.
-- Only `dirt`, `grass_block`, and `leaf_litter` are valid targets.
+- Only `dirt`, `grass_block`, and `pink_petals` are valid targets.
 - The directly supporting block under the bot is excluded.
 - Digging is limited to a single block per process run and a short search radius.
 - The navigation planner is paused during digging so pathfinder movement does not compete with the interaction.
