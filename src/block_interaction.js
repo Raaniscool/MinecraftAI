@@ -1,7 +1,7 @@
 "use strict";
 
 const DEFAULT_MAX_DISTANCE = 4;
-const SAFE_BREAK_TARGETS = new Set(["dirt", "grass_block"]);
+const SAFE_BREAK_TARGETS = new Set(["dirt", "grass_block", "leaf_litter"]);
 const AIR_BLOCK_NAMES = new Set(["air", "cave_air", "void_air"]);
 
 function blockDistance(a, b) {
