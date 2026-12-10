@@ -1,0 +1,264 @@
+"use strict";
+
+const DEFAULT_GOAL_DISTANCE = 24;
+const DEFAULT_GOAL_RADIUS = 2;
+const DEFAULT_SEARCH_RADIUS = 64;
+
+const DIRECTIONS = [
+  { name: "east", x: 1, z: 0 },
+  { name: "south", x: 0, z: 1 },
+  { name: "west", x: -1, z: 0 },
+  { name: "north", x: 0, z: -1 }
+];
+
+function createGoalNavigator(bot, options = {}) {
+  const api = options.pathfinderApi || require("mineflayer-pathfinder");
+  const Movements = api.Movements;
+  const GoalNearXZ = api.goals && api.goals.GoalNearXZ;
+
+  if (typeof Movements !== "function" || typeof GoalNearXZ !== "function") {
+    throw new Error("mineflayer-pathfinder is missing Movements or GoalNearXZ.");
+  }
+
+  const recordEvent =
+    typeof options.recordEvent === "function" ? options.recordEvent : () => {};
+  const hostileEntityNames = Array.from(options.hostileEntityNames || []);
+  const goalDistance = Number.isFinite(options.goalDistance)
+    ? Math.max(8, Math.min(48, Math.floor(options.goalDistance)))
+    : DEFAULT_GOAL_DISTANCE;
+  const goalRadius = Number.isFinite(options.goalRadius)
+    ? Math.max(1, Math.min(5, Math.floor(options.goalRadius)))
+    : DEFAULT_GOAL_RADIUS;
+  const searchRadius = Number.isFinite(options.searchRadius)
+    ? Math.max(16, Math.min(96, Math.floor(options.searchRadius)))
+    : DEFAULT_SEARCH_RADIUS;
+
+  let movements = null;
+  let activeGoal = null;
+  let activeTarget = null;
+  let enabled = false;
+  let suspended = false;
+  let listenersBound = false;
+  let nextDirection = 0;
+
+  function targetDetails() {
+    return activeTarget ? { ...activeTarget } : null;
+  }
+
+  function configureMovements() {
+    movements = new Movements(bot);
+
+    // The first planner should navigate without altering the world.
+    movements.canDig = false;
+    movements.allow1by1towers = false;
+    movements.allowParkour = false;
+    movements.allowSprinting = false;
+    movements.allowFreeMotion = false;
+    movements.maxDropDown = 1;
+    movements.allowEntityDetection = true;
+    movements.entityCost = 8;
+    movements.liquidCost = 8;
+    movements.dontCreateFlow = true;
+    movements.entitiesToAvoid = new Set(hostileEntityNames);
+
+    const blocksToAvoid = new Set(movements.blocksToAvoid || []);
+    const blockNames = ["lava", "flowing_lava", "fire", "soul_fire"];
+    for (const name of blockNames) {
+      const block = bot.registry &&
+        bot.registry.blocksByName &&
+        bot.registry.blocksByName[name];
+      if (block && Number.isInteger(block.id)) {
+        blocksToAvoid.add(block.id);
+      }
+    }
+    movements.blocksToAvoid = blocksToAvoid;
+
+    bot.pathfinder.setMovements(movements);
+    bot.pathfinder.thinkTimeout = 5000;
+    bot.pathfinder.tickTimeout = 40;
+    bot.pathfinder.searchRadius = searchRadius;
+  }
+
+  function assignNextGoal(origin, reason) {
+    if (
+      !origin ||
+      !Number.isFinite(Number(origin.x)) ||
+      !Number.isFinite(Number(origin.z))
+    ) {
+      enabled = false;
+      activeGoal = null;
+      activeTarget = null;
+      recordEvent("navigation_stopped", {
+        reason: "invalid_origin",
+        trigger: reason
+      });
+      return false;
+    }
+
+    const direction = DIRECTIONS[nextDirection % DIRECTIONS.length];
+    nextDirection += 1;
+
+    const target = {
+      x: Math.round(Number(origin.x) + direction.x * goalDistance),
+      z: Math.round(Number(origin.z) + direction.z * goalDistance)
+    };
+
+    activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
+    activeTarget = {
+      ...target,
+      direction: direction.name
+    };
+    enabled = true;
+    suspended = false;
+
+    bot.pathfinder.setGoal(activeGoal);
+    recordEvent("navigation_goal_set", {
+      target: targetDetails(),
+      range: goalRadius,
+      reason
+    });
+    return true;
+  }
+
+  function bindEvents() {
+    if (listenersBound) return;
+    listenersBound = true;
+
+    bot.on("goal_reached", () => {
+      if (!enabled || suspended || !activeGoal) return;
+
+      recordEvent("navigation_goal_reached", {
+        target: targetDetails()
+      });
+
+      if (bot.entity && bot.entity.position) {
+        assignNextGoal(bot.entity.position, "goal_reached");
+      } else {
+        stop("goal_reached_without_position");
+      }
+    });
+
+    bot.on("path_update", result => {
+      if (!result || !result.status) return;
+
+      recordEvent("navigation_path_update", {
+        status: result.status,
+        target: targetDetails(),
+        path_nodes: Array.isArray(result.path) ? result.path.length : null
+      });
+
+      if (result.status === "noPath" && enabled && !suspended) {
+        const failedTarget = targetDetails();
+        enabled = false;
+        suspended = false;
+        activeGoal = null;
+        activeTarget = null;
+        bot.pathfinder.stop();
+        recordEvent("navigation_goal_failed", {
+          reason: "no_path",
+          target: failedTarget
+        });
+      }
+    });
+
+    bot.on("path_reset", reason => {
+      recordEvent("navigation_path_reset", {
+        reason: String(reason || "unknown"),
+        target: targetDetails()
+      });
+    });
+  }
+
+  function start(reason = "spawn") {
+    if (
+      !bot ||
+      !bot.entity ||
+      !bot.entity.position ||
+      !bot.pathfinder ||
+      typeof bot.pathfinder.setGoal !== "function"
+    ) {
+      throw new Error("The Mineflayer pathfinder is not ready to start.");
+    }
+
+    if (enabled) bot.pathfinder.stop();
+    configureMovements();
+    bindEvents();
+    enabled = true;
+    suspended = false;
+    return assignNextGoal(bot.entity.position, reason);
+  }
+
+  function stop(reason = "stopped") {
+    const hadGoal = Boolean(activeGoal);
+    enabled = false;
+    suspended = false;
+    activeGoal = null;
+    activeTarget = null;
+
+    if (bot && bot.pathfinder && typeof bot.pathfinder.stop === "function") {
+      bot.pathfinder.stop();
+    }
+
+    if (hadGoal) {
+      recordEvent("navigation_stopped", { reason });
+    }
+  }
+
+  function suspendForThreat(threat) {
+    if (!enabled || !activeGoal || suspended) return false;
+
+    suspended = true;
+    bot.pathfinder.stop();
+    recordEvent("navigation_suspended", {
+      reason: "nearby_hostile",
+      hostile_name: threat && threat.name ? threat.name : "unknown",
+      hostile_distance:
+        threat && Number.isFinite(Number(threat.distance))
+          ? Number(Number(threat.distance).toFixed(2))
+          : null,
+      target: targetDetails()
+    });
+    return true;
+  }
+
+  function resumeAfterThreat() {
+    if (!enabled || !activeGoal || !suspended) return false;
+
+    suspended = false;
+    bot.pathfinder.setGoal(activeGoal);
+    recordEvent("navigation_resumed", {
+      reason: "hostile_no_longer_nearby",
+      target: targetDetails()
+    });
+    return true;
+  }
+
+  function isControlling() {
+    return enabled && Boolean(activeGoal) && !suspended;
+  }
+
+  function isSuspended() {
+    return suspended;
+  }
+
+  return {
+    start,
+    restart: start,
+    stop,
+    suspendForThreat,
+    resumeAfterThreat,
+    isControlling,
+    isSuspended,
+    get target() {
+      return targetDetails();
+    }
+  };
+}
+
+module.exports = {
+  DEFAULT_GOAL_DISTANCE,
+  DEFAULT_GOAL_RADIUS,
+  DEFAULT_SEARCH_RADIUS,
+  DIRECTIONS,
+  createGoalNavigator
+};
