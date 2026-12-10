@@ -36,7 +36,6 @@ const WOOD_COMPONENT_SUFFIXES = [
 
 const BAMBOO_BLOCKS = [
   "bamboo",
-  "bamboo",
   "bamboo_block",
   "stripped_bamboo_block",
   "bamboo_planks",
@@ -317,7 +316,6 @@ function countItems(items, predicate) {
 function isWoodStockItem(name) {
   return (
     /^(stripped_)?(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak)_(log|wood|planks)$/.test(name) ||
-    name === "bamboo_block" ||
     name === "bamboo" ||
     name === "bamboo_block" ||
     name === "stripped_bamboo_block" ||
