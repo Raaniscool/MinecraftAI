@@ -8,21 +8,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from brain.actions import ACTION_NAMES, ACTION_PARAMETER_HEADS
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
-ACTION_NAMES = (
-    "idle",
-    "forward",
-    "backward",
-    "strafe_left",
-    "strafe_right",
-    "jump",
-    "forward_jump",
-    "look_left",
-    "look_right",
-)
 ALLOWED_ACTIONS = set(ACTION_NAMES)
 
 
@@ -95,6 +86,7 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 run_id TEXT NOT NULL,
                 observation_sequence INTEGER NOT NULL,
                 action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL DEFAULT '{}',
                 duration_ticks INTEGER NOT NULL,
                 value_estimate REAL NOT NULL,
                 probabilities_json TEXT NOT NULL,
@@ -117,6 +109,7 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 next_observation_sequence INTEGER,
                 action_index INTEGER NOT NULL,
                 action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL DEFAULT '{}',
                 old_log_probability REAL NOT NULL,
                 value_estimate REAL NOT NULL,
                 reward REAL NOT NULL,
@@ -158,6 +151,19 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 ON training_updates(agent_id, run_id, update_count);
             """
         )
+        # Migrate v3 databases in place without touching observations or weights.
+        for table_name in ("decisions", "transitions"):
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    f"PRAGMA table_info({table_name})"
+                ).fetchall()
+            }
+            if "action_parameters_json" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table_name} "
+                    "ADD COLUMN action_parameters_json TEXT NOT NULL DEFAULT '{}'"
+                )
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -313,6 +319,21 @@ def record_decision(
     if not math.isclose(sum(normalized_probabilities), 1.0, abs_tol=1e-4):
         raise ValueError("probabilities must sum to 1.")
 
+    action_parameters = decision.get("action_parameters", {})
+    if not isinstance(action_parameters, dict):
+        raise ValueError("action_parameters must be an object.")
+    expected_parameters = ACTION_PARAMETER_HEADS.get(action_name, ())
+    if set(action_parameters) != set(expected_parameters):
+        raise ValueError(
+            f"{action_name} requires exactly these parameters: "
+            f"{list(expected_parameters)}."
+        )
+    for parameter_name, parameter_value in action_parameters.items():
+        if isinstance(parameter_value, bool) or not isinstance(parameter_value, int):
+            raise ValueError(f"{parameter_name} must be an integer.")
+    action_parameters_json = json.dumps(
+        action_parameters, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
     probabilities_json = json.dumps(
         normalized_probabilities, separators=(",", ":"), allow_nan=False
     )
@@ -323,14 +344,16 @@ def record_decision(
             """
             INSERT INTO decisions(
                 agent_id, run_id, observation_sequence, action_name,
-                duration_ticks, value_estimate, probabilities_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                action_parameters_json, duration_ticks, value_estimate,
+                probabilities_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 agent_id,
                 run_id,
                 observation_sequence,
                 action_name,
+                action_parameters_json,
                 duration_ticks,
                 value_estimate,
                 probabilities_json,
@@ -350,6 +373,7 @@ def record_transition(
     next_observation_sequence: int | None,
     action_index: int,
     action_name: str,
+    action_parameters: dict[str, Any],
     old_log_probability: float,
     value_estimate: float,
     reward: float,
@@ -381,6 +405,20 @@ def record_transition(
         raise ValueError(f"Action is not allowlisted: {action_name!r}")
     if ACTION_NAMES[action_index] != action_name:
         raise ValueError("action_index and action_name do not match.")
+    if not isinstance(action_parameters, dict):
+        raise ValueError("action_parameters must be an object.")
+    expected_parameters = ACTION_PARAMETER_HEADS.get(action_name, ())
+    if set(action_parameters) != set(expected_parameters):
+        raise ValueError(
+            f"{action_name} requires exactly these parameters: "
+            f"{list(expected_parameters)}."
+        )
+    for parameter_name, parameter_value in action_parameters.items():
+        if isinstance(parameter_value, bool) or not isinstance(parameter_value, int):
+            raise ValueError(f"{parameter_name} must be an integer.")
+    action_parameters_json = json.dumps(
+        action_parameters, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
     old_log_probability = _finite_number(
         old_log_probability, "old_log_probability"
     )
@@ -409,8 +447,9 @@ def record_transition(
             """
             INSERT INTO transitions(
                 agent_id, run_id, observation_sequence, next_observation_sequence,
-                action_index, action_name, old_log_probability, value_estimate,
-                reward, reward_components_json, done, observation_json,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, observation_json,
                 next_observation_json, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
