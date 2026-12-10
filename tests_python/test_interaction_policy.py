@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+import torch
+
+from brain.actions import ACTION_NAMES, build_action_masks
+from brain.agent import BrainAgent
+from brain.encoder import OBSERVATION_SCHEMA_VERSION, OBSERVATION_SIZE, encode_observation
+from brain.model import ActorCritic
+from memory.store import open_database, record_decision, record_message, record_transition
+
+
+def make_observation(*, window_open: bool = True) -> dict:
+    inventory_slots = [
+        {"slot": index, "item": None}
+        for index in range(46)
+    ]
+    inventory_slots[36] = {
+        "slot": 36,
+        "item": {
+            "name": "oak_planks",
+            "type": 5,
+            "count": 8,
+            "durability_used": None,
+            "max_durability": None,
+        },
+    }
+    inventory_slots[5] = {
+        "slot": 5,
+        "item": {"name": "leather_helmet", "type": 298, "count": 1},
+    }
+
+    candidates = [
+        {
+            "index": 0,
+            "block_name": "chest",
+            "block_type": 54,
+            "group": "storage",
+            "implemented": True,
+            "available_operation": "open_container",
+            "position": {"x": 2, "y": 64, "z": 0},
+            "distance": 2.0,
+        },
+        {
+            "index": 1,
+            "block_name": "loom",
+            "block_type": 500,
+            "group": "workstation",
+            "implemented": False,
+            "available_operation": None,
+            "position": {"x": 3, "y": 64, "z": 0},
+            "distance": 3.0,
+        },
+    ]
+
+    window_slots = [
+        {"slot": index, "item": None}
+        for index in range(63 if window_open else 0)
+    ]
+    if window_open:
+        window_slots[0] = {
+            "slot": 0,
+            "item": {"name": "cobblestone", "type": 4, "count": 12},
+        }
+
+    return {
+        "health": 20,
+        "hunger": 19,
+        "orientation": {"yaw": 0.2},
+        "position": {"x": 1.0, "y": 64.0, "z": 1.0},
+        "velocity": {"x": 0.01, "y": 0.0, "z": -0.02},
+        "on_ground": True,
+        "nearby_entities": [],
+        "environment": {"block_below": "grass_block"},
+        "inventory": {
+            "selected_hotbar_slot": 0,
+            "slots": inventory_slots,
+            "equipment": {
+                "main_hand": None,
+                "helmet": {"name": "leather_helmet", "type": 298, "count": 1},
+                "chestplate": None,
+                "leggings": None,
+                "boots": None,
+                "offhand": None,
+            },
+        },
+        "interaction": {
+            "candidates": candidates,
+            "window": {
+                "is_open": window_open,
+                "window_id": 2 if window_open else None,
+                "window_type": "chest" if window_open else None,
+                "slot_count": len(window_slots),
+                "cursor_item": None,
+                "slots": window_slots,
+            },
+        },
+    }
+
+
+class InteractionPolicyTests(unittest.TestCase):
+    def test_schema_v3_encodes_inventory_targets_and_open_window(self) -> None:
+        observation = make_observation()
+        encoded = encode_observation(observation)
+
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 3)
+        self.assertEqual(len(encoded), OBSERVATION_SIZE)
+        self.assertGreater(encoded[12 + 36 * 3], 0.0)
+        self.assertGreater(encoded[-5], 0.0)
+        self.assertTrue(all(math.isfinite(value) for value in encoded))
+
+    def test_action_masks_follow_only_current_observed_affordances(self) -> None:
+        masks = build_action_masks(make_observation(window_open=True))
+
+        self.assertTrue(masks["action"][ACTION_NAMES.index("open_interactable")])
+        self.assertTrue(masks["target_index"][0])
+        self.assertFalse(masks["target_index"][1])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("window_click")])
+        self.assertTrue(masks["window_slot"][62])
+        self.assertFalse(masks["window_slot"][63])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("window_close")])
+        self.assertTrue(masks["inventory_slot"][36])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("inventory_equip")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("inventory_unequip")])
+
+    def test_closed_window_exposes_player_inventory_slots_only(self) -> None:
+        masks = build_action_masks(make_observation(window_open=False))
+
+        self.assertFalse(masks["action"][ACTION_NAMES.index("window_close")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("open_interactable")])
+        self.assertTrue(masks["window_slot"][45])
+        self.assertFalse(masks["window_slot"][46])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("window_click")])
+
+    def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
+        model = ActorCritic()
+        observations = torch.zeros((2, OBSERVATION_SIZE), dtype=torch.float32)
+        action_logits, values, parameter_logits = model.forward_with_parameters(
+            observations
+        )
+
+        self.assertEqual(tuple(action_logits.shape), (2, len(ACTION_NAMES)))
+        self.assertEqual(tuple(values.shape), (2,))
+        self.assertEqual(tuple(parameter_logits["target_index"].shape), (2, 8))
+        self.assertEqual(tuple(parameter_logits["window_slot"].shape), (2, 90))
+        self.assertEqual(tuple(parameter_logits["inventory_slot"].shape), (2, 46))
+        self.assertEqual(tuple(parameter_logits["mouse_button"].shape), (2, 2))
+
+    def test_agent_chooses_a_valid_neural_container_target(self) -> None:
+        observation = make_observation(window_open=False)
+        with tempfile.TemporaryDirectory() as directory:
+            agent = BrainAgent(
+                seed=7,
+                train=False,
+                checkpoint_path=Path(directory) / "baseline.pt",
+            )
+            with torch.no_grad():
+                agent.model.policy_head.weight.zero_()
+                agent.model.policy_head.bias.fill_(-10.0)
+                agent.model.policy_head.bias[ACTION_NAMES.index("open_interactable")] = 10.0
+                for head in agent.model.parameter_heads.values():
+                    head.weight.zero_()
+                    head.bias.zero_()
+                agent.model.parameter_heads["target_index"].bias[0] = 10.0
+
+            decision = agent.choose_action(observation)
+            self.assertEqual(decision["action_name"], "open_interactable")
+            self.assertEqual(decision["action_parameters"], {"target_index": 0})
+            self.assertEqual(decision["duration_ticks"], 1)
+
+    def test_agent_and_ppo_train_a_parameterized_window_click(self) -> None:
+        observation = make_observation(window_open=False)
+        with tempfile.TemporaryDirectory() as directory:
+            agent = BrainAgent(
+                seed=11,
+                train=True,
+                checkpoint_path=Path(directory) / "baseline.pt",
+                trained_checkpoint_path=Path(directory) / "trained.pt",
+            )
+            agent.trainer.rollout_size = 2
+            with torch.no_grad():
+                agent.model.policy_head.weight.zero_()
+                agent.model.policy_head.bias.fill_(-10.0)
+                agent.model.policy_head.bias[ACTION_NAMES.index("window_click")] = 10.0
+                for head in agent.model.parameter_heads.values():
+                    head.weight.zero_()
+                    head.bias.zero_()
+                agent.model.parameter_heads["window_slot"].bias[0] = 10.0
+                agent.model.parameter_heads["mouse_button"].bias[0] = 10.0
+
+            decisions = [agent.choose_action(observation) for _ in range(2)]
+            self.assertTrue(all(d["action_name"] == "window_click" for d in decisions))
+            self.assertTrue(all(
+                d["action_parameters"] == {"window_slot": 0, "mouse_button": 0}
+                for d in decisions
+            ))
+
+            metrics = None
+            for decision in decisions:
+                metrics = agent.add_transition({
+                    "observation": observation,
+                    "action_index": decision["action_index"],
+                    "action_parameters": decision["action_parameters"],
+                    "old_log_probability": decision["log_probability"],
+                    "value_estimate": decision["value_estimate"],
+                    "reward": 0.05,
+                    "next_observation": observation,
+                    "done": False,
+                })
+
+            self.assertIsNotNone(metrics)
+            self.assertTrue(math.isfinite(metrics["policy_loss"]))
+            self.assertTrue(math.isfinite(metrics["value_loss"]))
+            self.assertTrue(Path(directory, "trained.pt").exists())
+
+    def test_sqlite_persists_action_parameters_and_migrates_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "memory.sqlite3"
+            connection = open_database(database_path)
+            observation = make_observation(window_open=False)
+            message = {
+                "protocol_version": 1,
+                "message_type": "observation",
+                "agent_id": "test-agent",
+                "run_id": "test-run",
+                "sequence": 1,
+                "sent_at_ms": 1_800_000_000_000,
+                "payload": observation,
+            }
+            record_message(connection, message)
+            parameters = {"target_index": 0}
+            record_decision(
+                connection,
+                "test-agent",
+                "test-run",
+                1,
+                {
+                    "action_name": "open_interactable",
+                    "action_parameters": parameters,
+                    "duration_ticks": 1,
+                    "value_estimate": 0.0,
+                    "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
+                },
+            )
+            record_transition(
+                connection,
+                agent_id="test-agent",
+                run_id="test-run",
+                observation_sequence=1,
+                next_observation_sequence=None,
+                action_index=ACTION_NAMES.index("open_interactable"),
+                action_name="open_interactable",
+                action_parameters=parameters,
+                old_log_probability=-1.0,
+                value_estimate=0.0,
+                reward=0.0,
+                reward_components={},
+                done=True,
+                observation=observation,
+                next_observation=observation,
+            )
+            decision_row = connection.execute(
+                "SELECT action_parameters_json FROM decisions"
+            ).fetchone()
+            transition_row = connection.execute(
+                "SELECT action_parameters_json FROM transitions"
+            ).fetchone()
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            connection.close()
+
+            self.assertEqual(decision_row[0], '{"target_index":0}')
+            self.assertEqual(transition_row[0], '{"target_index":0}')
+            self.assertEqual(version, 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
