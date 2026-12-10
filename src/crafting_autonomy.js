@@ -164,6 +164,7 @@ function createCraftingAutonomy(bot, options = {}) {
     : MAX_CRAFT_ACTIONS;
 
   let memory = normalizeCraftingMemory(null);
+  let actionsThisRun = 0;
   let busy = false;
 
   function loadMemory() {
@@ -263,7 +264,7 @@ function createCraftingAutonomy(bot, options = {}) {
     if (!bot || !bot.entity || !bot.inventory) {
       return { action: "idle", reason: "bot_not_ready" };
     }
-    if (memory.actionsCompleted >= maxActions) {
+    if (actionsThisRun >= maxActions) {
       return { action: "idle", reason: "craft_action_limit_reached" };
     }
 
@@ -370,6 +371,7 @@ function createCraftingAutonomy(bot, options = {}) {
         recordEvent(verified ? "crafting_table_placed" : "crafting_table_place_failed", result);
         if (verified) {
           memory.actionsCompleted += 1;
+          actionsThisRun += 1;
           saveMemory();
         }
         return result;
@@ -401,6 +403,7 @@ function createCraftingAutonomy(bot, options = {}) {
           memory.craftedOutputs.push(decision.output);
         }
         memory.actionsCompleted += 1;
+        actionsThisRun += 1;
         saveMemory();
       }
 
@@ -430,13 +433,14 @@ function createCraftingAutonomy(bot, options = {}) {
       return busy;
     },
     get actionsCompleted() {
-      return memory.actionsCompleted;
+      return actionsThisRun;
     },
     summary() {
       return {
         crafted_outputs: [...memory.craftedOutputs],
-        actions_completed: memory.actionsCompleted,
-        max_actions: maxActions
+        actions_completed_total: memory.actionsCompleted,
+        actions_this_run: actionsThisRun,
+        max_actions_per_run: maxActions
       };
     }
   };
