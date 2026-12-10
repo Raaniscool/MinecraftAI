@@ -114,7 +114,7 @@ async function runBlockBreakTrial(trigger = "configured_task") {
   if (navigator) navigator.stop("block_interaction");
 
   recordEvent("block_task_started", {
-    task: "break_one_nearby_soil_block",
+    task: "break_one_nearby_ground_block",
     trigger,
     max_distance: 4
   });
@@ -122,12 +122,12 @@ async function runBlockBreakTrial(trigger = "configured_task") {
   try {
     const result = await blockInteraction.breakNearestSafeBlock({ maxDistance: 4 });
     recordEvent("block_task_result", {
-      task: "break_one_nearby_soil_block",
+      task: "break_one_nearby_ground_block",
       ...result
     });
   } catch (error) {
     recordEvent("block_task_failed", {
-      task: "break_one_nearby_soil_block",
+      task: "break_one_nearby_ground_block",
       message: error && error.message ? error.message : String(error)
     });
   } finally {
