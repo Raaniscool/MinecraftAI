@@ -22,3 +22,5 @@ jobs:
         run: npm ci
       - name: Run test suite
         run: npm test
+      - name: Syntax-check runtime entrypoint
+        run: node --check src/body_agent.js
