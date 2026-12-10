@@ -7,6 +7,7 @@ const { createBlockAutonomy } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
+const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
@@ -438,26 +439,7 @@ async function runInteractionAction(action, policy, observationSequence) {
     }
   });
 
-  const equipmentDestinations = [
-    "hand",
-    "head",
-    "torso",
-    "legs",
-    "feet",
-    "off-hand"
-  ];
-  const interactionRequest = { ...action };
-
-  if (action.name === "window_click") {
-    interactionRequest.slot = action.window_slot;
-  } else if (action.name === "inventory_equip") {
-    interactionRequest.slot = action.inventory_slot;
-    interactionRequest.destination = equipmentDestinations[action.equipment_destination];
-  } else if (action.name === "inventory_unequip") {
-    interactionRequest.destination = equipmentDestinations[action.equipment_destination];
-  } else if (action.name === "inventory_select_hotbar") {
-    interactionRequest.slot = action.hotbar_slot;
-  }
+  const interactionRequest = toInteractabilityRequest(action);
 
   try {
     const result = await interactability.execute(interactionRequest);
