@@ -91,7 +91,7 @@ function normalizeCraftingMemory(value) {
       ? value.craftedOutputs
       : [],
     actionsCompleted: Number.isFinite(Number(value && value.actionsCompleted))
-      ? Number(value.actionsCompleted)
+      ? Number(value && value.actionsCompleted)
       : 0
   };
 }
