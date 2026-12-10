@@ -5,7 +5,10 @@ on:
     branches:
       - dashboard/portable-build
     paths:
-      - ".build/dashboard-portable-source.zip.b64"
+      - ".build/dashboard-source-part1.b64"
+      - ".build/dashboard-source-part2.b64"
+      - ".build/dashboard-source-part3.b64"
+      - ".build/dashboard-source-part4.b64"
       - ".github/workflows/dashboard-portable-build.yml"
   workflow_dispatch:
 
@@ -25,7 +28,13 @@ jobs:
       - name: Restore dashboard source bundle
         shell: pwsh
         run: |
-          $encoded = Get-Content ".build/dashboard-portable-source.zip.b64" -Raw
+          $parts = @(
+            Get-Content ".build/dashboard-source-part1.b64" -Raw
+            Get-Content ".build/dashboard-source-part2.b64" -Raw
+            Get-Content ".build/dashboard-source-part3.b64" -Raw
+            Get-Content ".build/dashboard-source-part4.b64" -Raw
+          )
+          $encoded = ($parts -join "").Trim()
           $sourceZip = Join-Path $env:RUNNER_TEMP "dashboard-source.zip"
           [IO.File]::WriteAllBytes($sourceZip, [Convert]::FromBase64String($encoded))
           $restore = Join-Path $env:RUNNER_TEMP "dashboard-source"
