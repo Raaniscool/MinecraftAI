@@ -240,3 +240,40 @@ test("records path resets so automatic replanning can be audited", () => {
     true
   );
 });
+
+
+test("uses an injected curiosity goal provider instead of the fixed cardinal sequence", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = createGoalNavigator(bot, {
+    recordEvent(name, details) {
+      events.push({ name, details });
+    },
+    hostileEntityNames: ["zombie"],
+    goalProvider(origin) {
+      return {
+        x: origin.x - 20,
+        z: origin.z + 20,
+        direction: "southwest",
+        curiosity_score: 1.42,
+        region: "-1,0"
+      };
+    },
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+
+  assert.equal(navigator.start("curiosity_test"), true);
+  assert.deepEqual(navigator.target, {
+    x: -10,
+    z: 15,
+    direction: "southwest",
+    curiosity_score: 1.42,
+    region: "-1,0"
+  });
+  assert.equal(bot.pathfinder.goal.x, -10);
+  assert.equal(bot.pathfinder.goal.z, 15);
+  assert.equal(events[0].name, "navigation_goal_set");
+});
