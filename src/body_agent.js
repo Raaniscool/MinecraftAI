@@ -4,6 +4,9 @@ const mineflayer = require("mineflayer");
 const { createMemoryBridge } = require("./memory_bridge");
 const { createBlockInteraction } = require("./block_interaction");
 const { createBlockAutonomy } = require("./block_autonomy");
+const { createCuriosity } = require("./curiosity");
+const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
+const { createCraftingAutonomy } = require("./crafting_autonomy");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const {
@@ -42,6 +45,9 @@ const ACTION_INTERVAL_MS = 1000;
 const BLOCK_TASK = String(process.env.MINEBRAIN_TASK || "").trim().toLowerCase();
 const BLOCK_AUTONOMY_MODE = String(process.env.MINEBRAIN_AUTONOMY || "").trim().toLowerCase();
 const BLOCK_AUTONOMY_INTERVAL_MS = 20000;
+const CURIOSITY_ENABLED = BLOCK_AUTONOMY_MODE === "curious";
+const CURIOSITY_INTERVAL_MS = 5000;
+const CRAFTING_INTERVAL_MS = 30000;
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
@@ -59,6 +65,12 @@ let lastObservation = null;
 let navigator = null;
 let blockInteraction = null;
 let blockAutonomy = null;
+let curiosity = null;
+let craftingAutonomy = null;
+let lastInventorySignature = null;
+let curiosityTimer = null;
+let craftingInitialTimer = null;
+let craftingTimer = null;
 let blockTaskTimer = null;
 let blockTaskStarted = false;
 let blockAutonomyInitialTimer = null;
@@ -103,6 +115,126 @@ function clearBlockAutonomyTimers() {
   if (blockAutonomyTimer) clearInterval(blockAutonomyTimer);
   blockAutonomyInitialTimer = null;
   blockAutonomyTimer = null;
+}
+
+function clearCuriosityTimers() {
+  if (curiosityTimer) clearInterval(curiosityTimer);
+  if (craftingInitialTimer) clearTimeout(craftingInitialTimer);
+  if (craftingTimer) clearInterval(craftingTimer);
+  curiosityTimer = null;
+  craftingInitialTimer = null;
+  craftingTimer = null;
+}
+
+function runCuriosityObservation(trigger = "scheduled") {
+  if (!curiosity || !bot || !bot.entity || shuttingDown) return;
+  try {
+    const result = curiosity.observe();
+    if (result) {
+      recordEvent("curiosity_observation", {
+        trigger,
+        region: result.region,
+        new_region: result.new_region,
+        novelty_score: result.novelty_score,
+        visible_block_types: result.visible_block_types,
+        nearby_entity_types: result.nearby_entity_types
+      });
+    }
+  } catch (error) {
+    recordEvent("curiosity_observation_failed", {
+      trigger,
+      message: error && error.message ? error.message : String(error)
+    });
+  }
+}
+
+function startCuriositySystems(trigger = "spawn") {
+  if (!CURIOSITY_ENABLED || !curiosity || shuttingDown || curiosityTimer) return;
+
+  runCuriosityObservation(trigger + "_initial");
+  curiosityTimer = setInterval(() => {
+    runCuriosityObservation("scheduled");
+  }, CURIOSITY_INTERVAL_MS);
+
+  craftingInitialTimer = setTimeout(() => {
+    craftingInitialTimer = null;
+    void runCraftingCycle(trigger + "_initial");
+    craftingTimer = setInterval(() => {
+      void runCraftingCycle("scheduled");
+    }, CRAFTING_INTERVAL_MS);
+  }, 12000);
+}
+
+async function runCraftingCycle(trigger = "scheduled") {
+  if (
+    !CURIOSITY_ENABLED ||
+    !bot ||
+    !bot.entity ||
+    !craftingAutonomy ||
+    worldActionBusy ||
+    shuttingDown ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) return;
+
+  const threat = lastObservation && lastObservation.navigation
+    ? lastObservation.navigation.nearest_hostile
+    : null;
+  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+    recordEvent("crafting_paused", {
+      reason: "hostile_nearby",
+      hostile_name: threat.name || "unknown",
+      hostile_distance: Number(threat.distance)
+    });
+    return;
+  }
+
+  const decision = craftingAutonomy.chooseDecision();
+  if (decision.action === "idle") {
+    try {
+      await craftingAutonomy.runCycle(trigger, decision);
+    } catch (error) {
+      recordEvent("crafting_cycle_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    return;
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("autonomous_crafting");
+  recordEvent("crafting_cycle_started", {
+    trigger,
+    planned_action: decision.action,
+    output: decision.output || "crafting_table",
+    reason: decision.reason
+  });
+
+  try {
+    const result = await craftingAutonomy.runCycle(trigger, decision);
+    recordEvent("crafting_cycle_finished", result);
+  } catch (error) {
+    recordEvent("crafting_cycle_failed", {
+      message: error && error.message ? error.message : String(error)
+    });
+  } finally {
+    worldActionBusy = false;
+    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+      try {
+        navigator.start("autonomous_crafting_finished");
+        const currentThreat = lastObservation && lastObservation.navigation
+          ? lastObservation.navigation.nearest_hostile
+          : null;
+        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
+          navigator.suspendForThreat(currentThreat);
+        }
+      } catch (error) {
+        console.warn("[MINEBRAIN PLANNER] Could not resume after crafting:", error.message);
+      }
+    }
+  }
 }
 
 async function runAutonomousBlockCycle(trigger = "scheduled") {
@@ -460,9 +592,21 @@ function getObservation() {
 
     environment: {
       block_below: blockBelow ? blockBelow.name : null,
-      dimension: bot.game ? bot.game.dimension : null
+      dimension: bot.game ? bot.game.dimension : null,
+      time_of_day: bot.time && Number.isFinite(Number(bot.time.timeOfDay))
+        ? Number(bot.time.timeOfDay)
+        : null,
+      day: bot.time && Number.isFinite(Number(bot.time.day))
+        ? Number(bot.time.day)
+        : null,
+      is_day: bot.time && typeof bot.time.isDay === "boolean"
+        ? bot.time.isDay
+        : null,
+      weather: bot.isRaining ? "rain" : "clear"
     },
 
+    inventory: createInventorySnapshot(bot),
+    curiosity: curiosity ? curiosity.latest : null,
     navigation,
     nearby_entities: nearbyEntities
   };
@@ -473,6 +617,13 @@ function observe() {
   if (!observation) return;
 
   lastObservation = observation;
+
+  const inventory = observation.inventory || createInventorySnapshot(bot);
+  const signature = inventorySignature(inventory);
+  if (signature !== lastInventorySignature) {
+    recordEvent("inventory_snapshot", inventory);
+    lastInventorySignature = signature;
+  }
 
   if (navigator) {
     const threat = observation.navigation.nearest_hostile;
@@ -550,10 +701,19 @@ function startBody() {
       });
     }
 
+    if (!curiosity) {
+      curiosity = createCuriosity(bot, { recordEvent });
+    }
+    if (!craftingAutonomy) {
+      craftingAutonomy = createCraftingAutonomy(bot, { recordEvent });
+    }
+    lastInventorySignature = null;
+
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
-        hostileEntityNames: [...HOSTILE_ENTITY_NAMES]
+        hostileEntityNames: [...HOSTILE_ENTITY_NAMES],
+        goalProvider: CURIOSITY_ENABLED ? curiosity.chooseGoal : null
       });
     }
     try {
@@ -576,8 +736,11 @@ function startBody() {
 
     observe();
 
-    if (BLOCK_AUTONOMY_MODE === "blocks") {
+    if (BLOCK_AUTONOMY_MODE === "blocks" || CURIOSITY_ENABLED) {
       startBlockAutonomyLoop("spawn");
+    }
+    if (CURIOSITY_ENABLED) {
+      startCuriositySystems("spawn");
     }
 
     if (BLOCK_AUTONOMY_MODE !== "blocks" && BLOCK_TASK === "break_dirt" && !blockTaskStarted) {
@@ -632,6 +795,7 @@ function startBody() {
 
   bot.on("death", () => {
     clearBlockAutonomyTimers();
+    clearCuriosityTimers();
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
     if (blockTaskTimer) clearTimeout(blockTaskTimer);
     blockTaskTimer = null;
@@ -646,12 +810,14 @@ function startBody() {
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
 
+    lastInventorySignature = null;
     if (navigator) {
       setTimeout(() => {
         if (!shuttingDown && bot && bot.entity) {
           try {
             navigator.start("respawn");
             startBlockAutonomyLoop("respawn");
+            startCuriositySystems("respawn");
           } catch (error) {
             console.warn("[MINEBRAIN PLANNER] Could not restart after respawn:", error.message);
           }
@@ -673,6 +839,7 @@ function startBody() {
     console.log("[MINEBRAIN] Disconnected.");
 
     clearBlockAutonomyTimers();
+    clearCuriosityTimers();
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("adapter_disconnected");
     if (blockTaskTimer) clearTimeout(blockTaskTimer);
     blockTaskTimer = null;
@@ -695,6 +862,7 @@ process.once("SIGINT", () => {
   recordEvent("shutdown_requested");
 
   clearBlockAutonomyTimers();
+  clearCuriosityTimers();
   if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("shutdown");
   if (blockTaskTimer) clearTimeout(blockTaskTimer);
   blockTaskTimer = null;
