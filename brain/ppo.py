@@ -167,8 +167,10 @@ class PPOTrainer:
             dtype=torch.int64,
             device=states.device,
         )
-        log_probabilities = action_distribution.log_prob(actions)
-        entropies = action_distribution.entropy()
+        base_log_probabilities = action_distribution.log_prob(actions)
+        base_entropies = action_distribution.entropy()
+        log_probability_rows = list(torch.unbind(base_log_probabilities))
+        entropy_rows = list(torch.unbind(base_entropies))
 
         for batch_index, item in enumerate(batch):
             action_name = ACTION_NAMES[item["action_index"]]
@@ -191,15 +193,19 @@ class PPOTrainer:
                     dtype=torch.int64,
                     device=states.device,
                 )
-                log_probabilities[batch_index] = (
-                    log_probabilities[batch_index] +
-                    distribution.log_prob(parameter)
+                log_probability_rows[batch_index] = (
+                    log_probability_rows[batch_index]
+                    + distribution.log_prob(parameter)
                 )
-                entropies[batch_index] = (
-                    entropies[batch_index] + distribution.entropy()
+                entropy_rows[batch_index] = (
+                    entropy_rows[batch_index] + distribution.entropy()
                 )
 
-        return log_probabilities, predicted_values, entropies
+        return (
+            torch.stack(log_probability_rows),
+            predicted_values,
+            torch.stack(entropy_rows),
+        )
 
     def update(self) -> dict[str, float]:
         if len(self.rollout) < 2:
