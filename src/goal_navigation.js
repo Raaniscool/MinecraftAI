@@ -55,6 +55,7 @@ function createGoalNavigator(bot, options = {}) {
     movements.allowSprinting = false;
     movements.allowFreeMotion = false;
     movements.maxDropDown = 1;
+    movements.scafoldingBlocks = [];
     movements.allowEntityDetection = true;
     movements.entityCost = 8;
     movements.liquidCost = 8;
@@ -147,7 +148,12 @@ function createGoalNavigator(bot, options = {}) {
         path_nodes: Array.isArray(result.path) ? result.path.length : null
       });
 
-      if (result.status === "noPath" && enabled && !suspended) {
+      if (
+        result.status === "noPath" &&
+        enabled &&
+        !suspended &&
+        bot.pathfinder.goal === activeGoal
+      ) {
         const failedTarget = targetDetails();
         enabled = false;
         suspended = false;
