@@ -157,6 +157,27 @@ test("stops goal control when A* reports no path", () => {
   assert.equal(events.some(event => event.name === "navigation_goal_failed"), true);
 });
 
+test("stops goal control when A* search times out", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  navigator.start("test");
+  bot.emit("path_update", { status: "timeout", path: [] });
+
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.target, null);
+  assert.equal(bot.pathfinder.goal, null);
+  assert.equal(
+    events.some(
+      event =>
+        event.name === "navigation_goal_failed" &&
+        event.details.reason === "timeout"
+    ),
+    true
+  );
+});
+
 test("records path resets so automatic replanning can be audited", () => {
   const bot = makeBot();
   const events = [];
