@@ -105,7 +105,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         else:
             logging.info(
                 "Transition persisted but excluded from PPO because the body "
-                "overrode policy action %s.",
+                "overrode or delegated policy action %s.",
                 pending["action_name"],
             )
         self._save_update(connection, agent_id, run_id, metrics)
@@ -189,12 +189,19 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             event_name = payload.get("event_type", "unknown")
             logging.info("Saved event: %s", event_name)
 
-            if event_name == "safety_override" and pending is not None:
+            if event_name in ("safety_override", "control_override") and pending is not None:
                 pending["policy_trainable"] = False
                 discarded = self.server.agent.discard_partial_rollout()
+                override_label = (
+                    "Safety override"
+                    if event_name == "safety_override"
+                    else "Goal-navigation control override"
+                )
                 logging.info(
-                    "Safety override detected; excluded the affected policy action "
-                    "from PPO and discarded %s earlier partial rollout samples.",
+                    "%s detected; excluded policy action %s from PPO and discarded "
+                    "%s earlier partial rollout samples.",
+                    override_label,
+                    pending["action_name"],
                     discarded,
                 )
 
