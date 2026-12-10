@@ -113,8 +113,8 @@ function createGoalNavigator(bot, options = {}) {
       direction: direction.name
     };
     enabled = true;
-    suspended = false;
 
+    // Preserve a hostile suspension if it occurs during deferred waypoint handoff.
     if (!suspended) bot.pathfinder.setGoal(activeGoal);
     recordEvent("navigation_goal_set", {
       target: targetDetails(),
