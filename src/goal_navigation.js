@@ -23,6 +23,9 @@ function createGoalNavigator(bot, options = {}) {
   const recordEvent =
     typeof options.recordEvent === "function" ? options.recordEvent : () => {};
   const hostileEntityNames = Array.from(options.hostileEntityNames || []);
+  const goalProvider = typeof options.goalProvider === "function"
+    ? options.goalProvider
+    : null;
   const goalDistance = Number.isFinite(options.goalDistance)
     ? Math.max(8, Math.min(48, Math.floor(options.goalDistance)))
     : DEFAULT_GOAL_DISTANCE;
@@ -98,18 +101,45 @@ function createGoalNavigator(bot, options = {}) {
       return false;
     }
 
-    const direction = DIRECTIONS[nextDirection % DIRECTIONS.length];
+    let selected = null;
+    if (goalProvider) {
+      try {
+        selected = goalProvider(origin, { reason, goalDistance });
+      } catch (error) {
+        recordEvent("navigation_goal_provider_failed", {
+          reason,
+          message: error && error.message ? error.message : String(error)
+        });
+      }
+    }
 
-    const target = {
-      x: Math.round(Number(origin.x) + direction.x * goalDistance),
-      z: Math.round(Number(origin.z) + direction.z * goalDistance)
-    };
+    const fallbackDirection = DIRECTIONS[nextDirection % DIRECTIONS.length];
+    const direction = selected && typeof selected.direction === "string"
+      ? selected.direction
+      : fallbackDirection.name;
+    const target = selected &&
+      Number.isFinite(Number(selected.x)) &&
+      Number.isFinite(Number(selected.z))
+      ? {
+          x: Math.round(Number(selected.x)),
+          z: Math.round(Number(selected.z))
+        }
+      : {
+          x: Math.round(Number(origin.x) + fallbackDirection.x * goalDistance),
+          z: Math.round(Number(origin.z) + fallbackDirection.z * goalDistance)
+        };
 
     activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
     goalAdvancePending = false;
     activeTarget = {
       ...target,
-      direction: direction.name
+      direction,
+      ...(selected && Number.isFinite(Number(selected.curiosity_score))
+        ? { curiosity_score: Number(selected.curiosity_score) }
+        : {}),
+      ...(selected && typeof selected.region === "string"
+        ? { region: selected.region }
+        : {})
     };
     enabled = true;
 
@@ -141,7 +171,7 @@ function createGoalNavigator(bot, options = {}) {
       setImmediate(() => {
         if (!enabled || !goalAdvancePending) return;
         goalAdvancePending = false;
-        nextDirection += 1;
+        if (!goalProvider) nextDirection += 1;
         if (bot.entity && bot.entity.position) {
           assignNextGoal(bot.entity.position, "goal_reached");
         } else {
