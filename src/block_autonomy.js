@@ -324,7 +324,7 @@ function isWoodStockItem(name) {
 }
 
 function isStoneStockItem(name) {
-  return STONE_BLOCKS.includes(name) || name === "cobbled_deepslate";
+  return RAW_STONE_BLOCKS.includes(name);
 }
 
 function isTerrainStockItem(name) {
