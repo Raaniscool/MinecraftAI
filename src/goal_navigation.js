@@ -217,6 +217,7 @@ function createGoalNavigator(bot, options = {}) {
     if (!enabled || !activeGoal || suspended) return false;
 
     suspended = true;
+    // stop() waits for the next node; clearing the goal releases route controls now.
     bot.pathfinder.setGoal(null);
     recordEvent("navigation_suspended", {
       reason: "nearby_hostile",
