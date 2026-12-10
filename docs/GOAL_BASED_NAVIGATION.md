@@ -27,7 +27,7 @@ The initial movement configuration is intentionally conservative:
 - Known hostile mob types are placed in the pathfinder's avoid set.
 - Lava and fire block IDs are added to the avoid set when present in the server registry.
 
-If the pathfinder reports `noPath`, goal control stops and the existing neural policy plus reactive safety layer can take over. A failed route is recorded rather than silently treated as a successful trip.
+If the pathfinder reports `noPath` or `timeout`, goal control stops and the existing neural policy plus reactive safety layer can take over. A failed route is recorded rather than silently treated as a successful trip.
 
 ## Hostile response
 
