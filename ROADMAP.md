@@ -140,6 +140,20 @@ See [docs/GOAL_BASED_NAVIGATION.md](docs/GOAL_BASED_NAVIGATION.md) for the waypo
 
 See [docs/AUTONOMOUS_BLOCK_ACTIONS.md](docs/AUTONOMOUS_BLOCK_ACTIONS.md) for enablement, behavior, limits, events, and acceptance tests.
 
+
+### General curiosity, inventory, and crafting milestone
+
+**Prototype implemented on a feature branch; local regression tests and live field validation pending.**
+
+- Added persistent novelty memory for visited 16×16 regions, newly seen nearby block types, nearby entity types, and recurring local environment patterns.
+- Replaced the fixed four-direction waypoint choice with a goal-provider interface. In \`curious\` mode, the curiosity module selects among eight compass directions using prior region visits and direction history.
+- Added complete 46-slot inventory snapshots: crafting output, four crafting-grid slots, four armor slots, 27 main-inventory slots, nine hotbar slots, and offhand.
+- Added version-aware recipe discovery through Mineflayer's current registry and recipe lookup. Successful crafts are verified against inventory changes and recorded in local crafting memory.
+- Added bounded table placement and safe crafting output filtering. Combat equipment and armor are not selected as crafting goals.
+- The current 12-feature neural ActorCritic does not encode the complete inventory or local novelty details. These features currently drive symbolic body-side controllers and are included in persisted observations; a future model-input experiment is required before claiming learned curiosity or learned crafting.
+
+See [docs/CURIOSITY_AND_CRAFTING.md](docs/CURIOSITY_AND_CRAFTING.md) for mode enablement, slot mapping, timings, event records, tests, and limitations.
+
 ---
 
 ## Phase 3 — Untrained exploration baseline
