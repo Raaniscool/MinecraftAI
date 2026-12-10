@@ -19,7 +19,7 @@ The pathfinder computes a route through Minecraft's movement graph using A*. It 
 The initial movement configuration is intentionally conservative:
 
 - No block breaking.
-- No block placing or 1x1 tower building.
+- No block placing or 1x1 tower building; the scaffolding item list is empty.
 - No parkour jumps.
 - Maximum planned drop-down: one block.
 - No planned sprinting.
