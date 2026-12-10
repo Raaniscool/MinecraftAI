@@ -10,7 +10,8 @@ const {
   createBlockAutonomy,
   findMarkerItem,
   findSafeMarkerPlacement,
-  isSafeCommonBlock
+  isSafeCommonBlock,
+  isStoneStockItem
 } = require("../src/block_autonomy");
 
 function positionKey(position) {
@@ -189,6 +190,13 @@ test("does not choose structural wood components for automatic resource gatherin
   assert.equal(isSafeCommonBlock(bot, button, catalog), false);
 });
 
+
+test("counts raw stone separately from processed stone components", () => {
+  assert.equal(isStoneStockItem("cobblestone"), true);
+  assert.equal(isStoneStockItem("deepslate"), true);
+  assert.equal(isStoneStockItem("stone_bricks"), false);
+  assert.equal(isStoneStockItem("polished_granite"), false);
+});
 
 test("does not automatically dismantle processed stone building blocks", () => {
   const polished = makeBlock("polished_granite", 11, 63, -6);
