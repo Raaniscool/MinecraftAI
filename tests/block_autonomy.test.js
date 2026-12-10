@@ -135,6 +135,7 @@ test("builds a data-driven catalog for overworld wood families and common blocks
     oak_pressure_plate: {},
     oak_door: {},
     pale_oak_log: {},
+    bamboo: {},
     bamboo_block: {},
     bamboo_mosaic: {},
     stone: {},
@@ -153,7 +154,8 @@ test("builds a data-driven catalog for overworld wood families and common blocks
   assert.equal(catalog.get("oak_button").structural, true);
   assert.equal(catalog.get("oak_pressure_plate").structural, true);
   assert.equal(catalog.get("pale_oak_log").category, "wood_raw");
-  assert.equal(catalog.get("bamboo_block").category, "wood_raw");
+  assert.equal(catalog.get("bamboo").category, "wood_raw");
+  assert.equal(catalog.get("bamboo_block").structural, true);
   assert.equal(catalog.get("stone").category, "stone_raw");
   assert.equal(catalog.get("polished_granite").category, "stone_component");
   assert.equal(catalog.get("stone_bricks").structural, true);
