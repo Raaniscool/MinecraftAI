@@ -123,15 +123,33 @@ async function runAutonomousBlockCycle(trigger = "scheduled") {
     return;
   }
 
+  const decision = blockAutonomy.chooseDecision();
+  if (decision.action === "idle") {
+    recordEvent("block_autonomy_cycle_started", { trigger, planned_action: "idle" });
+    try {
+      const result = await blockAutonomy.runCycle(trigger, decision);
+      recordEvent("block_autonomy_cycle_finished", result);
+    } catch (error) {
+      recordEvent("block_autonomy_cycle_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    return;
+  }
+
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
   clearControls();
   if (navigator) navigator.stop("autonomous_block_action");
-  recordEvent("block_autonomy_cycle_started", { trigger });
+  recordEvent("block_autonomy_cycle_started", {
+    trigger,
+    planned_action: decision.action,
+    intent: decision.intent || null
+  });
 
   try {
-    const result = await blockAutonomy.runCycle(trigger);
+    const result = await blockAutonomy.runCycle(trigger, decision);
     recordEvent("block_autonomy_cycle_finished", result);
   } catch (error) {
     recordEvent("block_autonomy_cycle_failed", {
