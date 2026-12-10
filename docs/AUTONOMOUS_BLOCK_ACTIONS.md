@@ -38,7 +38,7 @@ Catalog families include:
 - Basic terrain: dirt, grass blocks, coarse/rooted dirt, mud, sand, gravel, and clay.
 - Selected ground cover and common utility-free blocks.
 
-The catalog knows about wood components such as buttons and pressure plates, but the first autonomous resource selector does not dismantle those structural pieces. It currently chooses raw wood, tool-mineable stone, and basic terrain for resource gathering. The components remain available for future goal-specific actions. Containers and utility blocks such as chests, barrels, furnaces, crafting tables, hoppers, and dispensers are excluded.
+The catalog knows about wood components such as planks, buttons, pressure plates, stairs, fences and doors, but the first autonomous resource selector does not dismantle those structural pieces. It currently chooses raw logs/bamboo, natural raw stone, and basic terrain for resource gathering. Processed stone blocks such as polished stone and stone bricks are also marked structural and are not automatic targets. The components remain available for future goal-specific actions. Containers and utility blocks such as chests, barrels, furnaces, crafting tables, hoppers, and dispensers are excluded.
 
 ## Decision rules
 
@@ -61,7 +61,8 @@ The controller searches within six blocks and requires blocks to be visible and 
 - Block placement is limited to a single ground-supported route marker beside the bot. It will not build towers, bridge gaps, or place blocks inside the bot's own feet/head column.
 - Placement uses a common material stack with at least four items, preserving the remaining stack.
 - Every break and placement is checked against the resulting world block and recorded as a verified, failed, interrupted, or skipped event.
-- The controller does not yet walk to dropped items or verify that block drops were collected. Inventory-aware collection is a separate next milestone. This means the current resource counts can remain low after a successful break.
+- The controller does not yet walk to dropped items or verify that block drops were collected. Inventory-aware collection is a separate next milestone. This means the current resource counts can remain low after a successful break, so it can make up to six successful breaks per run without collecting the drops first.
+- The catalog can classify common blocks, but it cannot currently determine whether a raw log, stone, or terrain block was placed by a player or is part of a player-built structure. Do not enable autonomous mode near builds you want preserved. Test in an expendable area or a backed-up world.
 - This is a hand-authored decision policy. PPO does not yet choose block targets or placement locations.
 
 ## Useful events
