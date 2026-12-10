@@ -201,6 +201,16 @@ test("does not automatically dismantle processed stone building blocks", () => {
   assert.equal(chooseAutonomousBreakTarget(bot, catalog), null);
 });
 
+
+test("avoids raw resource targets next to protected utility blocks", () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const chest = makeBlock("chest", 12, 63, -6);
+  const { bot } = makeBot([log, chest]);
+  const catalog = buildCommonBlockCatalog(bot.registry.blocksByName);
+
+  assert.equal(chooseAutonomousBreakTarget(bot, catalog), null);
+});
+
 test("only chooses stone when a compatible pickaxe is available", () => {
   const stone = makeBlock("stone", 11, 63, -6, { harvestTools: { "5": true } });
   const { bot } = makeBot([stone], [
