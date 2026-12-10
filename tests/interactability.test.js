@@ -199,9 +199,14 @@ test("rejects targets that are too far away or not visible", async () => {
   const bot = makeBot();
   const interaction = createInteractability(bot);
 
+  bot.blocks.push({
+    name: "chest",
+    type: 54,
+    position: { x: 9, y: 64, z: 0 }
+  });
   const farResult = await interaction.execute({
     name: "open_interactable",
-    position: { x: 7, y: 64, z: 0 }
+    position: { x: 9, y: 64, z: 0 }
   });
   assert.equal(farResult.success, false);
   assert.equal(farResult.reason, "target_too_far");
