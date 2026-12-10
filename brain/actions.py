@@ -88,6 +88,8 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
             and 0 <= index < len(target_mask)
             and candidate.get("implemented") is True
             and candidate.get("available_operation") == "open_container"
+            and isinstance(candidate.get("distance"), (int, float))
+            and 0.0 <= float(candidate.get("distance")) <= 4.5
         ):
             target_mask[index] = True
 
