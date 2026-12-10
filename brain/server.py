@@ -10,7 +10,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .actions import ACTION_NAMES
 from .agent import BrainAgent, DEFAULT_TRAINED_CHECKPOINT_PATH
+from .encoder import OBSERVATION_SIZE
 from .rewards import ExplorationReward
 from memory.store import (
     DEFAULT_DB_PATH,
@@ -363,7 +365,11 @@ def main() -> None:
         ),
     )
     logging.info("Checkpoint status: %s", agent.checkpoint_status)
-    logging.info("Observation inputs: 12 | discrete actions: 9")
+    logging.info(
+        "Observation inputs: %s | discrete actions: %s",
+        OBSERVATION_SIZE,
+        len(ACTION_NAMES),
+    )
     if args.baseline:
         policy_mode = "frozen untrained baseline evaluation"
     elif args.eval_trained:
