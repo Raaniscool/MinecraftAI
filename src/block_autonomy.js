@@ -1,0 +1,917 @@
+"use strict";
+
+const { Vec3 } = require("vec3");
+
+const WOOD_TYPES = [
+  "oak",
+  "spruce",
+  "birch",
+  "jungle",
+  "acacia",
+  "dark_oak",
+  "mangrove",
+  "cherry",
+  "pale_oak"
+];
+
+const WOOD_COMPONENT_SUFFIXES = [
+  "log",
+  "wood",
+  "planks",
+  "stairs",
+  "slab",
+  "fence",
+  "fence_gate",
+  "door",
+  "trapdoor",
+  "pressure_plate",
+  "button",
+  "sign",
+  "wall_sign",
+  "hanging_sign",
+  "wall_hanging_sign",
+  "leaves",
+  "sapling"
+];
+
+const BAMBOO_BLOCKS = [
+  "bamboo_block",
+  "stripped_bamboo_block",
+  "bamboo_planks",
+  "bamboo_mosaic",
+  "bamboo_mosaic_stairs",
+  "bamboo_mosaic_slab",
+  "bamboo_stairs",
+  "bamboo_slab",
+  "bamboo_fence",
+  "bamboo_fence_gate",
+  "bamboo_door",
+  "bamboo_trapdoor",
+  "bamboo_pressure_plate",
+  "bamboo_button",
+  "bamboo_sign",
+  "bamboo_wall_sign",
+  "bamboo_hanging_sign",
+  "bamboo_wall_hanging_sign"
+];
+
+const STONE_BLOCKS = [
+  "stone",
+  "cobblestone",
+  "mossy_cobblestone",
+  "stone_bricks",
+  "mossy_stone_bricks",
+  "cracked_stone_bricks",
+  "granite",
+  "polished_granite",
+  "diorite",
+  "polished_diorite",
+  "andesite",
+  "polished_andesite",
+  "deepslate",
+  "cobbled_deepslate",
+  "polished_deepslate",
+  "deepslate_bricks",
+  "cracked_deepslate_bricks",
+  "deepslate_tiles",
+  "cracked_deepslate_tiles",
+  "tuff",
+  "polished_tuff",
+  "tuff_bricks",
+  "calcite",
+  "dripstone_block",
+  "sandstone",
+  "red_sandstone"
+];
+
+const TERRAIN_BLOCKS = [
+  "dirt",
+  "grass_block",
+  "coarse_dirt",
+  "rooted_dirt",
+  "mud",
+  "packed_mud",
+  "sand",
+  "red_sand",
+  "gravel",
+  "clay"
+];
+
+const GROUND_COVER_BLOCKS = [
+  "pink_petals",
+  "leaf_litter",
+  "moss_carpet",
+  "short_grass",
+  "fern",
+  "dead_bush"
+];
+
+const COMMON_MISC_BLOCKS = [
+  "moss_block",
+  "snow_block",
+  "snow",
+  "ice",
+  "packed_ice",
+  "blue_ice",
+  "glass",
+  "bricks",
+  "mud_bricks",
+  "glass_pane",
+  "cobweb"
+];
+
+const PROTECTED_BLOCKS = new Set([
+  "chest",
+  "trapped_chest",
+  "ender_chest",
+  "barrel",
+  "furnace",
+  "blast_furnace",
+  "smoker",
+  "crafting_table",
+  "hopper",
+  "dispenser",
+  "dropper",
+  "spawner",
+  "beacon",
+  "brewing_stand",
+  "enchanting_table",
+  "anvil",
+  "chipped_anvil",
+  "damaged_anvil",
+  "bell",
+  "lectern",
+  "jukebox",
+  "note_block",
+  "command_block",
+  "chain_command_block",
+  "repeating_command_block",
+  "structure_block",
+  "jigsaw",
+  "respawn_anchor",
+  "end_portal_frame"
+]);
+
+const MARKER_ITEM_NAMES = new Set([
+  "dirt",
+  "coarse_dirt",
+  "cobblestone",
+  "mossy_cobblestone",
+  "stone",
+  "andesite",
+  "granite",
+  "diorite",
+  "oak_planks",
+  "spruce_planks",
+  "birch_planks",
+  "jungle_planks",
+  "acacia_planks",
+  "dark_oak_planks",
+  "mangrove_planks",
+  "cherry_planks",
+  "pale_oak_planks",
+  "bamboo_planks"
+]);
+
+const AIR_BLOCKS = new Set(["air", "cave_air", "void_air"]);
+const DEFAULT_MAX_ACTIONS = 6;
+const DEFAULT_SEARCH_DISTANCE = 6;
+const DEFAULT_MARKER_TRAVEL_DISTANCE = 24;
+const DEFAULT_MIN_RESOURCE_COUNT = 8;
+const DEFAULT_MIN_MARKER_STACK = 4;
+
+function addRegistryBlock(catalog, availableNames, name, category, options = {}) {
+  if (!availableNames.has(name)) return;
+  catalog.set(name, {
+    name,
+    category,
+    structural: Boolean(options.structural),
+    placeable: Boolean(options.placeable)
+  });
+}
+
+function buildCommonBlockCatalog(blocksByName = {}) {
+  const availableNames = new Set(Object.keys(blocksByName || {}));
+  const catalog = new Map();
+
+  for (const wood of WOOD_TYPES) {
+    for (const suffix of WOOD_COMPONENT_SUFFIXES) {
+      const name = wood + "_" + suffix;
+      const raw = suffix === "log" || suffix === "wood";
+      addRegistryBlock(
+        catalog,
+        availableNames,
+        name,
+        raw ? "wood_raw" : "wood_component",
+        {
+          structural: !raw,
+          placeable: suffix === "planks" || raw
+        }
+      );
+    }
+
+    addRegistryBlock(
+      catalog,
+      availableNames,
+      "stripped_" + wood + "_log",
+      "wood_raw",
+      { placeable: true }
+    );
+    addRegistryBlock(
+      catalog,
+      availableNames,
+      "stripped_" + wood + "_wood",
+      "wood_raw",
+      { placeable: true }
+    );
+  }
+
+  for (const name of BAMBOO_BLOCKS) {
+    const raw = name === "bamboo_block" || name === "stripped_bamboo_block";
+    addRegistryBlock(
+      catalog,
+      availableNames,
+      name,
+      raw ? "wood_raw" : "wood_component",
+      {
+        structural: !raw,
+        placeable:
+          name === "bamboo_block" ||
+          name === "stripped_bamboo_block" ||
+          name === "bamboo_planks" ||
+          name === "bamboo_mosaic"
+      }
+    );
+  }
+
+  for (const name of STONE_BLOCKS) {
+    addRegistryBlock(catalog, availableNames, name, "stone", { placeable: true });
+  }
+
+  for (const name of TERRAIN_BLOCKS) {
+    addRegistryBlock(catalog, availableNames, name, "terrain", { placeable: true });
+  }
+
+  for (const name of GROUND_COVER_BLOCKS) {
+    addRegistryBlock(catalog, availableNames, name, "ground_cover");
+  }
+
+  for (const name of COMMON_MISC_BLOCKS) {
+    addRegistryBlock(
+      catalog,
+      availableNames,
+      name,
+      "common_misc",
+      { placeable: name !== "cobweb" && name !== "glass_pane" }
+    );
+  }
+
+  return catalog;
+}
+
+function inventoryItems(bot) {
+  if (!bot || !bot.inventory || typeof bot.inventory.items !== "function") {
+    return [];
+  }
+  const items = bot.inventory.items();
+  return Array.isArray(items) ? items : [];
+}
+
+function countItems(items, predicate) {
+  return items.reduce((total, item) => {
+    if (!item || !predicate(item.name, item)) return total;
+    return total + Math.max(0, Number(item.count) || 0);
+  }, 0);
+}
+
+function isWoodStockItem(name) {
+  return (
+    /^(stripped_)?(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak)_(log|wood|planks)$/.test(name) ||
+    name === "bamboo_block" ||
+    name === "stripped_bamboo_block" ||
+    name === "bamboo_planks"
+  );
+}
+
+function isStoneStockItem(name) {
+  return STONE_BLOCKS.includes(name) || name === "cobbled_deepslate";
+}
+
+function isTerrainStockItem(name) {
+  return TERRAIN_BLOCKS.includes(name);
+}
+
+function blockDistance(a, b) {
+  if (!a || !b) return Infinity;
+  const dx = Number(a.x) - Number(b.x);
+  const dy = Number(a.y) - Number(b.y);
+  const dz = Number(a.z) - Number(b.z);
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+function isPlayerSupportBlock(bot, block) {
+  if (!bot || !bot.entity || !bot.entity.position || !block || !block.position) {
+    return false;
+  }
+
+  const position = bot.entity.position;
+  const supportY = Math.floor(Number(position.y)) - 1;
+
+  return (
+    Math.floor(Number(block.position.x)) === Math.floor(Number(position.x)) &&
+    Math.floor(Number(block.position.z)) === Math.floor(Number(position.z)) &&
+    Math.floor(Number(block.position.y)) === supportY
+  );
+}
+
+function findCompatibleTool(bot, block) {
+  const requiredTools = block && block.harvestTools
+    ? Object.keys(block.harvestTools).filter(key => block.harvestTools[key])
+    : [];
+
+  if (requiredTools.length === 0) return { required: false, item: null };
+
+  const held = bot && bot.heldItem;
+  if (held && requiredTools.includes(String(held.type))) {
+    return { required: true, item: held };
+  }
+
+  const candidate = inventoryItems(bot)
+    .filter(item => item && requiredTools.includes(String(item.type)))
+    .sort((a, b) => {
+      const score = item => {
+        const name = String(item.name || "");
+        if (name.includes("netherite")) return 5;
+        if (name.includes("diamond")) return 4;
+        if (name.includes("iron")) return 3;
+        if (name.includes("stone")) return 2;
+        if (name.includes("wooden")) return 1;
+        return 0;
+      };
+      return score(b) - score(a);
+    })[0];
+
+  return { required: true, item: candidate || null };
+}
+
+function isSafeCommonBlock(bot, block, catalog, options = {}) {
+  if (!bot || !block || !block.position || !catalog || !catalog.has(block.name)) {
+    return false;
+  }
+  if (PROTECTED_BLOCKS.has(block.name) || block.diggable === false) return false;
+
+  const definition = catalog.get(block.name);
+  if (
+    definition &&
+    definition.structural &&
+    options.allowStructureComponents !== true
+  ) {
+    return false;
+  }
+
+  if (isPlayerSupportBlock(bot, block)) return false;
+  if (typeof bot.canDigBlock === "function" && !bot.canDigBlock(block)) return false;
+  if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return false;
+
+  const tool = findCompatibleTool(bot, block);
+  if (tool.required && !tool.item) return false;
+
+  return true;
+}
+
+function findNearbyBlocks(bot, catalog, categories, options = {}) {
+  if (
+    !bot ||
+    !bot.entity ||
+    !bot.entity.position ||
+    typeof bot.findBlocks !== "function" ||
+    typeof bot.blockAt !== "function"
+  ) {
+    return [];
+  }
+
+  const maxDistance = Number.isFinite(Number(options.maxDistance))
+    ? Math.max(1, Math.min(12, Number(options.maxDistance)))
+    : DEFAULT_SEARCH_DISTANCE;
+  const categorySet = new Set(Array.isArray(categories) ? categories : [categories]);
+
+  const positions = bot.findBlocks({
+    matching: block => {
+      if (!block || !catalog.has(block.name)) return false;
+      const definition = catalog.get(block.name);
+      return categorySet.has(definition.category);
+    },
+    maxDistance,
+    count: Math.max(1, Math.min(128, Number(options.count) || 64))
+  });
+
+  if (!Array.isArray(positions)) return [];
+
+  return positions
+    .map(position => bot.blockAt(position))
+    .filter(block => isSafeCommonBlock(bot, block, catalog, options))
+    .sort((a, b) =>
+      blockDistance(a.position, bot.entity.position) -
+      blockDistance(b.position, bot.entity.position)
+    );
+}
+
+function chooseAutonomousBreakTarget(bot, catalog, options = {}) {
+  const items = inventoryItems(bot);
+  const minimum = Number.isFinite(Number(options.minimumResourceCount))
+    ? Math.max(1, Number(options.minimumResourceCount))
+    : DEFAULT_MIN_RESOURCE_COUNT;
+  const searchDistance = options.searchDistance || DEFAULT_SEARCH_DISTANCE;
+
+  const woodCount = countItems(items, name => isWoodStockItem(name));
+  if (woodCount < minimum) {
+    const wood = findNearbyBlocks(bot, catalog, ["wood_raw"], {
+      maxDistance: searchDistance
+    })[0];
+    if (wood) {
+      return {
+        action: "break",
+        intent: "gather_wood",
+        reason: "wood_inventory_below_target",
+        resource_count: woodCount,
+        target: wood,
+        tool: findCompatibleTool(bot, wood).item
+      };
+    }
+  }
+
+  const stoneCount = countItems(items, name => isStoneStockItem(name));
+  const hasPickaxe = items.some(item => /_pickaxe$/.test(String(item.name || ""))) ||
+    Boolean(bot && bot.heldItem && /_pickaxe$/.test(String(bot.heldItem.name || "")));
+  if (stoneCount < minimum && hasPickaxe) {
+    const stone = findNearbyBlocks(bot, catalog, ["stone"], {
+      maxDistance: searchDistance
+    })[0];
+    if (stone) {
+      return {
+        action: "break",
+        intent: "gather_stone",
+        reason: "stone_inventory_below_target",
+        resource_count: stoneCount,
+        target: stone,
+        tool: findCompatibleTool(bot, stone).item
+      };
+    }
+  }
+
+  const terrainCount = countItems(items, name => isTerrainStockItem(name));
+  if (terrainCount < minimum) {
+    const terrain = findNearbyBlocks(bot, catalog, ["terrain"], {
+      maxDistance: searchDistance
+    })[0];
+    if (terrain) {
+      return {
+        action: "break",
+        intent: "gather_terrain",
+        reason: "terrain_inventory_below_target",
+        resource_count: terrainCount,
+        target: terrain,
+        tool: findCompatibleTool(bot, terrain).item
+      };
+    }
+  }
+
+  return null;
+}
+
+function isMarkerItem(item) {
+  if (!item || typeof item.name !== "string") return false;
+  return MARKER_ITEM_NAMES.has(item.name) || (
+    /^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak)_planks$/.test(item.name)
+  );
+}
+
+function findMarkerItem(bot, minimumStack = DEFAULT_MIN_MARKER_STACK) {
+  return inventoryItems(bot)
+    .filter(item => isMarkerItem(item) && Number(item.count) >= minimumStack)
+    .sort((a, b) => {
+      const priority = name => {
+        if (name === "dirt") return 0;
+        if (name === "cobblestone") return 1;
+        if (name.endsWith("_planks")) return 2;
+        return 3;
+      };
+      return priority(a.name) - priority(b.name);
+    })[0] || null;
+}
+
+function isTargetOccupiedByEntity(bot, targetPosition) {
+  const center = targetPosition.offset(0.5, 0.5, 0.5);
+  return Object.values(bot.entities || {}).some(entity => {
+    if (!entity || entity === bot.entity || !entity.position) return false;
+    return blockDistance(entity.position, center) < 1.0;
+  });
+}
+
+function findSafeMarkerPlacement(bot, options = {}) {
+  if (!bot || !bot.entity || !bot.entity.position || typeof bot.blockAt !== "function") {
+    return null;
+  }
+
+  const position = bot.entity.position;
+  const baseX = Math.floor(position.x);
+  const baseY = Math.floor(position.y) - 1;
+  const baseZ = Math.floor(position.z);
+  const offsets = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [2, 0], [-2, 0], [0, 2], [0, -2],
+    [1, 1], [1, -1], [-1, 1], [-1, -1]
+  ];
+  const candidates = [];
+
+  for (const [dx, dz] of offsets) {
+    const support = bot.blockAt(new Vec3(baseX + dx, baseY, baseZ + dz));
+    if (!support || support.boundingBox !== "block") continue;
+    if (PROTECTED_BLOCKS.has(support.name)) continue;
+    if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(support)) continue;
+
+    const faceVector = new Vec3(0, 1, 0);
+    const targetPosition = support.position.offset(0, 1, 0);
+    const targetBlock = bot.blockAt(targetPosition);
+    if (!targetBlock || !AIR_BLOCKS.has(targetBlock.name)) continue;
+
+    // Never place into the player's own feet/head column.
+    if (
+      Math.floor(targetPosition.x) === baseX &&
+      Math.floor(targetPosition.z) === baseZ
+    ) {
+      continue;
+    }
+
+    if (blockDistance(position, targetPosition) > 4.5) continue;
+    if (isTargetOccupiedByEntity(bot, targetPosition)) continue;
+
+    candidates.push({
+      support,
+      targetPosition,
+      faceVector,
+      distance: blockDistance(position, targetPosition)
+    });
+  }
+
+  candidates.sort((a, b) => a.distance - b.distance);
+  return candidates[0] || null;
+}
+
+function distanceFromMarker(bot, markerPosition) {
+  if (!bot || !bot.entity || !bot.entity.position || !markerPosition) return Infinity;
+  const dx = bot.entity.position.x - markerPosition.x;
+  const dz = bot.entity.position.z - markerPosition.z;
+  return Math.hypot(dx, dz);
+}
+
+function createBlockAutonomy(bot, options = {}) {
+  const recordEvent =
+    typeof options.recordEvent === "function" ? options.recordEvent : () => {};
+  const catalog = buildCommonBlockCatalog(
+    bot && bot.registry ? bot.registry.blocksByName : {}
+  );
+  const maxActions = Number.isFinite(Number(options.maxActions))
+    ? Math.max(1, Math.min(24, Math.floor(options.maxActions)))
+    : DEFAULT_MAX_ACTIONS;
+  const markerTravelDistance = Number.isFinite(Number(options.markerTravelDistance))
+    ? Math.max(8, Math.min(128, Number(options.markerTravelDistance)))
+    : DEFAULT_MARKER_TRAVEL_DISTANCE;
+
+  let busy = false;
+  let digging = false;
+  let currentDigReason = null;
+  let actionsCompleted = 0;
+  let lastMarkerPosition = bot && bot.entity && bot.entity.position
+    ? bot.entity.position.clone()
+    : null;
+
+  async function restoreHeldItem(previousItem) {
+    try {
+      if (previousItem) {
+        const stillAvailable = inventoryItems(bot).some(item =>
+          item.slot === previousItem.slot &&
+          item.type === previousItem.type
+        );
+        if (stillAvailable) await bot.equip(previousItem, "hand");
+      } else if (bot && typeof bot.unequip === "function" && bot.heldItem) {
+        await bot.unequip("hand");
+      }
+    } catch (error) {
+      recordEvent("block_tool_restore_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+  }
+
+  async function executeBreak(decision) {
+    const target = decision.target;
+    const position = {
+      x: Number(target.position.x),
+      y: Number(target.position.y),
+      z: Number(target.position.z)
+    };
+    const latest = bot.blockAt(target.position);
+
+    if (
+      !latest ||
+      latest.name !== target.name ||
+      !isSafeCommonBlock(bot, latest, catalog)
+    ) {
+      return {
+        success: false,
+        action: "break",
+        reason: "target_changed_or_unsafe",
+        target: position,
+        block_name: target.name
+      };
+    }
+
+    const tool = findCompatibleTool(bot, latest);
+    if (tool.required && !tool.item) {
+      return {
+        success: false,
+        action: "break",
+        reason: "required_tool_missing",
+        target: position,
+        block_name: target.name
+      };
+    }
+
+    const previousHeldItem = bot.heldItem || null;
+    recordEvent("block_break_started", {
+      intent: decision.intent,
+      reason: decision.reason,
+      target: position,
+      block_name: latest.name,
+      tool_name: tool.item ? tool.item.name : null
+    });
+
+    try {
+      if (tool.item && (!bot.heldItem || bot.heldItem.slot !== tool.item.slot)) {
+        await bot.equip(tool.item, "hand");
+      }
+
+      digging = true;
+      currentDigReason = null;
+      await bot.dig(latest, true);
+
+      const resultingBlock = bot.blockAt(target.position);
+      const verified = Boolean(
+        resultingBlock && AIR_BLOCKS.has(resultingBlock.name)
+      );
+      const result = {
+        success: verified,
+        action: "break",
+        reason: verified
+          ? "block_removed"
+          : currentDigReason || "block_removal_not_verified",
+        intent: decision.intent,
+        target: position,
+        block_name: latest.name,
+        resulting_block: resultingBlock ? resultingBlock.name : null
+      };
+
+      recordEvent(
+        verified ? "block_break_verified" :
+          currentDigReason ? "block_break_interrupted" : "block_break_unverified",
+        result
+      );
+      return result;
+    } catch (error) {
+      const result = {
+        success: false,
+        action: "break",
+        reason: currentDigReason || "dig_failed",
+        target: position,
+        block_name: latest.name,
+        message: error && error.message ? error.message : String(error)
+      };
+      recordEvent(
+        currentDigReason ? "block_break_interrupted" : "block_break_failed",
+        result
+      );
+      return result;
+    } finally {
+      digging = false;
+      currentDigReason = null;
+      await restoreHeldItem(previousHeldItem);
+    }
+  }
+
+  async function executePlace(decision) {
+    const item = decision.item;
+    const placement = decision.placement;
+    const expectedName = item.name;
+    const previousHeldItem = bot.heldItem || null;
+    const target = {
+      x: Number(placement.targetPosition.x),
+      y: Number(placement.targetPosition.y),
+      z: Number(placement.targetPosition.z)
+    };
+
+    recordEvent("block_place_started", {
+      intent: "mark_exploration_route",
+      reason: decision.reason,
+      item_name: item.name,
+      target
+    });
+
+    try {
+      await bot.equip(item, "hand");
+      await bot.placeBlock(placement.support, placement.faceVector);
+
+      const resultingBlock = bot.blockAt(placement.targetPosition);
+      const verified = Boolean(resultingBlock && resultingBlock.name === expectedName);
+      const result = {
+        success: verified,
+        action: "place",
+        reason: verified ? "block_placed" : "placement_not_verified",
+        item_name: expectedName,
+        target,
+        resulting_block: resultingBlock ? resultingBlock.name : null
+      };
+
+      recordEvent(
+        verified ? "block_place_verified" : "block_place_unverified",
+        result
+      );
+      if (verified) lastMarkerPosition = bot.entity.position.clone();
+      return result;
+    } catch (error) {
+      const result = {
+        success: false,
+        action: "place",
+        reason: "placement_failed",
+        item_name: expectedName,
+        target,
+        message: error && error.message ? error.message : String(error)
+      };
+      recordEvent("block_place_failed", result);
+      return result;
+    } finally {
+      await restoreHeldItem(previousHeldItem);
+    }
+  }
+
+  function chooseDecision() {
+    const breakDecision = chooseAutonomousBreakTarget(bot, catalog, options);
+    if (breakDecision) return breakDecision;
+
+    const traveled = distanceFromMarker(bot, lastMarkerPosition);
+    if (traveled < markerTravelDistance) {
+      return {
+        action: "idle",
+        reason: "marker_distance_not_reached",
+        distance_since_marker: Number(traveled.toFixed(2))
+      };
+    }
+
+    const item = findMarkerItem(bot, options.minimumMarkerStack || DEFAULT_MIN_MARKER_STACK);
+    if (!item) {
+      return {
+        action: "idle",
+        reason: "no_surplus_marker_material",
+        distance_since_marker: Number(traveled.toFixed(2))
+      };
+    }
+
+    const placement = findSafeMarkerPlacement(bot);
+    if (!placement) {
+      return {
+        action: "idle",
+        reason: "no_safe_marker_location",
+        distance_since_marker: Number(traveled.toFixed(2))
+      };
+    }
+
+    return {
+      action: "place",
+      intent: "mark_exploration_route",
+      reason: "traveled_far_with_surplus_material",
+      item,
+      placement,
+      distance_since_marker: Number(traveled.toFixed(2))
+    };
+  }
+
+  async function runCycle(trigger = "scheduled") {
+    if (busy) {
+      return { success: false, action: "idle", reason: "interaction_busy" };
+    }
+    if (!bot || !bot.entity || !bot.entity.position) {
+      return { success: false, action: "idle", reason: "bot_not_ready" };
+    }
+    if (actionsCompleted >= maxActions) {
+      recordEvent("block_autonomy_limit_reached", {
+        max_actions: maxActions,
+        actions_completed: actionsCompleted
+      });
+      return { success: false, action: "idle", reason: "action_limit_reached" };
+    }
+
+    const decision = chooseDecision();
+    recordEvent("block_autonomy_decision", {
+      trigger,
+      action: decision.action,
+      intent: decision.intent || null,
+      reason: decision.reason,
+      target: decision.target
+        ? {
+            x: decision.target.position.x,
+            y: decision.target.position.y,
+            z: decision.target.position.z,
+            block_name: decision.target.name
+          }
+        : null,
+      resource_count: decision.resource_count ?? null,
+      distance_since_marker: decision.distance_since_marker ?? null
+    });
+
+    if (decision.action === "idle") {
+      recordEvent("block_autonomy_idle", {
+        reason: decision.reason,
+        distance_since_marker: decision.distance_since_marker ?? null
+      });
+      return { success: false, action: "idle", reason: decision.reason };
+    }
+
+    busy = true;
+    try {
+      const result = decision.action === "break"
+        ? await executeBreak(decision)
+        : await executePlace(decision);
+
+      if (result.success) actionsCompleted += 1;
+      recordEvent("block_autonomy_action_finished", {
+        ...result,
+        actions_completed: actionsCompleted,
+        max_actions: maxActions
+      });
+      return result;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function cancelCurrentDig(reason = "cancelled") {
+    if (!digging || typeof bot.stopDigging !== "function") return false;
+    currentDigReason = String(reason);
+    try {
+      bot.stopDigging();
+      recordEvent("block_break_cancel_requested", { reason: currentDigReason });
+      return true;
+    } catch (error) {
+      recordEvent("block_break_cancel_failed", {
+        reason: currentDigReason,
+        message: error && error.message ? error.message : String(error)
+      });
+      return false;
+    }
+  }
+
+  return {
+    runCycle,
+    chooseDecision,
+    isBusy: () => busy,
+    isDigging: () => digging,
+    cancelCurrentDig,
+    get catalog() {
+      return catalog;
+    },
+    get actionsCompleted() {
+      return actionsCompleted;
+    },
+    get maxActions() {
+      return maxActions;
+    }
+  };
+}
+
+module.exports = {
+  WOOD_TYPES,
+  WOOD_COMPONENT_SUFFIXES,
+  BAMBOO_BLOCKS,
+  STONE_BLOCKS,
+  TERRAIN_BLOCKS,
+  GROUND_COVER_BLOCKS,
+  COMMON_MISC_BLOCKS,
+  PROTECTED_BLOCKS,
+  DEFAULT_MAX_ACTIONS,
+  DEFAULT_SEARCH_DISTANCE,
+  DEFAULT_MARKER_TRAVEL_DISTANCE,
+  buildCommonBlockCatalog,
+  inventoryItems,
+  countItems,
+  isWoodStockItem,
+  isStoneStockItem,
+  isTerrainStockItem,
+  isPlayerSupportBlock,
+  findCompatibleTool,
+  isSafeCommonBlock,
+  findNearbyBlocks,
+  chooseAutonomousBreakTarget,
+  findMarkerItem,
+  findSafeMarkerPlacement,
+  createBlockAutonomy
+};
