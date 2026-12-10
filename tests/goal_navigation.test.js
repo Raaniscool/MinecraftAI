@@ -88,6 +88,7 @@ test("starts with a nearby A* destination and conservative movement settings", (
   assert.equal(movements.allow1by1towers, false);
   assert.equal(movements.allowParkour, false);
   assert.equal(movements.allowSprinting, false);
+  assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.maxDropDown, 1);
   assert.deepEqual(movements.scafoldingBlocks, []);
   assert.deepEqual([...movements.entitiesToAvoid].sort(), ["skeleton", "zombie"]);
