@@ -135,6 +135,15 @@ async function runBlockBreakTrial(trigger = "configured_task") {
     if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
       try {
         navigator.start("block_task_finished");
+        const currentThreat = lastObservation && lastObservation.navigation
+          ? lastObservation.navigation.nearest_hostile
+          : null;
+        if (
+          currentThreat &&
+          Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE
+        ) {
+          navigator.suspendForThreat(currentThreat);
+        }
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after block interaction:", error.message);
       }
@@ -365,7 +374,11 @@ function observe() {
   if (navigator) {
     const threat = observation.navigation.nearest_hostile;
     if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-      navigator.suspendForThreat(threat);
+      if (worldActionBusy && blockInteraction && blockInteraction.isBusy()) {
+        blockInteraction.cancelCurrentDig("hostile_nearby");
+      } else {
+        navigator.suspendForThreat(threat);
+      }
     } else if (navigator.isSuspended()) {
       if (actionTimer) clearTimeout(actionTimer);
       actionTimer = null;
