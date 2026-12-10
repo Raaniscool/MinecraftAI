@@ -160,7 +160,7 @@ function createGoalNavigator(bot, options = {}) {
         suspended = false;
         activeGoal = null;
         activeTarget = null;
-        bot.pathfinder.stop();
+        bot.pathfinder.setGoal(null);
         recordEvent("navigation_goal_failed", {
           reason: "no_path",
           target: failedTarget
@@ -187,7 +187,7 @@ function createGoalNavigator(bot, options = {}) {
       throw new Error("The Mineflayer pathfinder is not ready to start.");
     }
 
-    if (enabled) bot.pathfinder.stop();
+    if (enabled) bot.pathfinder.setGoal(null);
     configureMovements();
     bindEvents();
     enabled = true;
@@ -202,7 +202,9 @@ function createGoalNavigator(bot, options = {}) {
     activeGoal = null;
     activeTarget = null;
 
-    if (bot && bot.pathfinder && typeof bot.pathfinder.stop === "function") {
+    if (bot && bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
+      bot.pathfinder.setGoal(null);
+    } else if (bot && bot.pathfinder && typeof bot.pathfinder.stop === "function") {
       bot.pathfinder.stop();
     }
 
@@ -215,7 +217,7 @@ function createGoalNavigator(bot, options = {}) {
     if (!enabled || !activeGoal || suspended) return false;
 
     suspended = true;
-    bot.pathfinder.stop();
+    bot.pathfinder.setGoal(null);
     recordEvent("navigation_suspended", {
       reason: "nearby_hostile",
       hostile_name: threat && threat.name ? threat.name : "unknown",
