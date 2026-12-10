@@ -2,7 +2,11 @@
 
 const mineflayer = require("mineflayer");
 const { createMemoryBridge } = require("./memory_bridge");
+const { pathfinder } = require("mineflayer-pathfinder");
+const { createGoalNavigator } = require("./goal_navigation");
 const {
+  HOSTILE_ENTITY_NAMES,
+  HOSTILE_EVADE_DISTANCE,
   isHostileEntity,
   scanNavigation,
   selectSafetyOverride
@@ -47,6 +51,7 @@ let previousNearbyEntityIds = new Set();
 let observationTimer = null;
 let actionTimer = null;
 let lastObservation = null;
+let navigator = null;
 let shuttingDown = false;
 
 function recordEvent(eventType, details = {}) {
@@ -107,6 +112,21 @@ function applyAction(action, policy, observationSequence) {
   const rawDuration = Number(action.duration_ticks);
   if (!Number.isFinite(rawDuration)) {
     console.warn("[BODY] Rejected action with invalid duration.");
+    return;
+  }
+
+  if (navigator && navigator.isControlling()) {
+    recordEvent("control_override", {
+      controller: "goal_pathfinder",
+      policy_action: action.name,
+      reason: "goal_navigation",
+      target: navigator.target
+    });
+    console.log(
+      "[MINEBRAIN PLANNER] A* navigation controls movement; policy action",
+      action.name,
+      "was recorded but not executed."
+    );
     return;
   }
 
@@ -276,6 +296,19 @@ function observe() {
   if (!observation) return;
 
   lastObservation = observation;
+
+  if (navigator) {
+    const threat = observation.navigation.nearest_hostile;
+    if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+      navigator.suspendForThreat(threat);
+    } else if (navigator.isSuspended()) {
+      if (actionTimer) clearTimeout(actionTimer);
+      actionTimer = null;
+      clearControls();
+      navigator.resumeAfterThreat();
+    }
+  }
+
   console.log("\n[MINEBRAIN OBSERVATION]");
   console.log(JSON.stringify(observation, null, 2));
 
@@ -310,6 +343,7 @@ function startBody() {
     auth: "offline",
     version: "1.21.11"
   });
+  bot.loadPlugin(pathfinder);
 
   bot.once("login", () => {
     console.log("[MINEBRAIN] Logged in.");
@@ -317,7 +351,15 @@ function startBody() {
   });
 
   bot.once("spawn", () => {
-    console.log("[MINEBRAIN] Spawned. Neural control and navigation safety enabled.");
+    console.log("[MINEBRAIN] Spawned. Neural policy, A* goal navigation, and safety enabled.");
+
+    if (!navigator) {
+      navigator = createGoalNavigator(bot, {
+        recordEvent,
+        hostileEntityNames: [...HOSTILE_ENTITY_NAMES]
+      });
+    }
+    navigator.start("spawn");
 
     previousHealth = Number.isFinite(bot.health) ? bot.health : null;
     previousFood = Number.isFinite(bot.food) ? bot.food : null;
@@ -378,12 +420,25 @@ function startBody() {
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
+    if (navigator) navigator.stop("death");
     recordEvent("death");
   });
 
   bot.on("respawn", () => {
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
+
+    if (navigator) {
+      setTimeout(() => {
+        if (!shuttingDown && bot && bot.entity) {
+          try {
+            navigator.start("respawn");
+          } catch (error) {
+            console.warn("[MINEBRAIN PLANNER] Could not restart after respawn:", error.message);
+          }
+        }
+      }, 500);
+    }
   });
 
   bot.on("kicked", reason => {
@@ -403,6 +458,7 @@ function startBody() {
 
     observationTimer = null;
     actionTimer = null;
+    if (navigator) navigator.stop("adapter_disconnected");
     recordEvent("adapter_disconnected");
     memory.close();
   });
@@ -420,6 +476,8 @@ process.once("SIGINT", () => {
   observationTimer = null;
   actionTimer = null;
   clearControls();
+
+  if (navigator) navigator.stop("shutdown");
 
   if (bot && typeof bot.quit === "function") {
     bot.quit("MINEBRAIN local shutdown");
