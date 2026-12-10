@@ -1,4 +1,4 @@
-"""Brain agent with a preserved random baseline and a separate PPO-trained policy."""
+"""Neural policy with preserved checkpoint lineage and interaction parameters."""
 from __future__ import annotations
 
 import math
@@ -9,18 +9,31 @@ from typing import Any
 import torch
 from torch.distributions import Categorical
 
+from .actions import ACTION_NAMES, ACTION_PARAMETER_HEADS, build_action_masks
 from .encoder import (
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
     encode_observation,
 )
-from .model import ACTION_NAMES, ActorCritic
+from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 2
+MODEL_VERSION = 3
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v2.pt"
-DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v2.pt"
+DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v3.pt"
+DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v3.pt"
+
+
+def _masked_distribution(
+    logits: torch.Tensor,
+    mask: list[bool],
+    temperature: float,
+) -> Categorical:
+    mask_tensor = torch.tensor(mask, dtype=torch.bool, device=logits.device)
+    if mask_tensor.numel() != logits.numel() or not bool(mask_tensor.any().item()):
+        raise ValueError("A policy distribution has no available choices.")
+    masked_logits = logits.masked_fill(~mask_tensor, -1e9)
+    return Categorical(logits=masked_logits / temperature)
 
 
 class BrainAgent:
@@ -94,6 +107,16 @@ class BrainAgent:
             raise RuntimeError(f"{label} is missing model weights.")
         return checkpoint
 
+    def _checkpoint_payload(self, trained: bool) -> dict[str, Any]:
+        return {
+            "model_version": MODEL_VERSION,
+            "observation_size": OBSERVATION_SIZE,
+            "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
+            "action_names": ACTION_NAMES,
+            "trained": trained,
+            "model_state_dict": self.model.state_dict(),
+        }
+
     def _load_or_create_baseline(self) -> str:
         if self.checkpoint_path.exists():
             checkpoint = torch.load(
@@ -104,17 +127,7 @@ class BrainAgent:
             return "loaded_untrained_baseline"
 
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "model_version": MODEL_VERSION,
-                "observation_size": OBSERVATION_SIZE,
-                "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
-                "action_names": ACTION_NAMES,
-                "trained": False,
-                "model_state_dict": self.model.state_dict(),
-            },
-            self.checkpoint_path,
-        )
+        torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
         return "created_untrained"
 
     def _load_frozen_evaluation_checkpoint(self) -> str:
@@ -160,21 +173,39 @@ class BrainAgent:
         features = torch.tensor(
             encode_observation(observation), dtype=torch.float32
         ).unsqueeze(0)
-
-        logits, value = self.model(features)
-        distribution = Categorical(logits=logits.squeeze(0) / self.temperature)
-        action_tensor = distribution.sample()
-        action_index = int(action_tensor.item())
-        log_probability = float(distribution.log_prob(action_tensor).item())
-        probabilities = torch.softmax(
-            logits.squeeze(0) / self.temperature, dim=-1
+        action_logits, value, parameter_logits = self.model.forward_with_parameters(
+            features
         )
 
+        masks = build_action_masks(observation)
+        action_distribution = _masked_distribution(
+            action_logits.squeeze(0), masks["action"], self.temperature
+        )
+        action_tensor = action_distribution.sample()
+        action_index = int(action_tensor.item())
+        log_probability = action_distribution.log_prob(action_tensor)
+        probabilities = action_distribution.probs
+        action_name = ACTION_NAMES[action_index]
+        action_parameters: dict[str, int] = {}
+
+        for head_name in ACTION_PARAMETER_HEADS.get(action_name, ()):
+            parameter_distribution = _masked_distribution(
+                parameter_logits[head_name].squeeze(0),
+                masks[head_name],
+                self.temperature,
+            )
+            parameter_tensor = parameter_distribution.sample()
+            action_parameters[head_name] = int(parameter_tensor.item())
+            log_probability = log_probability + parameter_distribution.log_prob(
+                parameter_tensor
+            )
+
         return {
-            "action_name": ACTION_NAMES[action_index],
+            "action_name": action_name,
             "action_index": action_index,
-            "duration_ticks": 8,
-            "log_probability": log_probability,
+            "action_parameters": action_parameters,
+            "duration_ticks": 8 if action_index < 9 else 1,
+            "log_probability": float(log_probability.item()),
             "value_estimate": float(value.item()),
             "probabilities": [float(item) for item in probabilities.tolist()],
         }
@@ -208,14 +239,7 @@ class BrainAgent:
         temporary_path = self.trained_checkpoint_path.with_name(
             self.trained_checkpoint_path.name + ".tmp"
         )
-        checkpoint = {
-            "model_version": MODEL_VERSION,
-            "observation_size": OBSERVATION_SIZE,
-            "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
-            "action_names": ACTION_NAMES,
-            "trained": True,
-            "model_state_dict": self.model.state_dict(),
-            "training_state": self.trainer.state_dict(),
-        }
+        checkpoint = self._checkpoint_payload(trained=True)
+        checkpoint["training_state"] = self.trainer.state_dict()
         torch.save(checkpoint, temporary_path)
         os.replace(temporary_path, self.trained_checkpoint_path)
