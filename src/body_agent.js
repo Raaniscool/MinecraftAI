@@ -443,9 +443,8 @@ async function runInteractionAction(action, policy, observationSequence) {
     }
   });
 
-  const interactionRequest = toInteractabilityRequest(action);
-
   try {
+    const interactionRequest = toInteractabilityRequest(action);
     const result = await interactability.execute(interactionRequest);
     recordEvent("interaction_action_finished", {
       action_name: action.name,
