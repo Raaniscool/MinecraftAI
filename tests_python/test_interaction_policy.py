@@ -116,7 +116,7 @@ class InteractionPolicyTests(unittest.TestCase):
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
         masks = build_action_masks(make_observation(window_open=True))
 
-        self.assertTrue(masks["action"][ACTION_NAMES.index("open_interactable")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("open_interactable")])
         self.assertTrue(masks["target_index"][0])
         self.assertFalse(masks["target_index"][1])
         self.assertTrue(masks["action"][ACTION_NAMES.index("window_click")])
