@@ -136,7 +136,7 @@ See [docs/GOAL_BASED_NAVIGATION.md](docs/GOAL_BASED_NAVIGATION.md) for the waypo
 - Added optional route-marker placement when the agent has traveled far enough and has a surplus stack of common building blocks.
 - Added protected utility-block exclusions, support-block protection, tool compatibility checks, hostile interruption for active digging, and world-state verification for both breaking and placement.
 - Automatic selection intentionally does not dismantle structural components such as buttons, doors, trapdoors, pressure plates, signs, stairs, fences, or slabs without a future goal-specific intent. The catalog knows these blocks, but the initial selector focuses on resource gathering.
-- Inventory pickup, crafting, and learned target selection remain future milestones. The selector is a hand-authored rule set, not a learned policy.
+- A verified break now triggers one bounded approach attempt toward a nearby dropped-item entity; the pickup result is checked using Mineflayer's collection event and inventory changes. Long-range item collection and learned target selection remain future milestones. The selector is a hand-authored rule set, not a learned policy.
 
 See [docs/AUTONOMOUS_BLOCK_ACTIONS.md](docs/AUTONOMOUS_BLOCK_ACTIONS.md) for enablement, behavior, limits, events, and acceptance tests.
 
