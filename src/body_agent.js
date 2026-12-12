@@ -1,9 +1,18 @@
 "use strict";
 
 const mineflayer = require("mineflayer");
+const readline = require("node:readline");
+const { parseUserInstruction, COMMAND_HELP } = require("./command_interface");
 const { createMemoryBridge } = require("./memory_bridge");
 const { createBlockInteraction } = require("./block_interaction");
-const { createBlockAutonomy } = require("./block_autonomy");
+const {
+  createBlockAutonomy,
+  countItems,
+  inventoryItems,
+  isWoodStockItem,
+  isStoneStockItem,
+  isTerrainStockItem
+} = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
@@ -111,6 +120,13 @@ let blockAutonomyTimer = null;
 let worldActionBusy = false;
 let shuttingDown = false;
 let lastCuriosityQuestionId = null;
+let userPaused = false;
+let activeUserCommand = null;
+let commandInterface = null;
+let commandTimer = null;
+let survivalTimer = null;
+let lastSurvivalWarningAt = 0;
+let lastSurvivalEatAt = 0;
 
 function recordEvent(eventType, details = {}) {
   const event = {
@@ -173,7 +189,7 @@ function clearCuriosityTimers() {
 }
 
 function runCuriosityObservation(trigger = "scheduled") {
-  if (!curiosity || !bot || !bot.entity || shuttingDown) return;
+  if (!curiosity || !bot || !bot.entity || shuttingDown || userPaused) return;
   try {
     const result = curiosity.observe();
     if (result) {
@@ -238,6 +254,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     !bot.entity ||
     !craftingAutonomy ||
     worldActionBusy ||
+    userPaused ||
     shuttingDown ||
     (Number.isFinite(bot.health) && bot.health <= 0)
   ) {
@@ -313,7 +330,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
 }
 async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = null) {
   if (
-    !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown ||
+    !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown || userPaused ||
     (Number.isFinite(bot.health) && bot.health <= 0)
   ) return { success: false, action: "idle", reason: "gathering_unavailable" };
   if (interactability && interactability.observe().window.is_open) {
@@ -717,7 +734,7 @@ async function runEntityInteraction(entityIndex, observationSequence) {
   }
 }
 
-async function runEatFoodAction(observationSequence) {
+async function runEatFoodAction(observationSequence, trigger = "neural_policy") {
   if (!bot || !bot.entity || !bot.inventory || worldActionBusy || shuttingDown) {
     return { success: false, reason: "eating_unavailable" };
   }
@@ -754,6 +771,7 @@ async function runEatFoodAction(observationSequence) {
   recordEvent("eating_started", {
     item_name: itemName,
     hunger_before: previousFood,
+    trigger,
     observation_sequence: observationSequence
   });
   try {
@@ -802,7 +820,7 @@ async function runEatFoodAction(observationSequence) {
 
 async function runCuriosityExperiment(observationSequence, trigger = "neural_policy") {
   if (
-    !curiosity || !bot || !bot.entity || worldActionBusy ||
+    !curiosity || !bot || !bot.entity || worldActionBusy || userPaused ||
     curiosityExperimentBusy || shuttingDown
   ) {
     return { success: false, reason: "curiosity_unavailable" };
@@ -929,14 +947,30 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
   Promise.resolve()
     .then(operation)
     .then(result => {
+      const success = Boolean(result && result.success);
+      const reason = result && result.reason ? result.reason : null;
+      recordEvent("neural_action_outcome", {
+        source: "neural_policy",
+        action_name: actionName,
+        success,
+        reason,
+        observation_sequence: observationSequence
+      });
       recordEvent("action_applied", {
         action_name: actionName,
-        success: Boolean(result && result.success),
-        reason: result && result.reason ? result.reason : null,
+        success,
+        reason,
         observation_sequence: observationSequence
       });
     })
     .catch(error => {
+      recordEvent("neural_action_outcome", {
+        source: "neural_policy",
+        action_name: actionName,
+        success: false,
+        reason: "action_failed",
+        observation_sequence: observationSequence
+      });
       recordEvent("action_failed", {
         action_name: actionName,
         observation_sequence: observationSequence,
@@ -958,8 +992,21 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
 
+  if (userPaused) {
+    recordEvent("control_override", {
+      controller: "user_pause",
+      policy_action: action.name,
+      reason: "user_paused"
+    });
+    return;
+  }
+
   if (INTERACTION_ACTION_SET.has(action.name)) {
-    void runInteractionAction(action, policy, observationSequence);
+    dispatchWorldAction(
+      action.name,
+      observationSequence,
+      () => runInteractionAction(action, policy, observationSequence)
+    );
     return;
   }
 
@@ -1299,6 +1346,288 @@ function observe() {
   memory.send("observation", observation);
 }
 
+
+function userCommandResourceCount(category) {
+  const items = inventoryItems(bot);
+  if (category === "wood") return countItems(items, name => isWoodStockItem(name));
+  if (category === "stone") return countItems(items, name => isStoneStockItem(name));
+  if (category === "terrain") return countItems(items, name => isTerrainStockItem(name));
+  return 0;
+}
+
+function findNearestUserCommandResource(category) {
+  if (
+    !bot || !bot.entity || !bot.entity.position ||
+    !blockAutonomy || typeof bot.findBlocks !== "function" ||
+    typeof bot.blockAt !== "function"
+  ) return null;
+
+  const catalogCategory = category === "wood"
+    ? "wood_raw"
+    : category === "stone"
+      ? "stone_raw"
+      : "terrain";
+  const allowedNames = new Set(
+    [...blockAutonomy.catalog.entries()]
+      .filter(([, definition]) => definition && definition.category === catalogCategory)
+      .map(([name]) => name)
+  );
+  if (allowedNames.size === 0) return null;
+
+  let positions = [];
+  try {
+    positions = bot.findBlocks({
+      matching: block => Boolean(block && allowedNames.has(block.name)),
+      maxDistance: 32,
+      count: 64
+    });
+  } catch (error) {
+    recordEvent("user_command_resource_scan_failed", {
+      category,
+      message: error && error.message ? error.message : String(error)
+    });
+    return null;
+  }
+
+  return (Array.isArray(positions) ? positions : [])
+    .map(position => {
+      const block = bot.blockAt(position);
+      if (!block || !allowedNames.has(block.name) || block.diggable === false) return null;
+      if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return null;
+      const definition = blockAutonomy.catalog.get(block.name);
+      if (!definition || definition.structural) return null;
+      const distance = block.position.distanceTo(bot.entity.position);
+      return { block, distance };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.distance - b.distance)[0] || null;
+}
+
+async function runManualGatherStep() {
+  const command = activeUserCommand;
+  if (
+    !command || command.type !== "gather" || userPaused ||
+    !bot || !bot.entity || worldActionBusy || shuttingDown
+  ) return;
+
+  const currentCount = userCommandResourceCount(command.category);
+  if (currentCount >= command.requestedCount) {
+    recordEvent("user_command_completed", {
+      command: "gather",
+      category: command.category,
+      requested_count: command.requestedCount,
+      inventory_count: currentCount
+    });
+    console.log("[MINEBRAIN COMMAND] Gather goal complete:", command.category, currentCount);
+    activeUserCommand = null;
+    if (navigator) {
+      try { navigator.start("user_gather_complete"); } catch {}
+    }
+    return;
+  }
+
+  const nearest = findNearestUserCommandResource(command.category);
+  if (!nearest) {
+    if (navigator && !navigator.isControlling()) {
+      try { navigator.start("user_gather_search"); } catch {}
+    }
+    return;
+  }
+
+  const { block, distance } = nearest;
+  if (distance > 6) {
+    const currentTarget = navigator && navigator.target;
+    const isSameTarget = currentTarget &&
+      Math.abs(Number(currentTarget.x) - Number(block.position.x)) <= 2 &&
+      Math.abs(Number(currentTarget.z) - Number(block.position.z)) <= 2;
+    if (!isSameTarget && navigator) {
+      navigator.goTo(block.position, "user_gather_resource");
+      recordEvent("user_command_navigation", {
+        category: command.category,
+        block_name: block.name,
+        distance: Number(distance.toFixed(2))
+      });
+    }
+    return;
+  }
+
+  const decision = blockAutonomy.chooseDecisionForBlockName(block.name);
+  if (!decision || decision.action !== "break") {
+    recordEvent("user_command_resource_unavailable", {
+      category: command.category,
+      block_name: block.name,
+      reason: decision && decision.reason ? decision.reason : "resource_not_gatherable"
+    });
+    return;
+  }
+
+  console.log("[MINEBRAIN COMMAND] Gathering", block.name, "|", currentCount,
+    "/", command.requestedCount);
+  await runAutonomousBlockCycle("user_command", decision);
+}
+
+function startCommandTimer() {
+  if (commandTimer || shuttingDown) return;
+  commandTimer = setInterval(() => {
+    void runManualGatherStep().catch(error => {
+      recordEvent("user_command_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    });
+  }, 2500);
+}
+
+function showCommandStatus() {
+  if (!bot || !bot.entity) {
+    console.log("[MINEBRAIN STATUS] Bot is not spawned yet.");
+    return;
+  }
+  const inventory = inventoryItems(bot);
+  const itemCount = inventory.reduce((sum, item) =>
+    sum + Math.max(0, Number(item && item.count) || 0), 0);
+  console.log("[MINEBRAIN STATUS]", {
+    health: bot.health,
+    hunger: bot.food,
+    position: {
+      x: Number(bot.entity.position.x.toFixed(1)),
+      y: Number(bot.entity.position.y.toFixed(1)),
+      z: Number(bot.entity.position.z.toFixed(1))
+    },
+    inventory_stacks: inventory.length,
+    inventory_items: itemCount,
+    offhand: bot.inventory && bot.inventory.slots[45]
+      ? bot.inventory.slots[45].name
+      : null,
+    paused: userPaused,
+    current_command: activeUserCommand
+  });
+}
+
+function handleUserInstruction(input) {
+  const command = parseUserInstruction(input);
+  if (!command.ok) {
+    console.log("[MINEBRAIN COMMAND] I don't recognize that command. Type help.");
+    recordEvent("user_command_rejected", {
+      input: String(input || "").slice(0, 160),
+      reason: command.reason
+    });
+    return;
+  }
+
+  if (command.type === "help") {
+    console.log(COMMAND_HELP);
+    return;
+  }
+  if (command.type === "status") {
+    showCommandStatus();
+    return;
+  }
+  if (!bot || !bot.entity) {
+    console.log("[MINEBRAIN COMMAND] Wait until MINEBRAIN has spawned.");
+    return;
+  }
+
+  if (command.type === "stop") {
+    userPaused = true;
+    activeUserCommand = null;
+    if (navigator) navigator.stop("user_command_stop");
+    clearControls();
+    recordEvent("user_command_paused");
+    console.log("[MINEBRAIN COMMAND] Paused. Type resume to continue.");
+    return;
+  }
+
+  userPaused = false;
+  recordEvent("user_command_received", { command });
+
+  if (command.type === "resume" || command.type === "explore") {
+    activeUserCommand = null;
+    try {
+      navigator.start(command.type === "resume" ? "user_resume" : "user_explore");
+      console.log("[MINEBRAIN COMMAND] Exploration resumed.");
+    } catch (error) {
+      console.warn("[MINEBRAIN COMMAND] Could not resume navigation:", error.message);
+    }
+    return;
+  }
+
+  if (command.type === "gather") {
+    activeUserCommand = command;
+    if (navigator) navigator.stop("user_gather_command");
+    console.log("[MINEBRAIN COMMAND] Gathering", command.category,
+      "until inventory reaches", command.requestedCount, "items.");
+    void runManualGatherStep();
+    return;
+  }
+
+  activeUserCommand = null;
+  if (command.type === "craft") {
+    void runCraftingCycle("user_command");
+  } else if (command.type === "eat") {
+    void runEatFoodAction(null, "user_command");
+  } else if (command.type === "investigate") {
+    void runCuriosityExperiment(null, "user_command");
+  }
+}
+
+function startCommandInterface() {
+  if (commandInterface || !process.stdin || process.stdin.isTTY !== true) return;
+  commandInterface = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: true
+  });
+  console.log("\n[MINEBRAIN] Live command console ready. Type help for commands.");
+  commandInterface.setPrompt("MINEBRAIN> ");
+  commandInterface.prompt();
+  commandInterface.on("line", line => {
+    try {
+      handleUserInstruction(line);
+    } catch (error) {
+      console.error("[MINEBRAIN COMMAND] Command failed:", error.message);
+      recordEvent("user_command_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    commandInterface.prompt();
+  });
+}
+
+function startSurvivalSupervisor() {
+  if (survivalTimer || shuttingDown) return;
+  survivalTimer = setInterval(() => {
+    if (
+      !bot || !bot.entity || worldActionBusy ||
+      !Number.isFinite(Number(bot.food)) || Number(bot.food) > 8 ||
+      Date.now() - lastSurvivalEatAt < 4000
+    ) return;
+
+    const availableFood = inventoryItems(bot).some(item =>
+      item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0
+    );
+    if (!availableFood) {
+      if (Date.now() - lastSurvivalWarningAt >= 30000) {
+        lastSurvivalWarningAt = Date.now();
+        recordEvent("survival_food_unavailable", {
+          hunger: Number(bot.food),
+          reason: "no_known_food_in_inventory"
+        });
+      }
+      return;
+    }
+
+    lastSurvivalEatAt = Date.now();
+    void runEatFoodAction(null, "survival_supervisor").then(result => {
+      if (result && result.success) {
+        recordEvent("survival_eating_completed", {
+          item_name: result.item_name,
+          hunger_after: result.hunger_after
+        });
+      }
+    });
+  }, 4000);
+}
+
 function startBody() {
   memory.setActionHandler(applyAction);
 
@@ -1325,7 +1654,7 @@ function startBody() {
     if (!blockAutonomy) {
       blockAutonomy = createBlockAutonomy(bot, {
         recordEvent,
-        maxActions: 6,
+        maxActions: 12,
         searchDistance: 6,
         minimumResourceCount: 8,
         markerTravelDistance: 24,
@@ -1373,6 +1702,9 @@ function startBody() {
     });
 
     observe();
+    startCommandInterface();
+    startCommandTimer();
+    startSurvivalSupervisor();
 
     if (BLOCK_AUTONOMY_MODE === "blocks" || CURIOSITY_ENABLED) {
       startBlockAutonomyLoop("spawn");
@@ -1434,6 +1766,9 @@ function startBody() {
   bot.on("death", () => {
     clearBlockAutonomyTimers();
     clearCuriosityTimers();
+    if (survivalTimer) clearInterval(survivalTimer);
+    survivalTimer = null;
+    if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
     if (blockTaskTimer) clearTimeout(blockTaskTimer);
     blockTaskTimer = null;
@@ -1456,6 +1791,10 @@ function startBody() {
             navigator.start("respawn");
             startBlockAutonomyLoop("respawn");
             startCuriositySystems("respawn");
+            startSurvivalSupervisor();
+            if (!userPaused && activeUserCommand && activeUserCommand.type === "gather") {
+              void runManualGatherStep();
+            }
           } catch (error) {
             console.warn("[MINEBRAIN PLANNER] Could not restart after respawn:", error.message);
           }
@@ -1478,6 +1817,11 @@ function startBody() {
 
     clearBlockAutonomyTimers();
     clearCuriosityTimers();
+    if (survivalTimer) clearInterval(survivalTimer);
+    survivalTimer = null;
+    if (commandTimer) clearInterval(commandTimer);
+    commandTimer = null;
+    if (commandInterface) commandInterface.close();
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("adapter_disconnected");
     if (blockTaskTimer) clearTimeout(blockTaskTimer);
     blockTaskTimer = null;
@@ -1502,6 +1846,11 @@ process.once("SIGINT", () => {
 
   clearBlockAutonomyTimers();
   clearCuriosityTimers();
+  if (survivalTimer) clearInterval(survivalTimer);
+  survivalTimer = null;
+  if (commandTimer) clearInterval(commandTimer);
+  commandTimer = null;
+  if (commandInterface) commandInterface.close();
   if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("shutdown");
   if (blockTaskTimer) clearTimeout(blockTaskTimer);
   blockTaskTimer = null;
