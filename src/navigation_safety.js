@@ -58,6 +58,7 @@ const HOSTILE_CRITICAL_HEALTH = 8;
 const HOSTILE_GROUP_DISTANCE = 5;
 const HOSTILE_GROUP_SIZE = 2;
 const LOW_HEALTH_GROUP_THRESHOLD = 12;
+const HOSTILE_CONTACT_DISTANCE = 1.5;
 
 function targetMatchesEntity(target, entity) {
   if (!target || !entity) return false;
@@ -145,6 +146,23 @@ function shouldEvadeThreat(observation, threat) {
     health <= LOW_HEALTH_GROUP_THRESHOLD &&
     distance <= HOSTILE_GROUP_DISTANCE
   );
+}
+
+function shouldEmergencyRetreat(observation, threat) {
+  if (!threat) return false;
+  const distance = Number(threat.distance);
+  if (!Number.isFinite(distance) || distance < 0) return false;
+  if (distance <= HOSTILE_CONTACT_DISTANCE) return true;
+
+  const health = Number(observation && observation.health);
+  if (Number.isFinite(health) && health <= HOSTILE_CRITICAL_HEALTH && distance <= HOSTILE_EVADE_DISTANCE) {
+    return true;
+  }
+
+  const hostileCount = Number(observation && observation.navigation && observation.navigation.hostile_count);
+  return Number.isFinite(hostileCount) && hostileCount >= HOSTILE_GROUP_SIZE &&
+    Number.isFinite(health) && health <= LOW_HEALTH_GROUP_THRESHOLD &&
+    distance <= HOSTILE_GROUP_DISTANCE;
 }
 
 function blockKind(block) {
@@ -292,10 +310,13 @@ function hostileOverride(observation, paths, threat) {
     .sort((a, b) => b.score - a.score);
 
   if (choices.length === 0) {
+    // Do not silently turn an emergency into an idle action. A short vertical
+    // jump is a bounded recovery probe; the next observation must reassess it.
     return {
-      kind: "stop",
-      action_name: "idle",
-      reason: "hostile_no_safe_route",
+      kind: "recovery",
+      action_name: "jump",
+      duration_ticks: 6,
+      reason: "hostile_no_safe_route_jump_probe",
       hostile_name: threat.name,
       hostile_distance: threat.distance
     };
@@ -325,7 +346,13 @@ function selectSafetyOverride(actionName, observation) {
   const threat = observation.navigation.nearest_hostile;
   const yaw = Number(observation.orientation && observation.orientation.yaw) || 0;
 
-  if (shouldEvadeThreat(observation, threat)) {
+  const combatEngaged = Boolean(
+    observation.combat &&
+    observation.combat.active === true &&
+    observation.combat.phase === "engaging"
+  );
+  if (shouldEmergencyRetreat(observation, threat) ||
+      (shouldEvadeThreat(observation, threat) && !combatEngaged)) {
     return hostileOverride(observation, paths, threat);
   }
 
@@ -396,5 +423,6 @@ module.exports = {
   isHostileEntity,
   scanNavigation,
   selectSafetyOverride,
-  shouldEvadeThreat
+  shouldEvadeThreat,
+  shouldEmergencyRetreat
 };
