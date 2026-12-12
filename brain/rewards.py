@@ -31,7 +31,6 @@ class ExplorationReward:
         "eat_food": 0.25,
         "investigate": 0.30,
         "interact_entity": 0.20,
-        "attack_hostile": 0.10,
         "activate_block": 0.15,
         "open_interactable": 0.15,
         "window_click": 0.08,
