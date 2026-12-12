@@ -253,3 +253,19 @@ test("uses a jump probe when a hostile is directly on the observed position", ()
   assert.equal(override.action_name, "jump");
   assert.equal(override.reason, "hostile_contact_jump_probe");
 });
+
+test("reacts to nearby group pressure until the policy commits to combat", () => {
+  const state = observation({ health: 20 });
+  state.navigation.hostile_count = 2;
+  state.navigation.nearest_hostile = {
+    name: "zombie",
+    distance: 4,
+    position: { x: 0, y: 64, z: 4 }
+  };
+
+  const retreat = selectSafetyOverride("idle", state);
+  assert.equal(retreat.kind, "evade");
+
+  state.combat = { active: true, phase: "engaging" };
+  assert.equal(selectSafetyOverride("forward", state), null);
+});
