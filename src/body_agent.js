@@ -31,6 +31,7 @@ const {
 } = require("./hostile_combat");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
+const { createMovementAuthority } = require("./movement_authority");
 const {
   NAVIGATION_AVOID_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
@@ -107,6 +108,9 @@ let curiosity = null;
 let craftingAutonomy = null;
 let interactability = null;
 let hostileCombat = null;
+let movementAuthority = null;
+let activeMovementLease = null;
+let combatEngagement = null;
 const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
 let curiosityTimer = null;
@@ -214,23 +218,27 @@ function recordEvent(eventType, details = {}) {
 }
 
 function clearControls() {
-  if (!bot) return;
-
-  try {
-    if (typeof bot.clearControlStates === "function") {
-      bot.clearControlStates();
-      return;
+  if (bot) {
+    try {
+      if (typeof bot.clearControlStates === "function") {
+        bot.clearControlStates();
+      } else {
+        for (const control of CONTROL_NAMES) {
+          try {
+            bot.setControlState(control, false);
+          } catch {
+            // Keep clearing the remaining controls if one control is unavailable.
+          }
+        }
+      }
+    } catch (error) {
+      console.warn("[BODY] clearControlStates failed:", error.message);
     }
-  } catch (error) {
-    console.warn("[BODY] clearControlStates failed:", error.message);
   }
 
-  for (const control of CONTROL_NAMES) {
-    try {
-      bot.setControlState(control, false);
-    } catch {
-      // Keep clearing the remaining controls if one control is unavailable.
-    }
+  if (activeMovementLease && movementAuthority) {
+    movementAuthority.release(activeMovementLease, "controls_cleared");
+    activeMovementLease = null;
   }
 }
 
@@ -700,6 +708,21 @@ async function runHostileDefenseAction(observationSequence) {
 
   try {
     const result = await hostileCombat.attackTarget(threat.entity_id);
+    if (result.success) {
+      combatEngagement = {
+        target_id: threat.entity_id,
+        target_name: threat.name || "unknown",
+        started_at: Date.now(),
+        last_hostile_seen_at: Date.now(),
+        phase: "engaging"
+      };
+      recordEvent("combat_engagement_started", {
+        target_id: threat.entity_id,
+        target_name: threat.name || "unknown",
+        weapon: result.held_item || null,
+        observation_sequence: observationSequence
+      });
+    }
     recordEvent(result.success ? "hostile_defense_completed" : "hostile_defense_rejected", {
       ...result,
       observation_sequence: observationSequence
@@ -1272,6 +1295,25 @@ function applyAction(action, policy, observationSequence) {
   if (actionTimer) clearTimeout(actionTimer);
   clearControls();
 
+  const movementOwner = safetyOverride ? "safety_override" : "neural_policy";
+  const movementLease = movementAuthority
+    ? movementAuthority.acquire(movementOwner, {
+        policy_action: action.name,
+        executed_action: executedActionName,
+        observation_sequence: observationSequence
+      })
+    : null;
+  if (movementAuthority && !movementLease) {
+    recordEvent("movement_action_rejected", {
+      policy_action: action.name,
+      executed_action: executedActionName,
+      active_controller: movementAuthority.snapshot(),
+      reason: "movement_control_not_granted"
+    });
+    return;
+  }
+  activeMovementLease = movementLease;
+
   for (const control of controlList) {
     bot.setControlState(control, true);
   }
@@ -1400,6 +1442,15 @@ function getObservation() {
     },
 
     inventory: createInventorySnapshot(bot),
+    combat: combatEngagement
+      ? {
+          active: true,
+          phase: combatEngagement.phase,
+          target_id: combatEngagement.target_id,
+          target_name: combatEngagement.target_name,
+          started_at: combatEngagement.started_at
+        }
+      : { active: false, phase: "idle" },
     interaction: interactability
       ? interactability.observe()
       : {
@@ -1430,6 +1481,28 @@ function observe() {
   const observation = getObservation();
   if (!observation) return;
 
+  if (combatEngagement) {
+    if (Number(observation.navigation.hostile_count) > 0) {
+      combatEngagement.last_hostile_seen_at = Date.now();
+    } else if (Date.now() - combatEngagement.last_hostile_seen_at >= 3000) {
+      recordEvent("combat_engagement_ended", {
+        target_id: combatEngagement.target_id,
+        target_name: combatEngagement.target_name,
+        reason: "no_hostiles_observed"
+      });
+      combatEngagement = null;
+    }
+  }
+  observation.combat = combatEngagement
+    ? {
+        active: true,
+        phase: combatEngagement.phase,
+        target_id: combatEngagement.target_id,
+        target_name: combatEngagement.target_name,
+        started_at: combatEngagement.started_at
+      }
+    : { active: false, phase: "idle" };
+
   lastObservation = observation;
 
   const inventory = observation.inventory || createInventorySnapshot(bot);
@@ -1454,6 +1527,16 @@ function observe() {
       actionTimer = null;
       clearControls();
       navigator.resumeAfterThreat();
+    }
+
+    if (typeof navigator.checkProgress === "function") {
+      const progress = navigator.checkProgress(Date.now());
+      if (progress && progress.exhausted) {
+        recordEvent("navigation_control_released_to_policy", {
+          reason: "stuck_recovery_exhausted",
+          target: navigator.target
+        });
+      }
     }
   }
 
@@ -2018,11 +2101,29 @@ function startBody() {
     }
     lastInventorySignature = null;
 
+    if (!movementAuthority) {
+      movementAuthority = createMovementAuthority({ recordEvent });
+    }
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
         hostileEntityNames: [...NAVIGATION_AVOID_ENTITY_NAMES],
-        goalProvider: CURIOSITY_ENABLED ? curiosity.chooseGoal : null
+        goalProvider: CURIOSITY_ENABLED ? curiosity.chooseGoal : null,
+        onControlChange(change) {
+          if (!movementAuthority || !change) return;
+          if (change.active) {
+            const lease = movementAuthority.acquire("pathfinder", {
+              reason: change.reason || "navigation_active"
+            });
+            if (lease && activeMovementLease) {
+              if (actionTimer) clearTimeout(actionTimer);
+              actionTimer = null;
+              clearControls();
+            }
+          } else {
+            movementAuthority.release("pathfinder", change.reason || "navigation_inactive");
+          }
+        }
       });
     }
     try {
