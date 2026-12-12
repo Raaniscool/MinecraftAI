@@ -192,10 +192,11 @@ function createGoalNavigator(bot, options = {}) {
     enabled = true;
     captureProgressBaseline();
 
-    // Preserve a hostile suspension if it occurs during deferred waypoint handoff.
+    // Claim movement before activating the pathfinder so existing controls are
+    // cleared before A* starts issuing its own movement inputs.
     if (!suspended) {
-      bot.pathfinder.setGoal(activeGoal);
       notifyControl(true, reason);
+      bot.pathfinder.setGoal(activeGoal);
     }
     recordEvent("navigation_goal_set", {
       target: targetDetails(),
@@ -344,9 +345,9 @@ function createGoalNavigator(bot, options = {}) {
     };
     activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
     activeTarget = target;
-    bot.pathfinder.setGoal(activeGoal);
     captureProgressBaseline();
     notifyControl(true, reason);
+    bot.pathfinder.setGoal(activeGoal);
     recordEvent("navigation_goal_set", {
       target: targetDetails(),
       range: goalRadius,
