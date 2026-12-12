@@ -166,6 +166,8 @@ function createCraftingAutonomy(bot, options = {}) {
   let memory = normalizeCraftingMemory(null);
   let actionsThisRun = 0;
   let busy = false;
+  let availabilityCachedAt = 0;
+  let availabilityCache = { available: false, action: "idle", output: null, reason: "not_checked" };
 
   function loadMemory() {
     try {
@@ -321,6 +323,19 @@ function createCraftingAutonomy(bot, options = {}) {
     return { action: "idle", reason: "no_new_or_useful_safe_recipe" };
   }
 
+  function availability() {
+    if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
+    const decision = chooseDecision();
+    availabilityCache = {
+      available: decision.action !== "idle",
+      action: decision.action,
+      output: decision.output || null,
+      reason: decision.reason || null
+    };
+    availabilityCachedAt = Date.now();
+    return { ...availabilityCache };
+  }
+
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) return { success: false, action: "idle", reason: "crafting_busy" };
     const decision = plannedDecision || chooseDecision();
@@ -421,6 +436,7 @@ function createCraftingAutonomy(bot, options = {}) {
       return result;
     } finally {
       busy = false;
+      availabilityCachedAt = 0;
     }
   }
 
@@ -428,6 +444,7 @@ function createCraftingAutonomy(bot, options = {}) {
 
   return {
     chooseDecision,
+    availability,
     runCycle,
     get busy() {
       return busy;
