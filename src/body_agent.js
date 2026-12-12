@@ -130,6 +130,7 @@ let commandTimer = null;
 let survivalTimer = null;
 let lastSurvivalWarningAt = 0;
 let lastSurvivalEatAt = 0;
+let lastFoodSearchEmptyEventAt = 0;
 
 function recordEvent(eventType, details = {}) {
   if (eventType === "navigation_goal_reached" && activeCuriosityProbe && curiosity) {
@@ -1515,10 +1516,16 @@ function findNearestRipeBerryBush() {
     maxDistance: 32,
     maxBlocks: 64
   });
-  if (!result && bot && bot.entity) {
+  if (
+    !result &&
+    bot && bot.entity &&
+    Date.now() - lastFoodSearchEmptyEventAt >= 30000
+  ) {
+    lastFoodSearchEmptyEventAt = Date.now();
     recordEvent("food_search_no_ripe_source", {
       source: "sweet_berry_bush",
-      scan_distance: 32
+      scan_distance: 32,
+      reason: "no_visible_ripe_bush_in_scan"
     });
   }
   return result;
