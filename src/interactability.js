@@ -360,7 +360,7 @@ function createInteractability(bot, options = {}) {
           });
         }
         if (bot.currentWindow) return reject(name, "window_already_open");
-        const block = bot.blockAt(targetPosition);
+        const block = bot.blockAt(toBlockVector(bot, targetPosition));
         const catalog = block && catalogForBlockName(block.name);
         if (!block || !catalog || !catalog.implemented || catalog.operation !== "activate_block") {
           return reject(name, "block_activation_not_supported", {
