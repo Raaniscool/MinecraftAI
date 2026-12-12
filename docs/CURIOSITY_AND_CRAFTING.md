@@ -67,7 +67,7 @@ Mineflayer's recipe lookup is inventory-aware through \`bot.recipesFor\`, and \`
 
 ## Expanded neural controls
 
-The version-4 policy adds bounded actions for:
+The version-5 policy adds bounded actions for:
 
 - Activating visible buttons, levers, doors, trapdoors, fence gates, bells, and note blocks.
 - Interacting with nearby allowlisted peaceful entities. Player entities and recognized hostile mobs are excluded by the body-side validator.
@@ -78,10 +78,10 @@ Container operations and inventory selection/equipment remain available. World a
 
 The body-side controllers validate every operation again at execution time. Block activation checks the current block, visibility, and reach. Entity interaction checks an allowlist, visibility, and reach. Crafting verifies output in inventory; gathering verifies block removal and pickup evidence; eating verifies the hunger change. These controls make operations selectable, but do not imply that the policy has learned when each operation is useful.
 
-Version 4 uses separate checkpoint files:
+Version 5 uses separate checkpoint files:
 
-    checkpoints\\minebrain_actor_critic_v4.pt
-    checkpoints\\minebrain_ppo_v4.pt
+    checkpoints\\minebrain_actor_critic_v5.pt
+    checkpoints\\minebrain_ppo_v5.pt
 
 Existing version-3 checkpoints are deliberately left unchanged. The larger observation vector and expanded action/parameter heads are schema-incompatible with v3. The current PPO reward remains focused on spatial exploration, so action availability is not the same as demonstrated skill. A future interaction-learning stage needs explicit task rewards and evaluation scenarios. See [Interactability Layer](INTERACTABILITY.md) for earlier container/inventory boundaries.
 
