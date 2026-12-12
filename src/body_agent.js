@@ -1670,6 +1670,22 @@ async function runManualGatherStep() {
   }
   if (command.type !== "gather") return;
 
+  const currentCount = userCommandResourceCount(command.category);
+  if (currentCount >= command.requestedCount) {
+    recordEvent("user_command_completed", {
+      command: "gather",
+      category: command.category,
+      requested_count: command.requestedCount,
+      inventory_count: currentCount
+    });
+    console.log("[MINEBRAIN COMMAND] Gather goal complete:", command.category, currentCount);
+    activeUserCommand = null;
+    if (navigator) {
+      try { navigator.start("user_gather_complete"); } catch {}
+    }
+    return;
+  }
+
   if (
     blockAutonomy &&
     Number.isFinite(Number(blockAutonomy.manualActionsCompleted)) &&
@@ -1686,22 +1702,6 @@ async function runManualGatherStep() {
     activeUserCommand = null;
     if (navigator) {
       try { navigator.start("user_gather_action_limit"); } catch {}
-    }
-    return;
-  }
-
-  const currentCount = userCommandResourceCount(command.category);
-  if (currentCount >= command.requestedCount) {
-    recordEvent("user_command_completed", {
-      command: "gather",
-      category: command.category,
-      requested_count: command.requestedCount,
-      inventory_count: currentCount
-    });
-    console.log("[MINEBRAIN COMMAND] Gather goal complete:", command.category, currentCount);
-    activeUserCommand = null;
-    if (navigator) {
-      try { navigator.start("user_gather_complete"); } catch {}
     }
     return;
   }
