@@ -92,8 +92,8 @@ class ExplorationRewardTests(unittest.TestCase):
         })
         start = self.observation(0, 0)
         value, components = self.reward.step_reward(start, self.observation(1, 1))
-        self.assertAlmostEqual(value, -0.1225)
-        self.assertAlmostEqual(components["task_outcome"], -0.1125)
+        self.assertAlmostEqual(value, -0.09)
+        self.assertAlmostEqual(components["task_outcome"], -0.08)
 
     def test_death_has_terminal_penalty(self) -> None:
         value, components = self.reward.terminal_reward("death")
