@@ -20,11 +20,11 @@ Only the current lease holder may release its lease. This prevents a stale actio
 
 Bounded inventory, crafting, and interaction operations still use the existing exclusive `worldActionBusy` guard and stop navigation before executing. That guard remains distinct from locomotion ownership because those operations do not continuously steer the player.
 
-The body records `movement_control_acquired`, `movement_control_released`, `movement_control_rejected`, and `movement_control_preempted`. Observations expose the current controller and whether pathfinding is active.
+The body records `movement_control_acquired`, `movement_control_released`, `movement_control_rejected`, and `movement_control_preempted`. A change-only `movement_control_state` event also summarizes the current owner, navigation target, active combat state, and nearby hostile count for the Dashboard event stream. Observations expose the current controller and whether pathfinding is active.
 
 ## Navigation recovery
 
-The navigator checks player position during normal observation cycles. Progress is movement of at least 0.18 blocks. If a goal remains active but the player has not made that progress for 5.5 seconds, it records `navigation_stuck_detected` and retries the same goal.
+The navigator checks player position during normal observation cycles. Because its goals are horizontal X/Z destinations, progress is horizontal movement of at least 0.18 blocks; vertical bobbing or jumping in place does not count. If a goal remains active but the player has not made that progress for 5.5 seconds, it records `navigation_stuck_detected` and retries the same goal.
 
 There are at most two recovery attempts:
 
