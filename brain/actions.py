@@ -235,9 +235,12 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
         and 0 <= float(hunger) <= 15
         and has_food
     )
-    open_questions = curiosity.get("open_question_count", 0)
+    eligible_questions = curiosity.get(
+        "eligible_question_count",
+        curiosity.get("open_question_count", 0),
+    )
     action_mask[ACTION_NAMES.index("investigate")] = (
-        not is_open and isinstance(open_questions, int) and open_questions > 0
+        not is_open and isinstance(eligible_questions, int) and eligible_questions > 0
     )
 
     return {
