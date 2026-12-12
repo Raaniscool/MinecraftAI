@@ -9,6 +9,7 @@ const {
   NAVIGATION_AVOID_ENTITY_NAMES,
   scanNavigation,
   selectSafetyOverride,
+  shouldEmergencyRetreat,
   shouldEvadeThreat
 } = require("../src/navigation_safety");
 
