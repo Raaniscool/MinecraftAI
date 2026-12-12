@@ -92,40 +92,30 @@ The policy chooses the operation and any required parameters. Dynamic masks only
 
 ## Catalog and support status
 
-The observation catalog recognizes the requested block families, but only containers listed as implemented below can currently be opened through this layer.
+The catalog now exposes bounded open or activate adapters for more workstation families. “Supported” means the body can call the matching Mineflayer interaction method and verify that a window or activation request was accepted. It does **not** mean MINEBRAIN has a complete recipe, smelting, enchanting, brewing, or workstation strategy.
 
-| Block | Current status |
+| Block family | Adapter exposed |
 |---|---|
-| Chest | Open, inspect, click, close |
-| Trapped chest | Open, inspect, click, close |
-| Barrel | Open, inspect, click, close |
-| Crafting table | Detected, interaction adapter not yet implemented |
-| Furnace | Detected, interaction adapter not yet implemented |
-| Bed | Detected, interaction adapter not yet implemented |
-| Campfire | Detected, interaction adapter not yet implemented |
-| Composter | Detected, interaction adapter not yet implemented |
-| Stonecutter | Detected, interaction adapter not yet implemented |
-| Loom | Detected, interaction adapter not yet implemented |
-| Cartography table | Detected, interaction adapter not yet implemented |
-| Blast furnace | Detected, interaction adapter not yet implemented |
-| Smoker | Detected, interaction adapter not yet implemented |
-| Grindstone | Detected, interaction adapter not yet implemented |
-| Anvil | Detected, interaction adapter not yet implemented |
-| Enchanting table | Detected, interaction adapter not yet implemented |
-| Brewing stand | Detected, interaction adapter not yet implemented |
-| Smithing table | Detected, interaction adapter not yet implemented |
-| Cauldron | Detected, interaction adapter not yet implemented |
-| Lectern | Detected, interaction adapter not yet implemented |
+| Chest, trapped chest, barrel | Open, inspect, click, close |
+| Crafting table, stonecutter, loom, cartography table, grindstone, brewing stand, smithing table, lectern | Generic block-window open, inspect, click, close |
+| Furnace, blast furnace, smoker | Furnace-window open, inspect, click, close |
+| Anvil | Anvil-window open, inspect, click, close |
+| Enchanting table | Enchantment-window open, inspect, click, close |
+| Bed, campfire, composter, cauldron | Bounded block activation request |
+| Buttons, levers, doors, trapdoors, fence gates, bells, note blocks | Bounded block activation request |
+
+A runtime capability check rejects an operation when the installed Mineflayer method is unavailable. The neural action mask only exposes nearby candidates whose adapter is marked implemented and currently in range.
 
 ## What this does not claim
 
 - A randomly initialized policy does not know how to manage inventory or use a chest. The network has the action vocabulary and can sample valid actions, but useful behavior must be learned.
-- The current PPO reward is still the existing spatial exploration objective. It does not yet reward useful inventory management, crafting quality, successful entity/block interactions, eating decisions, or learning new interaction consequences. Action availability is not the same as a mastered skill.
+- PPO still uses spatial novelty as its baseline objective. The current feature branch adds small, bounded shaping rewards for successful neural action outcomes, including gathering, crafting, eating, investigation, and selected interactions. These rewards indicate successful adapter outcomes, not task mastery or proof of improved behavior.
+- Some workstation adapters only open a window or issue a basic activation request. Input/fuel management, crafting recipes at workstations, smelting goals, brewing, enchanting, and other specialized strategies still need dedicated controllers and live testing.
 - The item and block registry IDs are currently encoded as normalized numeric identifiers. A learned categorical embedding or token encoder would be a stronger representation.
 - The interaction catalog is not a learned concept system. It is a bounded list of game affordances that the body can currently expose. Curiosity questions are a persistent symbolic research queue, not proof of human-like understanding.
 - No live Minecraft 1.21.11 field test has been completed for this new interaction slice. Unit tests and CI cannot prove that every container interaction works in the live server.
 
-The curiosity navigator, crafting controller, and block-autonomy controller remain symbolic body-side systems. The neural policy can now request those bounded capabilities, but the symbolic controllers still choose the concrete recipe/resource operation.
+The curiosity navigator, crafting controller, and block-autonomy controller remain symbolic body-side systems. The neural policy can request bounded capabilities, but the symbolic controllers still choose the concrete recipe/resource operation. The experiment ledger distinguishes an action succeeding from a question being answered; environmental-pattern questions collect repeated route-arrival evidence and can become `evidence_ready` without being marked answered.
 
 ## Validation
 
@@ -145,8 +135,8 @@ For the first live field test, use a simple test area with one chest, one barrel
 
 ## Next work
 
-1. Complete live chest/barrel field testing and repair any Mineflayer 1.21.11 differences.
-2. Add reliable post-action feedback and an interaction learning signal. A successful click or inventory delta is an outcome observation, not an automatic intrinsic reward.
-3. Add furnace-family support using their input, fuel, output, and progress state.
-4. Add workstation-specific adapters, then world interactions such as beds, campfires, composters, cauldrons, and lecterns.
+1. Complete live Minecraft 1.21.11 testing for chest, barrel, crafting-table, furnace-family, generic workstation, and activation adapters.
+2. Add verified input/output workflows for furnace-family blocks and specialized workstation strategies.
+3. Add richer outcome checks for inventory clicks, equip/unequip operations, and workstation state changes.
+4. Compare shaped-policy checkpoints against the frozen baseline across repeated, comparable runs. Do not treat rising reward alone as evidence of learning.
 5. Improve the neural representation with learned item/block embeddings and a learned model of action consequences. Keep strategy decisions in the neural system.
