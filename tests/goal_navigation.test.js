@@ -118,6 +118,30 @@ test("assigns the next cardinal waypoint after pathfinder goal cleanup", async (
   assert.equal(bot.pathfinder.goal.z, 19);
 });
 
+test("supports one-shot direct goals for user commands", async () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  assert.equal(navigator.goTo({ x: 42, z: 18 }, "user_collect"), true);
+  assert.deepEqual(navigator.target, {
+    x: 42,
+    z: 18,
+    direction: "command"
+  });
+  assert.equal(bot.pathfinder.goal.x, 42);
+  assert.equal(bot.pathfinder.goal.z, 18);
+
+  bot.entity.position = { x: 42, y: 64, z: 18 };
+  bot.emit("goal_reached");
+  bot.pathfinder.goal = null;
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.target, null);
+  assert.equal(events.some(event => event.name === "navigation_manual_goal_reached"), true);
+});
+
 test("retries the same waypoint direction after a stop before arrival", () => {
   const bot = makeBot();
   const navigator = makeNavigator(bot);
