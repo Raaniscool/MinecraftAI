@@ -90,6 +90,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
 - `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
+- `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — single-owner locomotion, combat continuity, and stuck-path recovery.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
 - `docs/CURIOSITY_AND_CRAFTING.md` — experimental symbolic exploration/crafting systems and their limitations.
