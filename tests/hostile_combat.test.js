@@ -18,6 +18,18 @@ function makeBot() {
     type: "mob",
     position: new Vec3(2, 64, 0)
   };
+  const enderman = {
+    id: 7,
+    name: "enderman",
+    type: "mob",
+    position: new Vec3(1, 64, 0)
+  };
+  const spider = {
+    id: 8,
+    name: "spider",
+    type: "mob",
+    position: new Vec3(1, 64, 1)
+  };
   const skeleton = {
     id: 4,
     name: "skeleton",
@@ -40,7 +52,7 @@ function makeBot() {
 
   return {
     entity: { position: new Vec3(0, 64, 0) },
-    entities: { 3: zombie, 4: skeleton, 5: player, 6: sheep },
+    entities: { 3: zombie, 4: skeleton, 5: player, 6: sheep, 7: enderman, 8: spider },
     inventory: { items: () => [sword, pickaxe] },
     heldItem: pickaxe,
     attacks: [],
@@ -86,13 +98,15 @@ test("attacks a revalidated hostile mob and restores the previous held item", as
   assert.equal(events.some(event => event.name === "hostile_attack_issued"), true);
 });
 
-test("refuses player, passive, invisible, and distant targets", async () => {
+test("refuses player, passive, conditionally neutral, invisible, and distant targets", async () => {
   const bot = makeBot();
   bot.canSeeEntity = entity => entity.id !== 3;
   const combat = createHostileCombat(bot, { clock: () => 10000 });
 
   assert.equal((await combat.attackTarget(5)).reason, "target_not_a_hostile_mob");
   assert.equal((await combat.attackTarget(6)).reason, "target_not_a_hostile_mob");
+  assert.equal((await combat.attackTarget(7)).reason, "target_not_a_hostile_mob");
+  assert.equal((await combat.attackTarget(8)).reason, "target_not_a_hostile_mob");
   assert.equal((await combat.attackTarget(3)).reason, "target_not_visible");
   assert.equal((await combat.attackTarget(4)).success, true);
 
