@@ -1047,6 +1047,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
         source: "neural_policy",
         action_name: actionName,
         success,
+        answered: result && result.answered === true,
         reason,
         observation_sequence: observationSequence
       });
