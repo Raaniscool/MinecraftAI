@@ -17,6 +17,12 @@ ACTION_NAMES = (
     "inventory_equip",
     "inventory_unequip",
     "inventory_select_hotbar",
+    "activate_block",
+    "interact_entity",
+    "craft_item",
+    "gather_resource",
+    "eat_food",
+    "investigate",
 )
 
 PARAMETER_HEAD_SIZES = {
@@ -26,6 +32,8 @@ PARAMETER_HEAD_SIZES = {
     "inventory_slot": 46,
     "equipment_destination": 6,
     "hotbar_slot": 9,
+    "activate_target_index": 8,
+    "entity_index": 8,
 }
 
 ACTION_PARAMETER_HEADS = {
@@ -34,6 +42,8 @@ ACTION_PARAMETER_HEADS = {
     "inventory_equip": ("inventory_slot", "equipment_destination"),
     "inventory_unequip": ("equipment_destination",),
     "inventory_select_hotbar": ("hotbar_slot",),
+    "activate_block": ("activate_target_index",),
+    "interact_entity": ("entity_index",),
 }
 
 EQUIPMENT_DESTINATIONS = (
@@ -52,6 +62,16 @@ def _as_list(value: object) -> list:
 
 def _is_item(value: object) -> bool:
     return isinstance(value, dict) and isinstance(value.get("name"), str)
+
+
+FOOD_ITEM_NAMES = {
+    "apple", "baked_potato", "beetroot", "beetroot_soup", "bread",
+    "carrot", "chorus_fruit", "cooked_beef", "cooked_chicken",
+    "cooked_cod", "cooked_mutton", "cooked_porkchop", "cooked_rabbit",
+    "cooked_salmon", "cookie", "dried_kelp", "glow_berries",
+    "golden_apple", "golden_carrot", "melon_slice", "mushroom_stew",
+    "poisonous_potato", "pumpkin_pie", "rabbit_stew", "sweet_berries"
+}
 
 
 def build_action_masks(observation: dict) -> dict[str, list[bool]]:
@@ -79,6 +99,8 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
 
     action_mask = [True] * len(ACTION_NAMES)
     target_mask = [False] * PARAMETER_HEAD_SIZES["target_index"]
+    activate_target_mask = [False] * PARAMETER_HEAD_SIZES["activate_target_index"]
+    entity_mask = [False] * PARAMETER_HEAD_SIZES["entity_index"]
     for candidate in candidates[: len(target_mask)]:
         if not isinstance(candidate, dict):
             continue
@@ -95,6 +117,40 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
 
     action_mask[ACTION_NAMES.index("open_interactable")] = (
         not is_open and any(target_mask)
+    )
+
+    for candidate in candidates[: len(activate_target_mask)]:
+        if not isinstance(candidate, dict):
+            continue
+        index = candidate.get("index")
+        if (
+            isinstance(index, int)
+            and 0 <= index < len(activate_target_mask)
+            and candidate.get("implemented") is True
+            and candidate.get("available_operation") == "activate_block"
+            and isinstance(candidate.get("distance"), (int, float))
+            and 0.0 <= float(candidate.get("distance")) <= 4.5
+        ):
+            activate_target_mask[index] = True
+    action_mask[ACTION_NAMES.index("activate_block")] = (
+        not is_open and any(activate_target_mask)
+    )
+
+    nearby_entities = _as_list(observation.get("nearby_entities"))
+    for index, entity in enumerate(nearby_entities[: len(entity_mask)]):
+        if not isinstance(entity, dict):
+            continue
+        distance = entity.get("distance")
+        entity_id = entity.get("entity_id")
+        if (
+            entity.get("interactable") is True
+            and isinstance(entity_id, int)
+            and isinstance(distance, (int, float))
+            and 0.0 <= float(distance) <= 4.5
+        ):
+            entity_mask[index] = True
+    action_mask[ACTION_NAMES.index("interact_entity")] = (
+        not is_open and any(entity_mask)
     )
 
     reported_window_slots = window.get("slot_count")
@@ -148,9 +204,40 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
     hotbar_mask = [True] * PARAMETER_HEAD_SIZES["hotbar_slot"]
     mouse_button_mask = [True] * PARAMETER_HEAD_SIZES["mouse_button"]
 
+    crafting = observation.get("crafting")
+    if not isinstance(crafting, dict):
+        crafting = {}
+    block_autonomy = observation.get("block_autonomy")
+    if not isinstance(block_autonomy, dict):
+        block_autonomy = {}
+    curiosity = observation.get("curiosity")
+    if not isinstance(curiosity, dict):
+        curiosity = {}
+
+    action_mask[ACTION_NAMES.index("craft_item")] = crafting.get("available") is True
+    action_mask[ACTION_NAMES.index("gather_resource")] = block_autonomy.get("available") is True
+
+    hunger = observation.get("hunger")
+    has_food = any(
+        isinstance(entry, dict)
+        and isinstance(entry.get("item"), dict)
+        and entry["item"].get("name") in FOOD_ITEM_NAMES
+        and int(entry["item"].get("count", 0) or 0) > 0
+        for entry in inventory_slots
+    )
+    action_mask[ACTION_NAMES.index("eat_food")] = (
+        isinstance(hunger, (int, float)) and 0 <= float(hunger) <= 15 and has_food
+    )
+    open_questions = curiosity.get("open_question_count", 0)
+    action_mask[ACTION_NAMES.index("investigate")] = (
+        isinstance(open_questions, int) and open_questions > 0
+    )
+
     return {
         "action": action_mask,
         "target_index": target_mask,
+        "activate_target_index": activate_target_mask,
+        "entity_index": entity_mask,
         "window_slot": window_slot_mask,
         "mouse_button": mouse_button_mask,
         "inventory_slot": inventory_slot_mask,
