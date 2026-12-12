@@ -3,6 +3,9 @@
 const DEFAULT_GOAL_DISTANCE = 24;
 const DEFAULT_GOAL_RADIUS = 2;
 const DEFAULT_SEARCH_RADIUS = 64;
+const DEFAULT_STUCK_TIMEOUT_MS = 5500;
+const DEFAULT_MAX_STUCK_RECOVERIES = 2;
+const MOVEMENT_PROGRESS_EPSILON = 0.18;
 
 const DIRECTIONS = [
   { name: "east", x: 1, z: 0 },
@@ -35,6 +38,16 @@ function createGoalNavigator(bot, options = {}) {
   const searchRadius = Number.isFinite(options.searchRadius)
     ? Math.max(16, Math.min(96, Math.floor(options.searchRadius)))
     : DEFAULT_SEARCH_RADIUS;
+  const stuckTimeoutMs = Number.isFinite(Number(options.stuckTimeoutMs))
+    ? Math.max(1500, Math.min(30000, Number(options.stuckTimeoutMs)))
+    : DEFAULT_STUCK_TIMEOUT_MS;
+  const maxStuckRecoveries = Number.isFinite(Number(options.maxStuckRecoveries))
+    ? Math.max(0, Math.min(5, Math.floor(Number(options.maxStuckRecoveries))))
+    : DEFAULT_MAX_STUCK_RECOVERIES;
+  const clock = typeof options.clock === "function" ? options.clock : Date.now;
+  const onControlChange = typeof options.onControlChange === "function"
+    ? options.onControlChange
+    : () => {};
 
   let movements = null;
   let activeGoal = null;
@@ -45,6 +58,37 @@ function createGoalNavigator(bot, options = {}) {
   let nextDirection = 0;
   let goalAdvancePending = false;
   let manualGoal = false;
+  let recoveryMode = false;
+  let stuckRecoveries = 0;
+  let lastProgressPosition = null;
+  let lastProgressAt = 0;
+
+  function notifyControl(active, reason) {
+    try {
+      onControlChange({ active, controller: "pathfinder", reason });
+    } catch (error) {
+      recordEvent("navigation_control_notification_failed", {
+        active,
+        reason,
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+  }
+
+  function captureProgressBaseline(now = clock()) {
+    const position = bot && bot.entity && bot.entity.position;
+    if (!position) {
+      lastProgressPosition = null;
+      lastProgressAt = now;
+      return;
+    }
+    lastProgressPosition = {
+      x: Number(position.x),
+      y: Number(position.y),
+      z: Number(position.z)
+    };
+    lastProgressAt = now;
+  }
 
   function targetDetails() {
     return activeTarget ? { ...activeTarget } : null;
@@ -56,8 +100,10 @@ function createGoalNavigator(bot, options = {}) {
     // The first planner should navigate without altering the world.
     movements.canDig = false;
     movements.allow1by1towers = false;
-    movements.allowParkour = false;
-    movements.allowSprinting = false;
+    // After ordinary replanning fails, permit the pathfinder's bounded parkour
+    // planner while continuing to forbid digging and unsafe drops.
+    movements.allowParkour = recoveryMode;
+    movements.allowSprinting = recoveryMode;
     movements.canOpenDoors = false;
     movements.allowFreeMotion = false;
     movements.maxDropDown = 1;
@@ -144,9 +190,13 @@ function createGoalNavigator(bot, options = {}) {
         : {})
     };
     enabled = true;
+    captureProgressBaseline();
 
     // Preserve a hostile suspension if it occurs during deferred waypoint handoff.
-    if (!suspended) bot.pathfinder.setGoal(activeGoal);
+    if (!suspended) {
+      bot.pathfinder.setGoal(activeGoal);
+      notifyControl(true, reason);
+    }
     recordEvent("navigation_goal_set", {
       target: targetDetails(),
       range: goalRadius,
@@ -213,6 +263,7 @@ function createGoalNavigator(bot, options = {}) {
         suspended = false;
         goalAdvancePending = false;
         manualGoal = false;
+        notifyControl(false, "path_failed");
         activeGoal = null;
         activeTarget = null;
 
@@ -256,6 +307,8 @@ function createGoalNavigator(bot, options = {}) {
     enabled = true;
     suspended = false;
     goalAdvancePending = false;
+    recoveryMode = false;
+    stuckRecoveries = 0;
     return assignNextGoal(bot.entity.position, reason);
   }
 
@@ -281,6 +334,8 @@ function createGoalNavigator(bot, options = {}) {
     enabled = true;
     suspended = false;
     goalAdvancePending = false;
+    recoveryMode = false;
+    stuckRecoveries = 0;
     manualGoal = true;
     const target = {
       x: Math.round(Number(position.x)),
@@ -290,6 +345,8 @@ function createGoalNavigator(bot, options = {}) {
     activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
     activeTarget = target;
     bot.pathfinder.setGoal(activeGoal);
+    captureProgressBaseline();
+    notifyControl(true, reason);
     recordEvent("navigation_goal_set", {
       target: targetDetails(),
       range: goalRadius,
@@ -304,6 +361,8 @@ function createGoalNavigator(bot, options = {}) {
     suspended = false;
     goalAdvancePending = false;
     manualGoal = false;
+    notifyControl(false, reason);
+    lastProgressPosition = null;
     activeGoal = null;
     activeTarget = null;
 
@@ -322,6 +381,7 @@ function createGoalNavigator(bot, options = {}) {
     if (!enabled || !activeGoal || suspended) return false;
 
     suspended = true;
+    notifyControl(false, "suspended_for_threat");
     // stop() waits for the next node; clearing the goal releases route controls now.
     bot.pathfinder.setGoal(null);
     recordEvent("navigation_suspended", {
@@ -340,12 +400,106 @@ function createGoalNavigator(bot, options = {}) {
     if (!enabled || !activeGoal || !suspended) return false;
 
     suspended = false;
+    captureProgressBaseline();
     bot.pathfinder.setGoal(activeGoal);
+    notifyControl(true, "resumed_after_threat");
     recordEvent("navigation_resumed", {
       reason: "hostile_no_longer_nearby",
       target: targetDetails()
     });
     return true;
+  }
+
+  function checkProgress(now = clock()) {
+    if (!enabled || suspended || !activeGoal || !bot || !bot.entity || !bot.entity.position) {
+      return { checked: false, reason: "navigation_not_active" };
+    }
+
+    const position = bot.entity.position;
+    const current = { x: Number(position.x), y: Number(position.y), z: Number(position.z) };
+    if (![current.x, current.y, current.z].every(Number.isFinite)) {
+      return { checked: false, reason: "position_unavailable" };
+    }
+    if (!lastProgressPosition) {
+      lastProgressPosition = current;
+      lastProgressAt = now;
+      return { checked: true, moved: false, reason: "baseline_created" };
+    }
+
+    const distance = Math.hypot(
+      current.x - lastProgressPosition.x,
+      current.y - lastProgressPosition.y,
+      current.z - lastProgressPosition.z
+    );
+    if (distance >= MOVEMENT_PROGRESS_EPSILON) {
+      const recovered = stuckRecoveries > 0;
+      lastProgressPosition = current;
+      lastProgressAt = now;
+      stuckRecoveries = 0;
+      if (recoveryMode) {
+        recoveryMode = false;
+        configureMovements();
+        if (enabled && !suspended && activeGoal) bot.pathfinder.setGoal(activeGoal);
+      }
+      if (recovered) {
+        recordEvent("navigation_recovery_succeeded", {
+          target: targetDetails(), distance_moved: Number(distance.toFixed(2))
+        });
+      }
+      return { checked: true, moved: true, distance };
+    }
+
+    if (now - lastProgressAt < stuckTimeoutMs) {
+      return { checked: true, moved: false, elapsed_ms: now - lastProgressAt };
+    }
+
+    const failedTarget = targetDetails();
+    recordEvent("navigation_stuck_detected", {
+      target: failedTarget,
+      elapsed_ms: now - lastProgressAt,
+      recovery_attempt: stuckRecoveries + 1,
+      max_recoveries: maxStuckRecoveries,
+      position: current
+    });
+
+    if (stuckRecoveries < maxStuckRecoveries) {
+      stuckRecoveries += 1;
+      if (stuckRecoveries >= 2 && !recoveryMode) {
+        recoveryMode = true;
+        configureMovements();
+      }
+      lastProgressPosition = current;
+      lastProgressAt = now;
+      const attempt = stuckRecoveries;
+      bot.pathfinder.setGoal(null);
+      setImmediate(() => {
+        if (!enabled || suspended || !activeGoal) return;
+        bot.pathfinder.setGoal(activeGoal);
+        notifyControl(true, "stuck_recovery_attempt_" + attempt);
+      });
+      recordEvent("navigation_recovery_attempted", {
+        attempt,
+        mode: recoveryMode ? "parkour_replan" : "replan",
+        target: failedTarget
+      });
+      return { checked: true, moved: false, recovered: true, attempt };
+    }
+
+    enabled = false;
+    suspended = false;
+    goalAdvancePending = false;
+    manualGoal = false;
+    activeGoal = null;
+    activeTarget = null;
+    lastProgressPosition = null;
+    bot.pathfinder.setGoal(null);
+    notifyControl(false, "stuck_recovery_exhausted");
+    recordEvent("navigation_goal_failed", {
+      reason: "stuck_timeout",
+      target: failedTarget,
+      recovery_attempts: stuckRecoveries
+    });
+    return { checked: true, moved: false, recovered: false, exhausted: true };
   }
 
   function isControlling() {
@@ -365,6 +519,7 @@ function createGoalNavigator(bot, options = {}) {
     resumeAfterThreat,
     isControlling,
     isSuspended,
+    checkProgress,
     get target() {
       return targetDetails();
     }
@@ -375,6 +530,9 @@ module.exports = {
   DEFAULT_GOAL_DISTANCE,
   DEFAULT_GOAL_RADIUS,
   DEFAULT_SEARCH_RADIUS,
+  DEFAULT_STUCK_TIMEOUT_MS,
+  DEFAULT_MAX_STUCK_RECOVERIES,
+  MOVEMENT_PROGRESS_EPSILON,
   DIRECTIONS,
   createGoalNavigator
 };
