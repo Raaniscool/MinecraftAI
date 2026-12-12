@@ -8,6 +8,7 @@ BASE_OBSERVATION_SIZE = 12
 NEARBY_ENTITY_COUNT = 8
 ENTITY_FEATURES_PER_TARGET = 6
 CURIOSITY_FEATURE_COUNT = 5
+HOSTILE_FEATURE_COUNT = 6
 PLAYER_INVENTORY_SLOT_COUNT = 46
 INTERACTABLE_COUNT = 8
 WINDOW_SLOT_COUNT = 90
@@ -22,6 +23,7 @@ OBSERVATION_SIZE = (
     + INTERACTABLE_COUNT * INTERACTABLE_FEATURES_PER_TARGET
     + WINDOW_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
     + WINDOW_META_FEATURES
+    + HOSTILE_FEATURE_COUNT
     + CURIOSITY_FEATURE_COUNT
 )
 OBSERVATION_SCHEMA_VERSION = 4
@@ -206,6 +208,28 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         cursor_features[1],
         _clamp(selected_hotbar_slot / 8.0, 0.0, 1.0),
     ])
+
+    navigation = observation.get("navigation")
+    if not isinstance(navigation, dict):
+        navigation = {}
+    hostile = navigation.get("nearest_hostile")
+    if not isinstance(hostile, dict) or hostile.get("hostile") is not True:
+        features.extend([0.0] * HOSTILE_FEATURE_COUNT)
+    else:
+        hostile_position = hostile.get("position")
+        if not isinstance(hostile_position, dict):
+            hostile_position = {}
+        hostile_dx = _number(hostile_position.get("x")) - _number(position.get("x"))
+        hostile_dy = _number(hostile_position.get("y")) - _number(position.get("y"))
+        hostile_dz = _number(hostile_position.get("z")) - _number(position.get("z"))
+        features.extend([
+            _clamp(_number(navigation.get("hostile_count")) / 8.0, 0.0, 1.0),
+            _clamp(_number(hostile.get("entity_type_id")) / 2048.0, 0.0, 1.0),
+            _clamp(hostile_dx / 8.0, -1.0, 1.0),
+            _clamp(hostile_dy / 8.0, -1.0, 1.0),
+            _clamp(hostile_dz / 8.0, -1.0, 1.0),
+            _clamp(_number(hostile.get("distance"), 8.0) / 8.0, 0.0, 1.0),
+        ])
 
     curiosity = observation.get("curiosity")
     if not isinstance(curiosity, dict):
