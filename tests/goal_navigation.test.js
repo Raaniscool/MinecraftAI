@@ -325,3 +325,105 @@ test("uses an injected curiosity goal provider instead of the fixed cardinal seq
   assert.equal(bot.pathfinder.goal.z, 15);
   assert.equal(events[0].name, "navigation_goal_set");
 });
+
+test("detects stalled navigation, replans, and temporarily enables parkour recovery", async () => {
+  const bot = makeBot();
+  const events = [];
+  let now = 10000;
+  const navigator = createGoalNavigator(bot, {
+    clock: () => now,
+    stuckTimeoutMs: 5000,
+    maxStuckRecoveries: 2,
+    recordEvent(name, details) { events.push({ name, details }); },
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+
+  navigator.start("stuck_test");
+  const originalGoal = bot.pathfinder.goal;
+  now += 5000;
+  const first = navigator.checkProgress(now);
+  assert.equal(first.recovered, true);
+  assert.equal(first.attempt, 1);
+  assert.equal(navigator.isControlling(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bot.pathfinder.goal, originalGoal);
+  assert.equal(bot.pathfinder.movements.allowParkour, false);
+
+  now += 5000;
+  const second = navigator.checkProgress(now);
+  assert.equal(second.recovered, true);
+  assert.equal(second.attempt, 2);
+  assert.equal(bot.pathfinder.movements.allowParkour, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bot.pathfinder.goal, originalGoal);
+
+  bot.entity.position = { x: 11, y: 64, z: -5 };
+  now += 100;
+  const progress = navigator.checkProgress(now);
+  assert.equal(progress.moved, true);
+  assert.equal(bot.pathfinder.movements.allowParkour, false);
+  assert.equal(events.some(event => event.name === "navigation_recovery_succeeded"), true);
+});
+
+test("releases pathfinder ownership after bounded stuck recovery is exhausted", async () => {
+  const bot = makeBot();
+  const events = [];
+  const controlChanges = [];
+  let now = 1000;
+  const navigator = createGoalNavigator(bot, {
+    clock: () => now,
+    stuckTimeoutMs: 2000,
+    maxStuckRecoveries: 2,
+    onControlChange(change) { controlChanges.push(change); },
+    recordEvent(name, details) { events.push({ name, details }); },
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+
+  navigator.start("stuck_exhaustion_test");
+  now += 2000;
+  assert.equal(navigator.checkProgress(now).attempt, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  now += 2000;
+  assert.equal(navigator.checkProgress(now).attempt, 2);
+  await new Promise(resolve => setImmediate(resolve));
+  now += 2000;
+  const exhausted = navigator.checkProgress(now);
+
+  assert.equal(exhausted.exhausted, true);
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.target, null);
+  assert.equal(bot.pathfinder.goal, null);
+  assert.equal(events.some(event =>
+    event.name === "navigation_goal_failed" &&
+    event.details.reason === "stuck_timeout"
+  ), true);
+  assert.equal(controlChanges.some(change => !change.active && change.reason === "stuck_recovery_exhausted"), true);
+});
+
+test("notifies the movement authority when A* starts and suspends", () => {
+  const bot = makeBot();
+  const changes = [];
+  const navigator = createGoalNavigator(bot, {
+    onControlChange(change) { changes.push(change); },
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+
+  navigator.start("authority_test");
+  assert.equal(changes.at(-1).active, true);
+  assert.equal(changes.at(-1).controller, "pathfinder");
+  navigator.suspendForThreat({ name: "zombie", distance: 4 });
+  assert.equal(changes.at(-1).active, false);
+  navigator.resumeAfterThreat();
+  assert.equal(changes.at(-1).active, true);
+  navigator.stop("test_finish");
+  assert.equal(changes.at(-1).active, false);
+});
