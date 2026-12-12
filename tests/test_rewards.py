@@ -52,6 +52,49 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertAlmostEqual(components["health_loss"], -0.2)
         self.assertAlmostEqual(components["hunger_loss"], -0.02)
 
+    def test_verified_neural_actions_receive_bounded_task_reward(self) -> None:
+        start = self.observation(0, 0)
+        self.reward.observe_initial(start)
+        self.reward.observe_event({
+            "event_type": "neural_action_outcome",
+            "source": "neural_policy",
+            "action_name": "craft_item",
+            "success": True,
+        })
+        value, components = self.reward.step_reward(start, self.observation(1, 1))
+        self.assertAlmostEqual(value, 0.54)
+        self.assertAlmostEqual(components["task_outcome"], 0.55)
+
+    def test_user_or_scheduled_actions_do_not_train_the_neural_policy(self) -> None:
+        self.reward.observe_event({
+            "event_type": "neural_action_outcome",
+            "source": "user_command",
+            "action_name": "craft_item",
+            "success": True,
+        })
+        self.reward.observe_event({
+            "event_type": "neural_action_outcome",
+            "source": "neural_policy",
+            "action_name": "unsupported_action",
+            "success": True,
+        })
+        start = self.observation(0, 0)
+        value, components = self.reward.step_reward(start, self.observation(1, 1))
+        self.assertAlmostEqual(value, -0.01)
+        self.assertEqual(components["task_outcome"], 0.0)
+
+    def test_failed_neural_action_gets_small_penalty(self) -> None:
+        self.reward.observe_event({
+            "event_type": "neural_action_outcome",
+            "source": "neural_policy",
+            "action_name": "gather_resource",
+            "success": False,
+        })
+        start = self.observation(0, 0)
+        value, components = self.reward.step_reward(start, self.observation(1, 1))
+        self.assertAlmostEqual(value, -0.1225)
+        self.assertAlmostEqual(components["task_outcome"], -0.1125)
+
     def test_death_has_terminal_penalty(self) -> None:
         value, components = self.reward.terminal_reward("death")
         self.assertEqual(value, -2.0)
