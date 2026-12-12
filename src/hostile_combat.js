@@ -1,14 +1,12 @@
 "use strict";
 
-const { isHostileEntity } = require("./navigation_safety");
+const {
+  CONDITIONALLY_NEUTRAL_HOSTILE_NAMES,
+  isHostileEntity
+} = require("./navigation_safety");
 
 const MAX_ATTACK_DISTANCE = 4.5;
 const ATTACK_COOLDOWN_MS = 900;
-const CONDITIONALLY_NEUTRAL_HOSTILE_NAMES = new Set([
-  "enderman",
-  "spider",
-  "zombified_piglin"
-]);
 const WEAPON_PRIORITY = [
   "netherite_sword",
   "diamond_sword",
@@ -24,10 +22,8 @@ const WEAPON_PRIORITY = [
   "wooden_axe"
 ];
 
-function isAttackableHostileEntity(entity) {
-  if (!isHostileEntity(entity)) return false;
-  const name = String(entity.name || "").toLowerCase();
-  return !CONDITIONALLY_NEUTRAL_HOSTILE_NAMES.has(name);
+function isAttackableHostileEntity(entity, botEntity = null) {
+  return isHostileEntity(entity, botEntity);
 }
 
 function entityDistance(bot, entity) {
@@ -66,7 +62,7 @@ function findNearestHostile(bot, options = {}) {
     .filter(entity =>
       entity &&
       entity.position &&
-      isAttackableHostileEntity(entity) &&
+      isAttackableHostileEntity(entity, bot.entity) &&
       entity.username == null &&
       entity.type !== "player"
     )
@@ -113,7 +109,7 @@ function createHostileCombat(bot, options = {}) {
     const target = bot.entities[entityId] || Object.values(bot.entities).find(entity =>
       entity && String(entity.id) === String(entityId)
     );
-    if (!isAttackableHostileEntity(target) || target.username || target.type === "player") {
+    if (!isAttackableHostileEntity(target, bot.entity) || target.username || target.type === "player") {
       return { success: false, reason: "target_not_a_hostile_mob" };
     }
     if (!target.position) {

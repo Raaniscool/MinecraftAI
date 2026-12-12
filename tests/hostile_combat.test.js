@@ -114,6 +114,20 @@ test("refuses player, passive, conditionally neutral, invisible, and distant tar
   assert.equal((await combat.attackTarget(4)).reason, "target_too_far");
 });
 
+test("allows an enderman only after explicit aggression is detected", async () => {
+  const bot = makeBot();
+  const combat = createHostileCombat(bot, { clock: () => 10000 });
+
+  assert.equal(combat.findNearestHostile()?.entity_id, 3);
+  bot.entities[7].isAngry = true;
+  assert.equal(combat.findNearestHostile()?.entity_id, 7);
+
+  const result = await combat.attackTarget(7);
+  assert.equal(result.success, true);
+  assert.equal(result.target_name, "enderman");
+  assert.deepEqual(bot.attacks, [{ target: 7, held: "iron_sword" }]);
+});
+
 test("applies a cooldown so the policy cannot spam attack calls", async () => {
   const bot = makeBot();
   let now = 10000;
