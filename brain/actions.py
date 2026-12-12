@@ -70,7 +70,7 @@ FOOD_ITEM_NAMES = {
     "cooked_cod", "cooked_mutton", "cooked_porkchop", "cooked_rabbit",
     "cooked_salmon", "cookie", "dried_kelp", "glow_berries",
     "golden_apple", "golden_carrot", "melon_slice", "mushroom_stew",
-    "poisonous_potato", "pumpkin_pie", "rabbit_stew", "sweet_berries"
+    "pumpkin_pie", "rabbit_stew", "sweet_berries"
 }
 
 
@@ -214,8 +214,12 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
     if not isinstance(curiosity, dict):
         curiosity = {}
 
-    action_mask[ACTION_NAMES.index("craft_item")] = crafting.get("available") is True
-    action_mask[ACTION_NAMES.index("gather_resource")] = block_autonomy.get("available") is True
+    action_mask[ACTION_NAMES.index("craft_item")] = (
+        not is_open and crafting.get("available") is True
+    )
+    action_mask[ACTION_NAMES.index("gather_resource")] = (
+        not is_open and block_autonomy.get("available") is True
+    )
 
     hunger = observation.get("hunger")
     has_food = any(
@@ -226,11 +230,14 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
         for entry in inventory_slots
     )
     action_mask[ACTION_NAMES.index("eat_food")] = (
-        isinstance(hunger, (int, float)) and 0 <= float(hunger) <= 15 and has_food
+        not is_open
+        and isinstance(hunger, (int, float))
+        and 0 <= float(hunger) <= 15
+        and has_food
     )
     open_questions = curiosity.get("open_question_count", 0)
     action_mask[ACTION_NAMES.index("investigate")] = (
-        isinstance(open_questions, int) and open_questions > 0
+        not is_open and isinstance(open_questions, int) and open_questions > 0
     )
 
     return {
