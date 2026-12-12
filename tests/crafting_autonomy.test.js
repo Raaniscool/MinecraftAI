@@ -20,6 +20,7 @@ function makeBot() {
     entity: { position: { x: 0, y: 64, z: 0 } },
     registry: {
       itemsByName: {
+        oak_log: { id: 1, name: "oak_log" },
         oak_planks: { id: 2, name: "oak_planks" },
         sticks: { id: 3, name: "sticks" },
         wooden_pickaxe: { id: 4, name: "wooden_pickaxe" },
