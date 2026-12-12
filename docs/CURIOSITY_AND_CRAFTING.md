@@ -33,11 +33,14 @@ The current bounded command vocabulary is:
 | `collect wood [amount]` | Navigate to visible safe logs and gather until the inventory target is reached |
 | `collect stone [amount]` | Gather reachable stone when a compatible pickaxe is available |
 | `collect dirt [amount]` | Gather reachable safe terrain blocks |
+| `find food` | Search for visible ripe sweet-berry bushes, harvest them, and verify berries entered the inventory |
 | `craft tools` | Request one bounded recipe-aware crafting cycle |
 | `eat` | Request eating when hunger is low and known food is available |
 | `investigate` | Attempt the next eligible saved curiosity question |
 
-Gather amounts default to eight and are clamped to 1–64. Gathering scans visible resource blocks within a bounded range, uses the existing protected-block/tool checks, and returns to exploration when the requested inventory target is met. The parser intentionally rejects unsupported free-form requests rather than inventing an action.
+Gather amounts default to eight and are clamped to 1–64. Gathering scans visible resource blocks within a bounded range, uses the existing protected-block/tool checks, and returns to exploration when the requested inventory target is met. The `find food` command currently forages only ripe sweet-berry bushes (age 2 or higher), with a target of four known food items. It can follow the normal exploration route while searching, approach a visible bush, activate it, and attempt to collect its drop. It checks that the food count increased before recording a successful harvest. It does not yet farm crops, forage apples, fish, or hunt animals.
+
+The parser intentionally rejects unsupported free-form requests rather than inventing an action.
 
 The console currently reads from the body-agent process's interactive standard input. It is not yet a Dashboard chat box and will not appear when the process is launched without a TTY.
 
