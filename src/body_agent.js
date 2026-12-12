@@ -13,7 +13,10 @@ const {
   isSafeInteractableEntity,
   activateSafeEntity
 } = require("./entity_interaction");
-const { createHostileCombat } = require("./hostile_combat");
+const {
+  createHostileCombat,
+  isAttackableHostileEntity
+} = require("./hostile_combat");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const {
@@ -580,10 +583,10 @@ async function runHostileDefenseAction(observationSequence) {
   }
 
   const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
+    ? lastObservation.navigation.nearest_attackable_hostile
     : null;
-  if (!threat || threat.hostile !== true || !Number.isInteger(threat.entity_id)) {
-    return { success: false, reason: "no_hostile_target_observed" };
+  if (!threat || threat.attackable_hostile !== true || !Number.isInteger(threat.entity_id)) {
+    return { success: false, reason: "no_attackable_hostile_target_observed" };
   }
 
   worldActionBusy = true;
@@ -1138,6 +1141,7 @@ function getObservation() {
         username: entity.username || null,
         type: entity.type || "unknown",
         hostile: isHostileEntity(entity),
+        attackable_hostile: isAttackableHostileEntity(entity),
         interactable: isSafeInteractableEntity(entity) &&
           distance <= 4.5 &&
           (typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entity)),
@@ -1151,10 +1155,15 @@ function getObservation() {
     })
     .sort((a, b) => a.distance - b.distance);
   const hostiles = nearbyEntitiesAll.filter(entity => entity.hostile);
+  const attackableHostiles = nearbyEntitiesAll.filter(entity => entity.attackable_hostile);
   const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
   const navigation = scanNavigation(bot);
   navigation.hostile_count = hostiles.length;
   navigation.nearest_hostile = hostiles.length > 0 ? hostiles[0] : null;
+  navigation.attackable_hostile_count = attackableHostiles.length;
+  navigation.nearest_attackable_hostile = attackableHostiles.length > 0
+    ? attackableHostiles[0]
+    : null;
 
   return {
     observation_id: ++observationNumber,
