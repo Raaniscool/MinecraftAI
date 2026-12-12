@@ -39,13 +39,106 @@ const HOSTILE_ENTITY_NAMES = new Set([
   "zombified_piglin"
 ]);
 
+const CONDITIONALLY_NEUTRAL_HOSTILE_NAMES = new Set([
+  "enderman",
+  "spider",
+  "zombified_piglin"
+]);
+
 const PROBE_DISTANCES = [1.25, 2.25];
 const HOSTILE_EVADE_DISTANCE = 6;
+const HOSTILE_EMERGENCY_DISTANCE = 3.25;
+const HOSTILE_CRITICAL_HEALTH = 8;
+const HOSTILE_GROUP_DISTANCE = 5;
+const HOSTILE_GROUP_SIZE = 2;
+const LOW_HEALTH_GROUP_THRESHOLD = 12;
 
-function isHostileEntity(entity) {
+function targetMatchesEntity(target, entity) {
+  if (!target || !entity) return false;
+  if (target === entity) return true;
+  if (
+    target.id !== undefined &&
+    entity.id !== undefined &&
+    String(target.id) === String(entity.id)
+  ) return true;
+  return Boolean(
+    target.username &&
+    entity.username &&
+    String(target.username) === String(entity.username)
+  );
+}
+
+function hasExplicitAggressionSignal(entity, botEntity = null) {
+  if (!entity) return false;
+  const explicitFlags = [
+    entity.isAngry,
+    entity.angry,
+    entity.isAggressive,
+    entity.is_aggressive,
+    entity.aggressive,
+    entity.isAttacking
+  ];
+  if (explicitFlags.some(value => value === true)) return true;
+
+  const targets = [
+    entity.target,
+    entity.attackTarget,
+    entity.attack_target,
+    entity.attackingEntity
+  ];
+  if (targets.some(target => targetMatchesEntity(target, botEntity))) return true;
+
+  // Some adapters expose named metadata; inspect only explicit aggression
+  // keys and never assume version-specific numeric metadata indexes.
+  const metadata = entity.metadata;
+  if (metadata && !Array.isArray(metadata) && typeof metadata === "object") {
+    return Object.entries(metadata).some(([key, value]) =>
+      /angry|aggress|attacking|attack_target/i.test(key) &&
+      (value === true || targetMatchesEntity(value, botEntity))
+    );
+  }
+  return false;
+}
+
+function isEntityAggressive(entity, botEntity = null) {
+  return hasExplicitAggressionSignal(entity, botEntity);
+}
+
+function isHostileEntity(entity, botEntity = null) {
   if (!entity || entity.username || entity.type === "player") return false;
   const name = String(entity.name || "").toLowerCase();
-  return HOSTILE_ENTITY_NAMES.has(name);
+  if (!HOSTILE_ENTITY_NAMES.has(name)) return false;
+  if (CONDITIONALLY_NEUTRAL_HOSTILE_NAMES.has(name)) {
+    return hasExplicitAggressionSignal(entity, botEntity);
+  }
+  return true;
+}
+
+function shouldEvadeThreat(observation, threat) {
+  if (!threat) return false;
+  const distance = Number(threat.distance);
+  if (!Number.isFinite(distance) || distance < 0) return false;
+  if (distance <= HOSTILE_EMERGENCY_DISTANCE) return true;
+
+  const health = Number(observation && observation.health);
+  if (
+    Number.isFinite(health) &&
+    health <= HOSTILE_CRITICAL_HEALTH &&
+    distance <= HOSTILE_EVADE_DISTANCE
+  ) return true;
+
+  const hostileCount = Number(
+    observation &&
+    observation.navigation &&
+    observation.navigation.hostile_count
+  );
+  return (
+    Number.isFinite(hostileCount) &&
+    hostileCount >= HOSTILE_GROUP_SIZE &&
+    Number.isFinite(health) &&
+    health <= LOW_HEALTH_GROUP_THRESHOLD &&
+    distance <= HOSTILE_GROUP_DISTANCE
+  );
 }
 
 function blockKind(block) {
@@ -226,11 +319,7 @@ function selectSafetyOverride(actionName, observation) {
   const threat = observation.navigation.nearest_hostile;
   const yaw = Number(observation.orientation && observation.orientation.yaw) || 0;
 
-  if (
-    threat &&
-    Number.isFinite(Number(threat.distance)) &&
-    Number(threat.distance) <= HOSTILE_EVADE_DISTANCE
-  ) {
+  if (shouldEvadeThreat(observation, threat)) {
     return hostileOverride(observation, paths, threat);
   }
 
@@ -289,9 +378,16 @@ function selectSafetyOverride(actionName, observation) {
 }
 
 module.exports = {
+  CONDITIONALLY_NEUTRAL_HOSTILE_NAMES,
   HOSTILE_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
+  HOSTILE_EMERGENCY_DISTANCE,
+  HOSTILE_CRITICAL_HEALTH,
+  HOSTILE_GROUP_DISTANCE,
+  HOSTILE_GROUP_SIZE,
+  isEntityAggressive,
   isHostileEntity,
   scanNavigation,
-  selectSafetyOverride
+  selectSafetyOverride,
+  shouldEvadeThreat
 };
