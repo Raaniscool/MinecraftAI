@@ -12,6 +12,7 @@ from brain.agent import BrainAgent
 from brain.encoder import (
     CURIOSITY_FEATURE_COUNT,
     ENTITY_FEATURES_PER_TARGET,
+    HOSTILE_FEATURE_COUNT,
     NEARBY_ENTITY_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
@@ -109,6 +110,17 @@ def make_observation(*, window_open: bool = True) -> dict:
         "environment": {"block_below": "grass_block"},
         "crafting": {"available": True},
         "block_autonomy": {"available": True},
+        "navigation": {
+            "hostile_count": 1,
+            "nearest_hostile": {
+                "entity_id": 99,
+                "entity_type_id": 54,
+                "name": "zombie",
+                "hostile": True,
+                "position": {"x": 3.0, "y": 64.0, "z": 1.0},
+                "distance": 2.0,
+            },
+        },
         "curiosity": {
             "novelty_score": 3.0,
             "open_question_count": 2,
@@ -143,16 +155,20 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v4_encodes_entities_inventory_and_open_window(self) -> None:
+    def test_schema_v5_encodes_hostiles_entities_inventory_and_open_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 4)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 5)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
-        window_metadata_start = len(encoded) - CURIOSITY_FEATURE_COUNT - WINDOW_META_FEATURES
+        window_metadata_start = (
+            len(encoded) - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
+        )
+        hostile_features_start = window_metadata_start + WINDOW_META_FEATURES
         self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
         self.assertGreater(encoded[window_metadata_start], 0.0)
+        self.assertGreater(encoded[hostile_features_start], 0.0)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
 
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
@@ -174,6 +190,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("gather_resource")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("investigate")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
     def test_closed_window_exposes_player_inventory_slots_only(self) -> None:
         masks = build_action_masks(make_observation(window_open=False))
@@ -191,6 +208,18 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(masks["action"][ACTION_NAMES.index("gather_resource")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("investigate")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("attack_hostile")])
+
+    def test_hostile_attack_is_not_available_for_non_hostile_targets(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["navigation"]["nearest_hostile"]["hostile"] = False
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
+
+        observation["navigation"]["nearest_hostile"]["hostile"] = True
+        observation["navigation"]["nearest_hostile"]["distance"] = 6.0
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
