@@ -34,7 +34,7 @@ This is an engineering approximation of curiosity, not a claim that the current 
 
 The file is local runtime state and is ignored by Git.
 
-The curiosity memory also stores up to 64 questions generated from first-seen block types, entity types, item types, and environment patterns. Each question tracks its priority, attempts, latest experiment result, evidence, and whether it has been answered or parked. The \`investigate\` action selects an open question and tries an allowlisted experiment when an appropriate target or controller is available. Questions without a safe test remain unresolved rather than being treated as facts.
+The curiosity memory also stores up to 64 questions generated from first-seen block types, entity types, item types, and environment patterns. In `curious` mode, the body schedules a bounded experiment after spawn and then every 15 seconds, while the neural `investigate` action can also select an eligible question. Each question tracks its priority, attempts, latest experiment result, evidence, and whether it has been answered or parked. The \`investigate\` action selects an open question and tries an allowlisted experiment when an appropriate target or controller is available. Questions without a safe test remain unresolved rather than being treated as facts.
 
 ## Inventory perception
 
