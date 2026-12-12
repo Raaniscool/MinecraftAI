@@ -9,6 +9,10 @@ const { createInventorySnapshot, inventorySignature } = require("./inventory_per
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
+const {
+  isSafeInteractableEntity,
+  activateSafeEntity
+} = require("./entity_interaction");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const {
@@ -50,6 +54,15 @@ const BLOCK_AUTONOMY_INTERVAL_MS = 20000;
 const CURIOSITY_ENABLED = BLOCK_AUTONOMY_MODE === "curious";
 const CURIOSITY_INTERVAL_MS = 5000;
 const CRAFTING_INTERVAL_MS = 30000;
+const FOOD_PRIORITY = [
+  "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
+  "cooked_rabbit", "cooked_salmon", "cooked_cod", "baked_potato",
+  "bread", "pumpkin_pie", "golden_carrot", "carrot", "apple",
+  "melon_slice", "sweet_berries", "glow_berries", "dried_kelp",
+  "cookie", "beetroot", "chorus_fruit", "beetroot_soup",
+  "mushroom_stew", "rabbit_stew", "golden_apple"
+];
+const FOOD_ITEM_NAMES = new Set(FOOD_PRIORITY);
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
@@ -81,6 +94,7 @@ let blockAutonomyInitialTimer = null;
 let blockAutonomyTimer = null;
 let worldActionBusy = false;
 let shuttingDown = false;
+let lastCuriosityQuestionId = null;
 
 function recordEvent(eventType, details = {}) {
   const event = {
@@ -141,8 +155,21 @@ function runCuriosityObservation(trigger = "scheduled") {
         new_region: result.new_region,
         novelty_score: result.novelty_score,
         visible_block_types: result.visible_block_types,
-        nearby_entity_types: result.nearby_entity_types
+        nearby_entity_types: result.nearby_entity_types,
+        new_item_types: result.new_item_types,
+        open_question_count: result.open_question_count
       });
+      const question = curiosity.chooseQuestion();
+      if (question && question.id !== lastCuriosityQuestionId) {
+        lastCuriosityQuestionId = question.id;
+        recordEvent("curiosity_question_raised", {
+          question_id: question.id,
+          kind: question.kind,
+          subject: question.subject,
+          question: question.question,
+          priority: question.priority
+        });
+      }
     }
   } catch (error) {
     recordEvent("curiosity_observation_failed", {
@@ -171,37 +198,39 @@ function startCuriositySystems(trigger = "spawn") {
 
 async function runCraftingCycle(trigger = "scheduled") {
   if (
-    !CURIOSITY_ENABLED ||
     !bot ||
     !bot.entity ||
     !craftingAutonomy ||
     worldActionBusy ||
     shuttingDown ||
     (Number.isFinite(bot.health) && bot.health <= 0)
-  ) return;
+  ) {
+    return { success: false, action: "craft", reason: "crafting_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, action: "craft", reason: "interaction_window_open" };
+  }
 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
   if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-    recordEvent("crafting_paused", {
+    const result = {
+      success: false,
+      action: "craft",
       reason: "hostile_nearby",
       hostile_name: threat.name || "unknown",
       hostile_distance: Number(threat.distance)
-    });
-    return;
+    };
+    recordEvent("crafting_paused", result);
+    return result;
   }
 
   const decision = craftingAutonomy.chooseDecision();
   if (decision.action === "idle") {
-    try {
-      await craftingAutonomy.runCycle(trigger, decision);
-    } catch (error) {
-      recordEvent("crafting_cycle_failed", {
-        message: error && error.message ? error.message : String(error)
-      });
-    }
-    return;
+    const result = await craftingAutonomy.runCycle(trigger, decision);
+    recordEvent("crafting_cycle_finished", result);
+    return result;
   }
 
   worldActionBusy = true;
@@ -219,10 +248,16 @@ async function runCraftingCycle(trigger = "scheduled") {
   try {
     const result = await craftingAutonomy.runCycle(trigger, decision);
     recordEvent("crafting_cycle_finished", result);
+    return result;
   } catch (error) {
-    recordEvent("crafting_cycle_failed", {
+    const result = {
+      success: false,
+      action: decision.action,
+      reason: "crafting_cycle_failed",
       message: error && error.message ? error.message : String(error)
-    });
+    };
+    recordEvent("crafting_cycle_failed", result);
+    return result;
   } finally {
     worldActionBusy = false;
     if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
@@ -240,37 +275,36 @@ async function runCraftingCycle(trigger = "scheduled") {
     }
   }
 }
-
 async function runAutonomousBlockCycle(trigger = "scheduled") {
   if (
     !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown ||
     (Number.isFinite(bot.health) && bot.health <= 0)
-  ) return;
+  ) return { success: false, action: "idle", reason: "gathering_unavailable" };
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, action: "idle", reason: "interaction_window_open" };
+  }
 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
   if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-    recordEvent("block_autonomy_paused", {
+    const result = {
+      success: false,
+      action: "idle",
       reason: "hostile_nearby",
       hostile_name: threat.name || "unknown",
       hostile_distance: Number(threat.distance)
-    });
-    return;
+    };
+    recordEvent("block_autonomy_paused", result);
+    return result;
   }
 
   const decision = blockAutonomy.chooseDecision();
   if (decision.action === "idle") {
     recordEvent("block_autonomy_cycle_started", { trigger, planned_action: "idle" });
-    try {
-      const result = await blockAutonomy.runCycle(trigger, decision);
-      recordEvent("block_autonomy_cycle_finished", result);
-    } catch (error) {
-      recordEvent("block_autonomy_cycle_failed", {
-        message: error && error.message ? error.message : String(error)
-      });
-    }
-    return;
+    const result = await blockAutonomy.runCycle(trigger, decision);
+    recordEvent("block_autonomy_cycle_finished", result);
+    return result;
   }
 
   worldActionBusy = true;
@@ -287,10 +321,16 @@ async function runAutonomousBlockCycle(trigger = "scheduled") {
   try {
     const result = await blockAutonomy.runCycle(trigger, decision);
     recordEvent("block_autonomy_cycle_finished", result);
+    return result;
   } catch (error) {
-    recordEvent("block_autonomy_cycle_failed", {
+    const result = {
+      success: false,
+      action: decision.action,
+      reason: "block_autonomy_cycle_failed",
       message: error && error.message ? error.message : String(error)
-    });
+    };
+    recordEvent("block_autonomy_cycle_failed", result);
+    return result;
   } finally {
     worldActionBusy = false;
     if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
@@ -308,7 +348,6 @@ async function runAutonomousBlockCycle(trigger = "scheduled") {
     }
   }
 }
-
 function startBlockAutonomyLoop(trigger = "spawn") {
   if (
     (BLOCK_AUTONOMY_MODE !== "blocks" && !CURIOSITY_ENABLED) ||
@@ -395,31 +434,37 @@ async function runBlockBreakTrial(trigger = "configured_task") {
 
 async function runInteractionAction(action, policy, observationSequence) {
   if (!interactability || !bot || !bot.entity || shuttingDown) {
+    const rejected = { success: false, reason: "interactability_not_ready" };
     recordEvent("interaction_action_rejected", {
       action_name: action && action.name ? action.name : "unknown",
-      reason: "interactability_not_ready"
+      ...rejected
     });
-    return;
+    return rejected;
   }
   if (worldActionBusy || interactability.isBusy()) {
+    const rejected = { success: false, reason: "world_interaction_busy" };
     recordEvent("interaction_action_rejected", {
       action_name: action.name,
-      reason: "world_interaction_busy"
+      ...rejected
     });
-    return;
+    return rejected;
   }
 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
   if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-    recordEvent("interaction_action_rejected", {
-      action_name: action.name,
+    const rejected = {
+      success: false,
       reason: "hostile_nearby",
       hostile_name: threat.name || "unknown",
       hostile_distance: Number(threat.distance)
+    };
+    recordEvent("interaction_action_rejected", {
+      action_name: action.name,
+      ...rejected
     });
-    return;
+    return rejected;
   }
 
   worldActionBusy = true;
@@ -439,7 +484,10 @@ async function runInteractionAction(action, policy, observationSequence) {
       equipment_destination: Number.isInteger(action.equipment_destination)
         ? action.equipment_destination
         : null,
-      hotbar_slot: Number.isInteger(action.hotbar_slot) ? action.hotbar_slot : null
+      hotbar_slot: Number.isInteger(action.hotbar_slot) ? action.hotbar_slot : null,
+      activate_target_index: Number.isInteger(action.activate_target_index)
+        ? action.activate_target_index
+        : null
     }
   });
 
@@ -456,11 +504,18 @@ async function runInteractionAction(action, policy, observationSequence) {
       destination: result && result.destination ? result.destination : null,
       window_open: Boolean(result && result.window && result.window.is_open)
     });
+    return result;
   } catch (error) {
+    const failure = {
+      success: false,
+      reason: "interaction_action_failed",
+      message: error && error.message ? error.message : String(error)
+    };
     recordEvent("interaction_action_failed", {
       action_name: action.name,
-      message: error && error.message ? error.message : String(error)
+      ...failure
     });
+    return failure;
   } finally {
     worldActionBusy = false;
     const interactionState = interactability ? interactability.observe() : null;
@@ -490,6 +545,259 @@ async function runInteractionAction(action, policy, observationSequence) {
   }
 }
 
+async function runEntityInteraction(entityIndex, observationSequence) {
+  if (
+    !bot || !bot.entity || !lastObservation ||
+    !Array.isArray(lastObservation.nearby_entities) ||
+    worldActionBusy || shuttingDown ||
+    (interactability && interactability.observe().window.is_open)
+  ) {
+    return { success: false, reason: "entity_interaction_unavailable" };
+  }
+  const target = lastObservation.nearby_entities[entityIndex];
+  if (!target || target.interactable !== true || !Number.isInteger(target.entity_id)) {
+    const result = { success: false, reason: "entity_target_not_allowlisted" };
+    recordEvent("entity_interaction_rejected", { entity_index: entityIndex, ...result });
+    return result;
+  }
+  const threat = lastObservation.navigation && lastObservation.navigation.nearest_hostile;
+  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+    const result = { success: false, reason: "hostile_nearby" };
+    recordEvent("entity_interaction_rejected", {
+      entity_index: entityIndex,
+      entity_name: target.name,
+      ...result
+    });
+    return result;
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_entity_interaction");
+  recordEvent("entity_interaction_started", {
+    entity_index: entityIndex,
+    entity_id: target.entity_id,
+    entity_name: target.name,
+    observation_sequence: observationSequence
+  });
+  try {
+    const result = await activateSafeEntity(bot, target.entity_id);
+    recordEvent(result.success ? "entity_interaction_completed" : "entity_interaction_rejected", {
+      entity_index: entityIndex,
+      ...result
+    });
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      reason: "entity_interaction_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("entity_interaction_failed", { entity_index: entityIndex, ...result });
+    return result;
+  } finally {
+    worldActionBusy = false;
+    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+      try {
+        navigator.start("neural_entity_interaction_finished");
+      } catch (error) {
+        console.warn("[MINEBRAIN PLANNER] Could not resume after entity interaction:", error.message);
+      }
+    }
+  }
+}
+
+async function runEatFoodAction(observationSequence) {
+  if (!bot || !bot.entity || !bot.inventory || worldActionBusy || shuttingDown) {
+    return { success: false, reason: "eating_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+  if (!Number.isFinite(Number(bot.food)) || Number(bot.food) > 15) {
+    return { success: false, reason: "hunger_not_low_enough" };
+  }
+  const threat = lastObservation && lastObservation.navigation
+    ? lastObservation.navigation.nearest_hostile
+    : null;
+  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+    return { success: false, reason: "hostile_nearby" };
+  }
+
+  const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
+  const food = (Array.isArray(items) ? items : [])
+    .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0)
+    .sort((a, b) => FOOD_PRIORITY.indexOf(a.name) - FOOD_PRIORITY.indexOf(b.name))[0];
+  if (!food) return { success: false, reason: "no_known_food_available" };
+  if (typeof bot.consume !== "function" || typeof bot.equip !== "function") {
+    return { success: false, reason: "consume_api_unavailable" };
+  }
+
+  const previousFood = Number(bot.food);
+  const previousHeld = bot.heldItem || null;
+  const itemName = food.name;
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_eat_food");
+  recordEvent("eating_started", {
+    item_name: itemName,
+    hunger_before: previousFood,
+    observation_sequence: observationSequence
+  });
+  try {
+    await bot.equip(food, "hand");
+    await bot.consume();
+    if (typeof bot.waitForTicks === "function") await bot.waitForTicks(2);
+    const result = {
+      success: Number(bot.food) > previousFood,
+      item_name: itemName,
+      hunger_before: previousFood,
+      hunger_after: Number(bot.food),
+      reason: Number(bot.food) > previousFood ? "food_consumed" : "hunger_increase_not_observed"
+    };
+    recordEvent(result.success ? "eating_completed" : "eating_unverified", result);
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      item_name: itemName,
+      reason: "eating_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("eating_failed", result);
+    return result;
+  } finally {
+    try {
+      if (previousHeld) {
+        const restore = (typeof bot.inventory.items === "function" ? bot.inventory.items() : [])
+          .find(item => item && item.slot === previousHeld.slot && item.type === previousHeld.type);
+        if (restore) await bot.equip(restore, "hand");
+      } else if (bot.heldItem && typeof bot.unequip === "function") {
+        await bot.unequip("hand");
+      }
+    } catch (error) {
+      recordEvent("held_item_restore_failed", {
+        reason: "after_eating",
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    worldActionBusy = false;
+    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+      try { navigator.start("neural_eat_food_finished"); } catch {}
+    }
+  }
+}
+
+async function runCuriosityExperiment(observationSequence) {
+  if (!curiosity || !bot || !bot.entity || worldActionBusy || shuttingDown) {
+    return { success: false, reason: "curiosity_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+  const question = curiosity.chooseQuestion();
+  if (!question) {
+    return { success: false, reason: "no_open_question" };
+  }
+
+  recordEvent("curiosity_question_selected", {
+    question_id: question.id,
+    kind: question.kind,
+    subject: question.subject,
+    question: question.question
+  });
+  recordEvent("curiosity_experiment_started", {
+    question_id: question.id,
+    experiment: question.kind,
+    observation_sequence: observationSequence
+  });
+
+  let result = { success: false, reason: "no_safe_experiment_available" };
+  if (question.kind === "entity" && lastObservation) {
+    const index = lastObservation.nearby_entities.findIndex(entity =>
+      entity && entity.interactable === true && entity.name === question.subject
+    );
+    if (index >= 0) result = await runEntityInteraction(index, observationSequence);
+  } else if (question.kind === "block" && lastObservation) {
+    const candidate = lastObservation.interaction.candidates.find(entry =>
+      entry && entry.block_name === question.subject &&
+      entry.available_operation === "activate_block" &&
+      entry.implemented === true
+    );
+    if (candidate) {
+      result = await runInteractionAction({
+        name: "activate_block",
+        activate_target_index: candidate.index
+      }, null, observationSequence) || result;
+    } else {
+      const openable = lastObservation.interaction.candidates.find(entry =>
+        entry && entry.block_name === question.subject &&
+        entry.available_operation === "open_container" &&
+        entry.implemented === true
+      );
+      if (openable) {
+        result = await runInteractionAction({
+          name: "open_interactable",
+          target_index: openable.index
+        }, null, observationSequence) || result;
+      }
+    }
+  } else if (question.kind === "item") {
+    const availability = craftingAutonomy ? craftingAutonomy.availability() : { available: false };
+    if (availability.available) result = await runCraftingCycle("curiosity_experiment");
+  } else if (question.kind === "environment_pattern") {
+    result = {
+      success: false,
+      reason: "exploration_needed",
+      evidence: "The exploration navigator will seek a less-visited region."
+    };
+  }
+
+  const recorded = curiosity.recordQuestionResult(question.id, {
+    success: result.success === true,
+    terminal: true,
+    reason: result.reason || "experiment_finished",
+    evidence: {
+      action_success: result.success === true,
+      output: result.output || null,
+      entity_name: result.entity_name || null,
+      block_name: result.block_name || null
+    }
+  });
+  recordEvent("curiosity_experiment_result", {
+    question_id: question.id,
+    success: result.success === true,
+    reason: result.reason || "experiment_finished",
+    attempts: recorded ? recorded.attempts : null,
+    question_status: recorded ? recorded.status : "missing"
+  });
+  return result;
+}
+
+function dispatchWorldAction(actionName, observationSequence, operation) {
+  Promise.resolve()
+    .then(operation)
+    .then(result => {
+      recordEvent("action_applied", {
+        action_name: actionName,
+        success: Boolean(result && result.success),
+        reason: result && result.reason ? result.reason : null,
+        observation_sequence: observationSequence
+      });
+    })
+    .catch(error => {
+      recordEvent("action_failed", {
+        action_name: actionName,
+        observation_sequence: observationSequence,
+        message: error && error.message ? error.message : String(error)
+      });
+    });
+}
+
 function applyAction(action, policy, observationSequence) {
   if (
     !bot ||
@@ -505,6 +813,26 @@ function applyAction(action, policy, observationSequence) {
 
   if (INTERACTION_ACTION_SET.has(action.name)) {
     void runInteractionAction(action, policy, observationSequence);
+    return;
+  }
+
+  const windowOpen = interactability && interactability.observe().window.is_open;
+  const policyWorldActions = {
+    craft_item: () => runCraftingCycle("neural_policy"),
+    gather_resource: () => runAutonomousBlockCycle("neural_policy"),
+    eat_food: () => runEatFoodAction(observationSequence),
+    interact_entity: () => runEntityInteraction(action.entity_index, observationSequence),
+    investigate: () => runCuriosityExperiment(observationSequence)
+  };
+  if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
+    if (windowOpen || worldActionBusy) {
+      recordEvent("action_rejected", {
+        action_name: action.name,
+        reason: windowOpen ? "interaction_window_open" : "world_action_busy"
+      });
+      return;
+    }
+    dispatchWorldAction(action.name, observationSequence, policyWorldActions[action.name]);
     return;
   }
 
@@ -665,19 +993,33 @@ function getObservation() {
       if (!entity || entity === bot.entity || !entity.position) return false;
       return entity.position.distanceTo(position) <= 8;
     })
-    .map(entity => ({
-      entity_id: entity.id,
-      name: entity.name || "unknown",
-      username: entity.username || null,
-      type: entity.type || "unknown",
-      hostile: isHostileEntity(entity),
-      position: {
-        x: Number(entity.position.x.toFixed(2)),
-        y: Number(entity.position.y.toFixed(2)),
-        z: Number(entity.position.z.toFixed(2))
-      },
-      distance: Number(entity.position.distanceTo(position).toFixed(2))
-    }));
+    .map(entity => {
+      const registryEntity = bot.registry && bot.registry.entitiesByName
+        ? bot.registry.entitiesByName[entity.name]
+        : null;
+      const distance = entity.position.distanceTo(position);
+      return {
+        entity_id: entity.id,
+        entity_type_id: registryEntity && Number.isInteger(registryEntity.id)
+          ? registryEntity.id
+          : 0,
+        name: entity.name || "unknown",
+        username: entity.username || null,
+        type: entity.type || "unknown",
+        hostile: isHostileEntity(entity),
+        interactable: isSafeInteractableEntity(entity) &&
+          distance <= 4.5 &&
+          (typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entity)),
+        position: {
+          x: Number(entity.position.x.toFixed(2)),
+          y: Number(entity.position.y.toFixed(2)),
+          z: Number(entity.position.z.toFixed(2))
+        },
+        distance: Number(distance.toFixed(2))
+      };
+    })
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 8);
 
   const hostiles = nearbyEntities
     .filter(entity => entity.hostile)
@@ -740,7 +1082,11 @@ function getObservation() {
             slots: []
           }
         },
-    curiosity: curiosity ? curiosity.latest : null,
+    curiosity: curiosity
+      ? { ...curiosity.summary(), ...(curiosity.latest || {}) }
+      : null,
+    crafting: craftingAutonomy ? craftingAutonomy.availability() : { available: false },
+    block_autonomy: blockAutonomy ? blockAutonomy.availability() : { available: false },
     navigation,
     nearby_entities: nearbyEntities
   };
