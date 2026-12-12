@@ -268,7 +268,14 @@ function createGoalNavigator(bot, options = {}) {
       typeof bot.pathfinder.setGoal !== "function"
     ) return false;
 
-    if (enabled) bot.pathfinder.setGoal(null);
+    if (enabled && activeGoal) {
+      const replacedTarget = targetDetails();
+      bot.pathfinder.setGoal(null);
+      recordEvent("navigation_stopped", {
+        reason: "superseded_by_manual_goal",
+        target: replacedTarget
+      });
+    }
     configureMovements();
     bindEvents();
     enabled = true;
