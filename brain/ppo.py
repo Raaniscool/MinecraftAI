@@ -122,20 +122,34 @@ class PPOTrainer:
             if not masks[head_name][parameter]:
                 raise ValueError(f"{head_name} selects an unavailable parameter.")
 
+        trajectory_end = transition.get("trajectory_end", False)
+        if not isinstance(trajectory_end, bool):
+            raise ValueError("trajectory_end must be a boolean.")
+
         self.rollout.append({
             **transition,
             "action_parameters": dict(action_parameters),
+            "trajectory_end": trajectory_end,
         })
         self.total_timesteps += 1
         if len(self.rollout) >= self.rollout_size:
             return self.update()
         return None
 
-    def flush(self, minimum_size: int = 8) -> dict[str, float] | None:
-        """Train a shorter final rollout when enough samples are available."""
+    def flush(self, minimum_size: int = 2) -> dict[str, float] | None:
+        """Train a shorter final rollout when at least two samples are available."""
+        if minimum_size < 2:
+            raise ValueError("minimum_size must be at least 2 for PPO.")
         if len(self.rollout) >= minimum_size:
             return self.update()
         return None
+
+    def mark_rollout_boundary(self) -> bool:
+        """Stop GAE from crossing a step executed outside the neural policy."""
+        if not self.rollout:
+            return False
+        self.rollout[-1]["trajectory_end"] = True
+        return True
 
     def discard_partial_rollout(self) -> int:
         """Discard a too-small on-policy batch after its transitions are persisted."""
@@ -237,6 +251,10 @@ class PPOTrainer:
         dones = torch.tensor(
             [item["done"] for item in batch], dtype=torch.float32
         )
+        trajectory_ends = torch.tensor(
+            [item.get("trajectory_end", False) for item in batch],
+            dtype=torch.float32,
+        )
 
         self.model.eval()
         with torch.no_grad():
@@ -246,6 +264,9 @@ class PPOTrainer:
         generalized_advantage = 0.0
         for index in reversed(range(len(batch))):
             continuation = 1.0 - dones[index]
+            trace_continuation = 1.0 - torch.maximum(
+                dones[index], trajectory_ends[index]
+            )
             delta = (
                 rewards[index]
                 + self.gamma * next_values[index] * continuation
@@ -255,7 +276,7 @@ class PPOTrainer:
                 delta
                 + self.gamma
                 * self.gae_lambda
-                * continuation
+                * trace_continuation
                 * generalized_advantage
             )
             advantages[index] = generalized_advantage

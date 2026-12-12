@@ -115,6 +115,7 @@ class BrainTests(unittest.TestCase):
                     {
                         "observation": observation,
                         "action_index": decision["action_index"],
+                        "action_parameters": decision["action_parameters"],
                         "old_log_probability": decision["log_probability"],
                         "value_estimate": decision["value_estimate"],
                         "reward": 0.99 if index % 2 == 0 else -0.01,
@@ -168,6 +169,7 @@ class BrainTests(unittest.TestCase):
                     {
                         "observation": observation,
                         "action_index": decision["action_index"],
+                        "action_parameters": decision["action_parameters"],
                         "old_log_probability": decision["log_probability"],
                         "value_estimate": decision["value_estimate"],
                         "reward": 0.99 if index % 2 == 0 else -0.01,

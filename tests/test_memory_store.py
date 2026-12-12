@@ -12,7 +12,10 @@ from memory.store import (
     record_message,
     record_training_update,
     record_transition,
+    SCHEMA_VERSION,
+    migrate_compact_transitions,
 )
+from brain.actions import ACTION_NAMES
 
 
 class MemoryStoreTests(unittest.TestCase):
@@ -100,7 +103,7 @@ class MemoryStoreTests(unittest.TestCase):
             "action_name": "forward",
             "duration_ticks": 8,
             "value_estimate": 0.0,
-            "probabilities": [1.0 / 9.0] * 9,
+            "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
         }
         record_decision(
             self.connection, "minebrain-test", "run-test-001", 1, decision
@@ -157,13 +160,12 @@ class MemoryStoreTests(unittest.TestCase):
             next_observation_sequence=2,
             action_index=1,
             action_name="forward",
+            action_parameters={},
             old_log_probability=-2.1972,
             value_estimate=0.0,
             reward=0.99,
             reward_components={"discovery": 1.0, "step_cost": -0.01},
             done=False,
-            observation=observation["payload"],
-            next_observation=next_observation["payload"],
         )
         transition = self.connection.execute(
             "SELECT reward, done, action_name FROM transitions"
@@ -252,7 +254,7 @@ class MemoryStoreTests(unittest.TestCase):
         upgraded = open_database(legacy_path)
         try:
             version = upgraded.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 3)
+            self.assertEqual(version, SCHEMA_VERSION)
             record = upgraded.execute(
                 "SELECT payload_json FROM records WHERE record_id = 1"
             ).fetchone()
@@ -267,6 +269,117 @@ class MemoryStoreTests(unittest.TestCase):
             self.assertIn("training_updates", tables)
         finally:
             upgraded.close()
+
+    def test_schema_v4_compacts_transition_json_without_losing_experiences(self) -> None:
+        legacy_path = Path(self.temp_dir.name) / "legacy_v4.sqlite3"
+        legacy = sqlite3.connect(legacy_path)
+        legacy.row_factory = sqlite3.Row
+        legacy.execute("PRAGMA foreign_keys = ON")
+        legacy.executescript(
+            """
+            CREATE TABLE agents (
+                agent_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE runs (
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                status TEXT NOT NULL,
+                PRIMARY KEY (agent_id, run_id),
+                FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
+            );
+            CREATE TABLE records (
+                record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                message_type TEXT NOT NULL,
+                sent_at_ms INTEGER NOT NULL,
+                recorded_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, sequence),
+                FOREIGN KEY (agent_id, run_id) REFERENCES runs(agent_id, run_id)
+            );
+            CREATE TABLE transitions (
+                transition_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                next_observation_sequence INTEGER,
+                action_index INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL DEFAULT '{}',
+                old_log_probability REAL NOT NULL,
+                value_estimate REAL NOT NULL,
+                reward REAL NOT NULL,
+                reward_components_json TEXT NOT NULL,
+                done INTEGER NOT NULL,
+                observation_json TEXT NOT NULL,
+                next_observation_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, observation_sequence),
+                FOREIGN KEY (agent_id, run_id) REFERENCES runs(agent_id, run_id),
+                FOREIGN KEY (agent_id, run_id, observation_sequence)
+                    REFERENCES records(agent_id, run_id, sequence)
+            );
+            CREATE INDEX idx_transitions_run
+                ON transitions(agent_id, run_id, transition_id);
+            INSERT INTO agents VALUES ('agent', '2026-12-01T00:00:00Z');
+            INSERT INTO runs VALUES (
+                'agent', 'run', '2026-12-01T00:00:00Z', NULL, 'active'
+            );
+            INSERT INTO records VALUES (
+                1, 'agent', 'run', 1, 'observation', 1790000000000,
+                '2026-12-01T00:00:00Z', '{"health":20}'
+            );
+            INSERT INTO records VALUES (
+                2, 'agent', 'run', 2, 'observation', 1790000001000,
+                '2026-12-01T00:00:01Z', '{"health":19}'
+            );
+            INSERT INTO transitions VALUES (
+                7, 'agent', 'run', 1, 2, 1, 'forward', '{}',
+                -2.0, 0.25, 0.75, '{"discovery":1.0}', 0,
+                '{"health":20}', '{"health":19}', '2026-12-01T00:00:01Z'
+            );
+            PRAGMA user_version = 4;
+            """
+        )
+
+        try:
+            migrate_compact_transitions(legacy)
+            self.assertEqual(
+                legacy.execute("PRAGMA user_version").fetchone()[0],
+                SCHEMA_VERSION,
+            )
+            transition_columns = {
+                row["name"]
+                for row in legacy.execute("PRAGMA table_info(transitions)")
+            }
+            self.assertNotIn("observation_json", transition_columns)
+            self.assertNotIn("next_observation_json", transition_columns)
+
+            transition = legacy.execute(
+                """
+                SELECT transition_id, observation_sequence,
+                       next_observation_sequence, action_name, reward, done
+                FROM transitions
+                """
+            ).fetchone()
+            self.assertEqual(transition["transition_id"], 7)
+            self.assertEqual(transition["observation_sequence"], 1)
+            self.assertEqual(transition["next_observation_sequence"], 2)
+            self.assertEqual(transition["action_name"], "forward")
+            self.assertAlmostEqual(transition["reward"], 0.75)
+            self.assertEqual(transition["done"], 0)
+            self.assertEqual(
+                legacy.execute("SELECT COUNT(*) FROM records").fetchone()[0],
+                2,
+            )
+            self.assertEqual(legacy.execute("PRAGMA foreign_key_check").fetchall(), [])
+        finally:
+            legacy.close()
 
     def test_rejects_unsupported_protocol(self) -> None:
         message = self.make_message("event", 1, {"event_type": "spawned"})

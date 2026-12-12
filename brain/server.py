@@ -89,8 +89,6 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             reward=reward,
             reward_components=reward_components,
             done=done,
-            observation=pending["observation"],
-            next_observation=next_observation,
         )
         metrics = None
         if pending.get("policy_trainable", True):
@@ -195,18 +193,18 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
 
             if event_name in ("safety_override", "control_override") and pending is not None:
                 pending["policy_trainable"] = False
-                discarded = self.server.agent.discard_partial_rollout()
+                boundary_marked = self.server.agent.mark_rollout_boundary()
                 override_label = (
                     "Safety override"
                     if event_name == "safety_override"
                     else "Goal-navigation control override"
                 )
                 logging.info(
-                    "%s detected; excluded policy action %s from PPO and discarded "
-                    "%s earlier partial rollout samples.",
+                    "%s detected; excluded overridden policy action %s from PPO. "
+                    "Earlier valid rollout samples were preserved%s.",
                     override_label,
                     pending["action_name"],
-                    discarded,
+                    " and a GAE boundary was recorded" if boundary_marked else "",
                 )
 
             if event_name in ("death", "run_ended") and pending is not None:
@@ -226,7 +224,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 pending_holder[0] = None
 
             if event_name == "run_ended":
-                metrics = self.server.agent.flush_rollout(minimum_size=8)
+                metrics = self.server.agent.flush_rollout(minimum_size=2)
                 self._save_update(connection, agent_id, run_id, metrics)
                 if metrics is None:
                     discarded = self.server.agent.discard_partial_rollout()

@@ -220,13 +220,18 @@ class BrainAgent:
             self.save_trained_checkpoint()
         return metrics
 
-    def flush_rollout(self, minimum_size: int = 8) -> dict[str, float] | None:
+    def flush_rollout(self, minimum_size: int = 2) -> dict[str, float] | None:
         if not self.training_enabled or self.trainer is None:
             return None
         metrics = self.trainer.flush(minimum_size=minimum_size)
         if metrics is not None:
             self.save_trained_checkpoint()
         return metrics
+
+    def mark_rollout_boundary(self) -> bool:
+        if not self.training_enabled or self.trainer is None:
+            return False
+        return self.trainer.mark_rollout_boundary()
 
     def discard_partial_rollout(self) -> int:
         if not self.training_enabled or self.trainer is None:
