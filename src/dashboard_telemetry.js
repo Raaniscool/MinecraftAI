@@ -12,6 +12,7 @@ function createDashboardTelemetryClient(options = {}) {
   let socket = null;
   let reconnectTimer = null;
   let connecting = false;
+  let connected = false;
   let closed = false;
   let droppedRecords = 0;
   const queue = [];
@@ -26,7 +27,7 @@ function createDashboardTelemetryClient(options = {}) {
   }
 
   function flush() {
-    if (!socket || socket.destroyed || !socket.writable) return;
+    if (!connected || !socket || socket.destroyed || !socket.writable) return;
     while (queue.length && socket && socket.writable) {
       const line = queue.shift();
       if (!socket.write(line)) {
@@ -54,6 +55,7 @@ function createDashboardTelemetryClient(options = {}) {
 
     client.once("connect", () => {
       connecting = false;
+      connected = true;
       flush();
     });
 
@@ -65,6 +67,7 @@ function createDashboardTelemetryClient(options = {}) {
     client.once("close", () => {
       if (socket === client) socket = null;
       connecting = false;
+      connected = false;
       scheduleReconnect();
     });
   }
@@ -98,6 +101,7 @@ function createDashboardTelemetryClient(options = {}) {
     queue.length = 0;
     if (socket && !socket.destroyed) socket.end();
     socket = null;
+    connected = false;
   }
 
   return {
