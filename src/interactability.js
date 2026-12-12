@@ -92,6 +92,19 @@ function normalizePosition(position) {
   };
 }
 
+function toBlockVector(bot, position) {
+  const origin = bot && bot.entity && bot.entity.position;
+  if (!origin || typeof origin.offset !== "function" || !position) return position;
+
+  // Mineflayer's blockAt expects a Vec3, not the plain JSON-safe position
+  // objects used in observations and action payloads.
+  return origin.offset(
+    finiteNumber(position.x) - finiteNumber(origin.x),
+    finiteNumber(position.y) - finiteNumber(origin.y),
+    finiteNumber(position.z) - finiteNumber(origin.z)
+  );
+}
+
 function getWindowSnapshot(bot) {
   const window = bot && bot.currentWindow;
   if (!window) {
@@ -171,7 +184,7 @@ function findNearbyInteractables(bot, options = {}) {
       if (seen.has(key)) return null;
       seen.add(key);
 
-      const block = bot.blockAt(normalized);
+      const block = bot.blockAt(toBlockVector(bot, normalized));
       const catalog = block && catalogForBlockName(block.name);
       if (!block || !catalog) return null;
 
@@ -296,7 +309,7 @@ function createInteractability(bot, options = {}) {
           return reject(name, "window_already_open");
         }
 
-        const block = bot.blockAt(targetPosition);
+        const block = bot.blockAt(toBlockVector(bot, targetPosition));
         if (!block || !catalogForBlockName(block.name)) {
           return reject(name, "target_not_interactable", {
             position: targetPosition
