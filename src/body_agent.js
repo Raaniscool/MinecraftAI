@@ -945,10 +945,42 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
           entry.implemented === true
         );
         if (openable) {
-          result = await runInteractionAction({
+          const opened = await runInteractionAction({
             name: "open_interactable",
             target_index: openable.index
           }, null, observationSequence) || result;
+
+          const openWindow = interactability ? interactability.observe().window : null;
+          if (opened.success && openWindow && openWindow.is_open) {
+            const visibleItems = (Array.isArray(openWindow.slots) ? openWindow.slots : [])
+              .filter(slot => slot && slot.item && typeof slot.item.name === "string")
+              .slice(0, 12)
+              .map(slot => ({
+                slot: slot.slot,
+                name: slot.item.name,
+                count: Number(slot.item.count) || 0
+              }));
+            const closeResult = await runInteractionAction({
+              name: "window_close"
+            }, null, observationSequence);
+            result = {
+              success: Boolean(closeResult && closeResult.success),
+              answered: false,
+              terminal: !(closeResult && closeResult.success),
+              reason: closeResult && closeResult.success
+                ? "workstation_opened_inspected_and_closed"
+                : "workstation_window_close_failed",
+              evidence: {
+                block_name: question.subject,
+                window_type: openWindow.window_type || null,
+                slot_count: openWindow.slot_count || 0,
+                visible_items: visibleItems,
+                closed_successfully: Boolean(closeResult && closeResult.success)
+              }
+            };
+          } else {
+            result = opened;
+          }
         } else if (blockAutonomy && typeof blockAutonomy.chooseDecisionForBlockName === "function") {
           const blockDecision = blockAutonomy.chooseDecisionForBlockName(question.subject);
           if (blockDecision.action === "break") {
