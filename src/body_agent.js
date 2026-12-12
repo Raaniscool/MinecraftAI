@@ -1226,18 +1226,15 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (navigator && navigator.isControlling()) {
-    recordEvent("control_override", {
-      controller: "goal_pathfinder",
+    const interruptedTarget = navigator.target;
+    navigator.stop("superseded_by_neural_policy");
+    recordEvent("movement_controller_handoff", {
+      from: "pathfinder",
+      to: "neural_policy",
       policy_action: action.name,
-      reason: "goal_navigation",
-      target: navigator.target
+      interrupted_target: interruptedTarget,
+      reason: "policy_selected_a_direct_action"
     });
-    console.log(
-      "[MINEBRAIN PLANNER] A* navigation controls movement; policy action",
-      action.name,
-      "was recorded but not executed."
-    );
-    return;
   }
 
   let executedActionName = action.name;
