@@ -280,6 +280,34 @@ test("autonomous controller breaks and verifies one common resource block", asyn
   assert.equal(limited.reason, "action_limit_reached");
 });
 
+test("manual gather commands have a separate bounded budget from background autonomy", async () => {
+  const first = makeBlock("oak_log", 11, 63, -6);
+  const second = makeBlock("oak_log", 12, 63, -6);
+  const third = makeBlock("oak_log", 13, 63, -6);
+  const { bot } = makeBot([first, second, third]);
+  const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
+
+  const firstDecision = autonomy.chooseDecisionForBlockName("oak_log");
+  const firstResult = await autonomy.runCycle("user_command", firstDecision);
+  assert.equal(firstResult.success, true);
+
+  const secondDecision = autonomy.chooseDecisionForBlockName("oak_log");
+  const secondResult = await autonomy.runCycle("user_command", secondDecision);
+  assert.equal(secondResult.success, true);
+  assert.equal(autonomy.manualActionsCompleted, 2);
+  assert.equal(autonomy.actionsCompleted, 0);
+
+  const automaticResult = await autonomy.runCycle("background");
+  assert.equal(automaticResult.success, true);
+  assert.equal(autonomy.actionsCompleted, 1);
+  const limitedAutomatic = await autonomy.runCycle("background");
+  assert.equal(limitedAutomatic.reason, "action_limit_reached");
+
+  autonomy.resetManualCommandBudget();
+  assert.equal(autonomy.manualActionsCompleted, 0);
+  assert.equal(autonomy.maxUserCommandActions, 64);
+});
+
 test("finds a safe marker placement beside the player, not inside its own feet column", () => {
   const support = makeBlock("stone", 11, 63, -6);
   const target = makeBlock("air", 11, 64, -6, { boundingBox: "empty" });
