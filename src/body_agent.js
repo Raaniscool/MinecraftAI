@@ -998,7 +998,7 @@ function getObservation() {
   const blockBelow = bot.blockAt(position.offset(0, -1, 0));
   const velocity = bot.entity.velocity || { x: 0, y: 0, z: 0 };
 
-  const nearbyEntities = Object.values(bot.entities)
+  const nearbyEntitiesAll = Object.values(bot.entities)
     .filter(entity => {
       if (!entity || entity === bot.entity || !entity.position) return false;
       return entity.position.distanceTo(position) <= 8;
@@ -1028,12 +1028,9 @@ function getObservation() {
         distance: Number(distance.toFixed(2))
       };
     })
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, 8);
-
-  const hostiles = nearbyEntities
-    .filter(entity => entity.hostile)
     .sort((a, b) => a.distance - b.distance);
+  const hostiles = nearbyEntitiesAll.filter(entity => entity.hostile);
+  const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
   const navigation = scanNavigation(bot);
   navigation.hostile_count = hostiles.length;
   navigation.nearest_hostile = hostiles.length > 0 ? hostiles[0] : null;
