@@ -441,3 +441,24 @@ test("notifies the movement authority when A* starts and suspends", () => {
   navigator.stop("test_finish");
   assert.equal(changes.at(-1).active, false);
 });
+
+test("does not count vertical bobbing as progress toward an XZ navigation goal", async () => {
+  const bot = makeBot();
+  let now = 20000;
+  const navigator = createGoalNavigator(bot, {
+    clock: () => now,
+    stuckTimeoutMs: 5000,
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+
+  navigator.start("vertical_bobbing_test");
+  bot.entity.position = { x: 10, y: 65, z: -5 };
+  now += 5000;
+  const result = navigator.checkProgress(now);
+  assert.equal(result.recovered, true);
+  assert.equal(result.attempt, 1);
+  await new Promise(resolve => setImmediate(resolve));
+});
