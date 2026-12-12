@@ -276,19 +276,20 @@ def migrate_compact_transitions(connection: sqlite3.Connection) -> None:
             ON transitions(agent_id, run_id, transition_id)
             """
         )
+        foreign_key_errors = connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall()
+        if foreign_key_errors:
+            raise RuntimeError(
+                "Foreign-key validation failed during compaction. "
+                f"First issue: {tuple(foreign_key_errors[0])}"
+            )
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         connection.execute("RELEASE SAVEPOINT compact_transition_migration")
     except Exception:
         connection.execute("ROLLBACK TO SAVEPOINT compact_transition_migration")
         connection.execute("RELEASE SAVEPOINT compact_transition_migration")
         raise
-
-    foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
-    if foreign_key_errors:
-        raise RuntimeError(
-            "Foreign-key validation failed after compaction; restore the backup. "
-            f"First issue: {tuple(foreign_key_errors[0])}"
-        )
 
 
 def _required_text(value: Any, field: str, max_length: int = 128) -> str:
