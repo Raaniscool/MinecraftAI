@@ -260,27 +260,28 @@ test("retries A* no-path results and escalates to parkour before releasing contr
   ), true);
 });
 
-test("stops goal control when A* search times out", async () => {
+test("retries pathfinder timeouts before marking a destination unreachable", async () => {
   const bot = makeBot();
   const events = [];
   const navigator = makeNavigator(bot, events);
-
   navigator.start("test");
-  bot.emit("path_update", { status: "timeout", path: [] });
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    bot.emit("path_update", { status: "timeout", path: [] });
+    await new Promise(resolve => setImmediate(resolve));
+    if (attempt < 3) {
+      assert.equal(navigator.isControlling(), true);
+      assert.ok(navigator.target);
+    }
+  }
 
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.target, null);
-  assert.equal(bot.pathfinder.goal !== null, true);
-  await new Promise(resolve => setImmediate(resolve));
   assert.equal(bot.pathfinder.goal, null);
-  assert.equal(
-    events.some(
-      event =>
-        event.name === "navigation_goal_failed" &&
-        event.details.reason === "timeout"
-    ),
-    true
-  );
+  assert.equal(events.some(event =>
+    event.name === "navigation_goal_failed" &&
+    event.details.reason === "timeout"
+  ), true);
 });
 
 test("records path resets so automatic replanning can be audited", () => {
