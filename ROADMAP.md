@@ -160,7 +160,8 @@ See [docs/CURIOSITY_AND_CRAFTING.md](docs/CURIOSITY_AND_CRAFTING.md) for mode en
 
 - Added an interactive PowerShell command console for bounded explore, pause/resume, status, resource-gathering, crafting, eating, and investigation requests.
 - Added one-shot A* targets so gather commands can route to a nearby resource without the regular waypoint planner immediately replacing the requested destination.
-- Added a conservative hunger fallback that eats known inventory food at very low hunger and reports when no food is available. Food foraging remains future work.
+- Added a conservative hunger fallback that eats known inventory food at very low hunger and reports when no food is available.
+- Added a bounded `find food` command for visible ripe sweet-berry bushes. It activates the bush, attempts nearby drop pickup, and verifies that food inventory increased. Other crop and food-source foraging remain future work.
 - Expanded Mineflayer interaction adapters for generic workstations, furnace-family windows, anvils, enchanting tables, and safe world-block activations. Dedicated workstation strategies and live compatibility tests remain required.
 - Increased the bounded post-break dropped-item scan and added repeatable manual gathering commands with inventory targets.
 - Added neural-policy-only task outcome shaping for selected gathering, crafting, eating, investigation, and interaction actions. User and symbolic-scheduler commands are not used as neural policy rewards.
