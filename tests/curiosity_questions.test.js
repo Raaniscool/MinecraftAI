@@ -75,6 +75,7 @@ test("records evidence for an answered question and preserves its status after r
 
     const updated = first.recordQuestionResult(question.id, {
       success: true,
+      answered: true,
       reason: "experiment_verified",
       evidence: { output: "oak_planks" }
     });
@@ -122,6 +123,17 @@ test("keeps a successful exploration probe open until the hypothesis has evidenc
     });
     assert.equal(second.status, "open");
     assert.equal(second.evidence.length, 2);
+
+    const third = curiosity.recordQuestionResult(question.id, {
+      success: true,
+      answered: false,
+      terminal: false,
+      reason: "third_observation",
+      evidence: { third_probe: true }
+    });
+    assert.equal(third.status, "evidence_ready");
+    assert.equal(third.evidence.length, 3);
+    assert.equal(third.last_result.answered, false);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
