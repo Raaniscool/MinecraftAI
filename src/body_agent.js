@@ -899,12 +899,16 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
         ? navigator.start("curiosity_environment_pattern")
         : false;
       result = {
-        success: false,
+        success: Boolean(selected),
+        answered: false,
         terminal: !selected,
-        reason: selected ? "exploration_started" : "navigator_unavailable",
+        reason: selected
+          ? "exploration_probe_started_evidence_pending"
+          : "navigator_unavailable",
         evidence: {
           previous_target: previousTarget,
-          selected_target: navigator ? navigator.target : null
+          selected_target: navigator ? navigator.target : null,
+          interpretation: "A new exploration route gathers evidence but does not prove the environmental hypothesis."
         }
       };
     }
@@ -933,7 +937,9 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
       trigger,
       question_id: question.id,
       success: result.success === true,
+      answered: result.answered === true || (result.answered !== false && result.success === true),
       reason: result.reason || "experiment_finished",
+      evidence: result.evidence || null,
       attempts: recorded ? recorded.attempts : null,
       question_status: recorded ? recorded.status : "missing"
     });
