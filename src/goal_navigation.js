@@ -44,6 +44,7 @@ function createGoalNavigator(bot, options = {}) {
   let listenersBound = false;
   let nextDirection = 0;
   let goalAdvancePending = false;
+  let manualGoal = false;
 
   function targetDetails() {
     return activeTarget ? { ...activeTarget } : null;
@@ -131,6 +132,7 @@ function createGoalNavigator(bot, options = {}) {
 
     activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
     goalAdvancePending = false;
+    manualGoal = false;
     activeTarget = {
       ...target,
       direction,
@@ -166,6 +168,16 @@ function createGoalNavigator(bot, options = {}) {
         target: reachedTarget
       });
 
+      if (manualGoal) {
+        setImmediate(() => {
+          if (!manualGoal || !goalAdvancePending) return;
+          manualGoal = false;
+          stop("manual_goal_reached");
+          recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
+        });
+        return;
+      }
+
       // The pathfinder clears its completed goal after emitting this event.
       // Defer the next setGoal call so that cleanup cannot erase the new target.
       setImmediate(() => {
@@ -200,6 +212,7 @@ function createGoalNavigator(bot, options = {}) {
         enabled = false;
         suspended = false;
         goalAdvancePending = false;
+        manualGoal = false;
         activeGoal = null;
         activeTarget = null;
 
@@ -246,11 +259,44 @@ function createGoalNavigator(bot, options = {}) {
     return assignNextGoal(bot.entity.position, reason);
   }
 
+  function goTo(position, reason = "manual_command") {
+    if (
+      !position ||
+      !Number.isFinite(Number(position.x)) ||
+      !Number.isFinite(Number(position.z)) ||
+      !bot || !bot.entity || !bot.pathfinder ||
+      typeof bot.pathfinder.setGoal !== "function"
+    ) return false;
+
+    if (enabled) bot.pathfinder.setGoal(null);
+    configureMovements();
+    bindEvents();
+    enabled = true;
+    suspended = false;
+    goalAdvancePending = false;
+    manualGoal = true;
+    const target = {
+      x: Math.round(Number(position.x)),
+      z: Math.round(Number(position.z)),
+      direction: "command"
+    };
+    activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
+    activeTarget = target;
+    bot.pathfinder.setGoal(activeGoal);
+    recordEvent("navigation_goal_set", {
+      target: targetDetails(),
+      range: goalRadius,
+      reason
+    });
+    return true;
+  }
+
   function stop(reason = "stopped") {
     const hadGoal = Boolean(activeGoal);
     enabled = false;
     suspended = false;
     goalAdvancePending = false;
+    manualGoal = false;
     activeGoal = null;
     activeTarget = null;
 
@@ -306,6 +352,7 @@ function createGoalNavigator(bot, options = {}) {
   return {
     start,
     restart: start,
+    goTo,
     stop,
     suspendForThreat,
     resumeAfterThreat,
