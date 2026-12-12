@@ -9,6 +9,7 @@ const COMMAND_HELP = [
   "  collect wood [amount]   gather nearby logs and wood",
   "  collect stone [amount]  gather stone when a pickaxe is available",
   "  collect dirt [amount]   gather safe terrain blocks",
+  "  find food               search for and harvest ripe sweet-berry bushes",
   "  craft tools             run one safe recipe-planning cycle",
   "  eat                     eat available food when hungry",
   "  investigate             try the next saved curiosity question",
@@ -31,6 +32,9 @@ function parseUserInstruction(input) {
   if (/^(status|how are you|report)$/.test(text)) return { ok: true, type: "status" };
   if (/\b(explore|exploring|wander|roam)\b/.test(text)) return { ok: true, type: "explore" };
   if (/\b(investigate|experiment|research)\b/.test(text)) return { ok: true, type: "investigate" };
+  if (/\b(find|look for|search for|scavenge)\b.*\b(food|berries|sweet berries)\b/.test(text)) {
+    return { ok: true, type: "find_food", targetCount: 4 };
+  }
   if (/\b(eat|consume|feed yourself)\b/.test(text)) return { ok: true, type: "eat" };
   if (/\b(craft|make|create)\b/.test(text)) return { ok: true, type: "craft" };
 
