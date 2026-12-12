@@ -45,6 +45,12 @@ const CONDITIONALLY_NEUTRAL_HOSTILE_NAMES = new Set([
   "zombified_piglin"
 ]);
 
+const NAVIGATION_AVOID_ENTITY_NAMES = new Set(
+  [...HOSTILE_ENTITY_NAMES].filter(
+    name => !CONDITIONALLY_NEUTRAL_HOSTILE_NAMES.has(name)
+  )
+);
+
 const PROBE_DISTANCES = [1.25, 2.25];
 const HOSTILE_EVADE_DISTANCE = 6;
 const HOSTILE_EMERGENCY_DISTANCE = 3.25;
@@ -385,6 +391,7 @@ module.exports = {
   HOSTILE_CRITICAL_HEALTH,
   HOSTILE_GROUP_DISTANCE,
   HOSTILE_GROUP_SIZE,
+  NAVIGATION_AVOID_ENTITY_NAMES,
   isEntityAggressive,
   isHostileEntity,
   scanNavigation,
