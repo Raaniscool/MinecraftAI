@@ -3,6 +3,7 @@
 const mineflayer = require("mineflayer");
 const readline = require("node:readline");
 const { parseUserInstruction, COMMAND_HELP } = require("./command_interface");
+const { findNearestRipeSweetBerryBush } = require("./food_foraging");
 const { createMemoryBridge } = require("./memory_bridge");
 const { createBlockInteraction } = require("./block_interaction");
 const {
@@ -1508,48 +1509,17 @@ function countKnownFood() {
 }
 
 function findNearestRipeBerryBush() {
-  if (
-    !bot || !bot.entity || !bot.entity.position ||
-    !bot.registry || !bot.registry.blocksByName ||
-    typeof bot.findBlocks !== "function" ||
-    typeof bot.blockAt !== "function"
-  ) return null;
-
-  const registryEntry = bot.registry.blocksByName.sweet_berry_bush;
-  if (!registryEntry || !Number.isInteger(registryEntry.id)) return null;
-
-  let positions = [];
-  try {
-    positions = bot.findBlocks({
-      matching: registryEntry.id,
-      maxDistance: 32,
-      count: 64
+  const result = findNearestRipeSweetBerryBush(bot, {
+    maxDistance: 32,
+    maxBlocks: 64
+  });
+  if (!result && bot && bot.entity) {
+    recordEvent("food_search_no_ripe_source", {
+      source: "sweet_berry_bush",
+      scan_distance: 32
     });
-  } catch (error) {
-    recordEvent("food_search_scan_failed", {
-      message: error && error.message ? error.message : String(error)
-    });
-    return null;
   }
-
-  return (Array.isArray(positions) ? positions : [])
-    .map(position => {
-      const block = bot.blockAt(position);
-      if (!block || block.name !== "sweet_berry_bush") return null;
-      let properties = {};
-      try {
-        properties = typeof block.getProperties === "function"
-          ? block.getProperties()
-          : {};
-      } catch {}
-      const age = Number(properties && properties.age);
-      if (!Number.isFinite(age) || age < 2) return null;
-      if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return null;
-      const distance = block.position.distanceTo(bot.entity.position);
-      return { block, distance, age };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.distance - b.distance)[0] || null;
+  return result;
 }
 
 async function runManualFoodSearchStep() {
@@ -1598,7 +1568,7 @@ async function runManualFoodSearchStep() {
     return;
   }
 
-  if (source.distance > 6) {
+  if (source.distance > 4.5) {
     const currentTarget = navigator && navigator.target;
     const sameTarget = currentTarget &&
       Math.abs(Number(currentTarget.x) - Number(source.block.position.x)) <= 2 &&
