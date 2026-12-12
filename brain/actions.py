@@ -110,7 +110,13 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
             isinstance(index, int)
             and 0 <= index < len(target_mask)
             and candidate.get("implemented") is True
-            and candidate.get("available_operation") == "open_container"
+            and candidate.get("available_operation") in {
+                "open_container",
+                "open_block",
+                "open_furnace",
+                "open_anvil",
+                "open_enchantment_table",
+            }
             and isinstance(candidate.get("distance"), (int, float))
             and 0.0 <= float(candidate.get("distance")) <= 4.5
         ):
