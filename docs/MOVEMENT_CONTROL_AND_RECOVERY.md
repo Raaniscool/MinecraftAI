@@ -37,7 +37,7 @@ After recovery is exhausted, the navigator clears its target, releases pathfinde
 
 ## Hostile encounters
 
-A successful policy-selected attack starts a short-lived combat-engagement state. While that state is active, ordinary proximity-based evasion no longer cancels movement merely because a hostile is close. The safety layer can still interrupt engagement for immediate contact, critical health, or a low-health group encounter.
+A successful policy-selected attack starts a short-lived combat-engagement state. While that state is active, ordinary proximity-based evasion no longer cancels movement merely because a hostile is close. Before an engagement is established, two or more hostiles within 4.5 blocks trigger a group-pressure retreat unless the policy selects an attack. The safety layer can still interrupt an active engagement for immediate contact, critical health, or a low-health group encounter.
 
 The state remains active while hostiles continue to be observed, and ends after three seconds with no hostile detected. It is exposed in observations and recorded through `combat_engagement_started` and `combat_engagement_ended`.
 
