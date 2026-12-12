@@ -1,0 +1,35 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { parseUserInstruction } = require("../src/command_interface");
+
+test("parses control and information commands", () => {
+  assert.equal(parseUserInstruction("stop").type, "stop");
+  assert.equal(parseUserInstruction("resume").type, "resume");
+  assert.equal(parseUserInstruction("explore over there").type, "explore");
+  assert.equal(parseUserInstruction("status").type, "status");
+  assert.equal(parseUserInstruction("help").type, "help");
+});
+
+test("parses resource gathering categories and clamps requested amounts", () => {
+  assert.deepEqual(parseUserInstruction("collect some wood"), {
+    ok: true, type: "gather", category: "wood", requestedCount: 8
+  });
+  assert.deepEqual(parseUserInstruction("gather 12 stone"), {
+    ok: true, type: "gather", category: "stone", requestedCount: 12
+  });
+  assert.equal(parseUserInstruction("mine 99 dirt").requestedCount, 64);
+});
+
+test("parses crafting, eating, and investigation commands", () => {
+  assert.equal(parseUserInstruction("craft tools").type, "craft");
+  assert.equal(parseUserInstruction("eat something").type, "eat");
+  assert.equal(parseUserInstruction("investigate that").type, "investigate");
+});
+
+test("rejects vague or empty instructions without inventing a goal", () => {
+  assert.equal(parseUserInstruction("").ok, false);
+  assert.equal(parseUserInstruction("do something cool").ok, false);
+  assert.equal(parseUserInstruction("collect stuff").reason, "gather_category_not_recognized");
+});
