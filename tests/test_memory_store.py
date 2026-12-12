@@ -15,6 +15,7 @@ from memory.store import (
     SCHEMA_VERSION,
     migrate_compact_transitions,
 )
+from brain.actions import ACTION_NAMES
 
 
 class MemoryStoreTests(unittest.TestCase):
@@ -102,7 +103,7 @@ class MemoryStoreTests(unittest.TestCase):
             "action_name": "forward",
             "duration_ticks": 8,
             "value_estimate": 0.0,
-            "probabilities": [1.0 / 9.0] * 9,
+            "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
         }
         record_decision(
             self.connection, "minebrain-test", "run-test-001", 1, decision
