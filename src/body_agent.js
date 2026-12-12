@@ -6,6 +6,7 @@ const { createBlockInteraction } = require("./block_interaction");
 const { createBlockAutonomy } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
+const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
@@ -74,6 +75,9 @@ const memory = createMemoryBridge({
   port: 8765,
   agentId: "minebrain-001"
 });
+const dashboardTelemetry = createDashboardTelemetryClient({
+  port: Number(process.env.MINEBRAIN_DASHBOARD_TELEMETRY_PORT) || 8766
+});
 
 let bot = null;
 let observationNumber = 0;
@@ -115,6 +119,14 @@ function recordEvent(eventType, details = {}) {
 
   console.log("[MINEBRAIN EVENT]", eventType, details);
   memory.send("event", event);
+  dashboardTelemetry.send({
+    type: "event",
+    payload: {
+      event_type: eventType,
+      timestamp: event.timestamp,
+      data: details
+    }
+  });
 }
 
 function clearControls() {
@@ -1473,6 +1485,7 @@ function startBody() {
     actionTimer = null;
     if (navigator) navigator.stop("adapter_disconnected");
     recordEvent("adapter_disconnected");
+    dashboardTelemetry.close();
     memory.close();
   });
 }
