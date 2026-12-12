@@ -56,3 +56,15 @@ test("same controller can refresh its lease without competing with itself", () =
   assert.equal(authority.release(first), false);
   assert.equal(authority.release(second), true);
 });
+
+test("an explicit policy movement request can take over after pathfinder releases its lease", () => {
+  const authority = createMovementAuthority();
+  const pathfinder = authority.acquire("pathfinder");
+  assert.ok(pathfinder);
+  assert.equal(authority.owns("pathfinder"), true);
+
+  assert.equal(authority.release(pathfinder, "policy_selected_direct_movement"), true);
+  const policy = authority.acquire("neural_policy", { action: "forward" });
+  assert.ok(policy);
+  assert.equal(authority.owns("neural_policy"), true);
+});
