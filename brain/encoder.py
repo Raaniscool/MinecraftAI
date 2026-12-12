@@ -5,6 +5,9 @@ import math
 from typing import Any
 
 BASE_OBSERVATION_SIZE = 12
+NEARBY_ENTITY_COUNT = 8
+ENTITY_FEATURES_PER_TARGET = 6
+CURIOSITY_FEATURE_COUNT = 5
 PLAYER_INVENTORY_SLOT_COUNT = 46
 INTERACTABLE_COUNT = 8
 WINDOW_SLOT_COUNT = 90
@@ -14,12 +17,14 @@ WINDOW_META_FEATURES = 5
 
 OBSERVATION_SIZE = (
     BASE_OBSERVATION_SIZE
+    + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
     + PLAYER_INVENTORY_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
     + INTERACTABLE_COUNT * INTERACTABLE_FEATURES_PER_TARGET
     + WINDOW_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
     + WINDOW_META_FEATURES
+    + CURIOSITY_FEATURE_COUNT
 )
-OBSERVATION_SCHEMA_VERSION = 3
+OBSERVATION_SCHEMA_VERSION = 4
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -112,6 +117,31 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         1.0 if environment.get("block_below") else 0.0,
     ]
 
+    # Keep the nearest eight entities in fixed feature slots so the policy can
+    # distinguish peaceful interactables without ever targeting player entities.
+    for entity in nearby[:NEARBY_ENTITY_COUNT]:
+        if not isinstance(entity, dict):
+            features.extend([0.0] * ENTITY_FEATURES_PER_TARGET)
+            continue
+        entity_position = entity.get("position")
+        if not isinstance(entity_position, dict):
+            entity_position = {}
+        delta_x = _number(entity_position.get("x")) - _number(position.get("x"))
+        delta_y = _number(entity_position.get("y")) - _number(position.get("y"))
+        delta_z = _number(entity_position.get("z")) - _number(position.get("z"))
+        features.extend([
+            _clamp(_number(entity.get("entity_type_id")) / 2048.0, 0.0, 1.0),
+            _clamp(delta_x / 8.0, -1.0, 1.0),
+            _clamp(delta_y / 8.0, -1.0, 1.0),
+            _clamp(delta_z / 8.0, -1.0, 1.0),
+            _clamp(_number(entity.get("distance"), 8.0) / 8.0, 0.0, 1.0),
+            1.0 if entity.get("interactable") is True else 0.0,
+        ])
+    if len(nearby) < NEARBY_ENTITY_COUNT:
+        features.extend(
+            [0.0] * ((NEARBY_ENTITY_COUNT - len(nearby)) * ENTITY_FEATURES_PER_TARGET)
+        )
+
     inventory = observation.get("inventory")
     if not isinstance(inventory, dict):
         inventory = {}
@@ -175,6 +205,20 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         cursor_features[0],
         cursor_features[1],
         _clamp(selected_hotbar_slot / 8.0, 0.0, 1.0),
+    ])
+
+    curiosity = observation.get("curiosity")
+    if not isinstance(curiosity, dict):
+        curiosity = {}
+    new_blocks = curiosity.get("new_block_types")
+    new_entities = curiosity.get("new_entity_types")
+    new_items = curiosity.get("new_item_types")
+    features.extend([
+        _clamp(_number(curiosity.get("novelty_score")) / 10.0, 0.0, 1.0),
+        _clamp(_number(curiosity.get("open_question_count")) / 64.0, 0.0, 1.0),
+        _clamp(len(new_blocks) / 8.0, 0.0, 1.0) if isinstance(new_blocks, list) else 0.0,
+        _clamp(len(new_entities) / 8.0, 0.0, 1.0) if isinstance(new_entities, list) else 0.0,
+        _clamp(len(new_items) / 8.0, 0.0, 1.0) if isinstance(new_items, list) else 0.0,
     ])
 
     if len(features) != OBSERVATION_SIZE:
