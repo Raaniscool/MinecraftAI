@@ -134,31 +134,34 @@ function createHostileCombat(bot, options = {}) {
     }
 
     busy = true;
-    const previousHeld = bot.heldItem || null;
-    let equippedCombatItem = false;
     let combatItem = findBestCombatItem(bot);
     if (
       combatItem &&
-      (!previousHeld ||
-        previousHeld.slot !== combatItem.slot ||
-        previousHeld.type !== combatItem.type) &&
+      (!bot.heldItem ||
+        bot.heldItem.slot !== combatItem.slot ||
+        bot.heldItem.type !== combatItem.type) &&
       typeof bot.equip === "function"
     ) {
       try {
         await bot.equip(combatItem, "hand");
-        equippedCombatItem = true;
+        recordEvent("combat_item_equipped", {
+          item_name: combatItem.name,
+          target_id: target.id,
+          target_name: target.name
+        });
       } catch (error) {
         recordEvent("combat_item_equip_failed", {
           item_name: combatItem.name,
           message: error && error.message ? error.message : String(error)
         });
-        combatItem = previousHeld;
+        combatItem = bot.heldItem || null;
       }
     }
 
     try {
-      // This issues one in-game attack against the revalidated hostile mob.
-      // It never targets players, passive entities, or arbitrary entity IDs.
+      // Keep the selected weapon equipped for the ongoing encounter. Restoring
+      // a mining tool after each strike caused the next combat decision to
+      // start from a contradictory equipment state.
       await bot.attack(target);
       if (typeof bot.waitForTicks === "function") await bot.waitForTicks(2);
       lastAttackAt = Number(clock());
@@ -188,28 +191,6 @@ function createHostileCombat(bot, options = {}) {
       recordEvent("hostile_attack_failed", result);
       return result;
     } finally {
-      if (equippedCombatItem) {
-        try {
-          if (previousHeld) {
-            const restore = typeof bot.inventory.items === "function"
-              ? bot.inventory.items().find(item =>
-                  item &&
-                  item.slot === previousHeld.slot &&
-                  item.type === previousHeld.type
-                )
-              : null;
-            if (restore && typeof bot.equip === "function") {
-              await bot.equip(restore, "hand");
-            }
-          } else if (typeof bot.unequip === "function") {
-            await bot.unequip("hand");
-          }
-        } catch (error) {
-          recordEvent("combat_item_restore_failed", {
-            message: error && error.message ? error.message : String(error)
-          });
-        }
-      }
       busy = false;
     }
   }
