@@ -21,7 +21,7 @@ const {
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const {
-  HOSTILE_ENTITY_NAMES,
+  NAVIGATION_AVOID_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
   isEntityAggressive,
   isHostileEntity,
@@ -1350,7 +1350,7 @@ function startBody() {
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
-        hostileEntityNames: [...HOSTILE_ENTITY_NAMES],
+        hostileEntityNames: [...NAVIGATION_AVOID_ENTITY_NAMES],
         goalProvider: CURIOSITY_ENABLED ? curiosity.chooseGoal : null
       });
     }
