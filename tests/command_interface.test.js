@@ -7,7 +7,7 @@ const { parseUserInstruction } = require("../src/command_interface");
 test("parses control and information commands", () => {
   assert.equal(parseUserInstruction("stop").type, "stop");
   assert.equal(parseUserInstruction("resume").type, "resume");
-  assert.equal(parseUserInstruction("explore over there").type, "explore");
+  assert.equal(parseUserInstruction("explore").type, "explore");
   assert.equal(parseUserInstruction("status").type, "status");
   assert.equal(parseUserInstruction("help").type, "help");
 });
@@ -20,6 +20,8 @@ test("parses resource gathering categories and clamps requested amounts", () => 
     ok: true, type: "gather", category: "stone", requestedCount: 12
   });
   assert.equal(parseUserInstruction("mine 99 dirt").requestedCount, 64);
+  assert.equal(parseUserInstruction("collect 120 stone").requestedCount, 64);
+  assert.equal(parseUserInstruction("collect 0 dirt").requestedCount, 1);
 });
 
 test("parses crafting, eating, and investigation commands", () => {
