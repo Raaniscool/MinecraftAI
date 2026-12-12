@@ -14,11 +14,13 @@ Minecraft / Mineflayer state
         v
 Node body observation
   - player inventory snapshot
+  - up to 8 nearby entities and safe entity affordances
   - up to 8 nearby interactable blocks
+  - persistent curiosity/question summary
   - active window type, slots, cursor item
         |
         v
-Python observation encoder (schema v3)
+Python observation encoder (schema v4)
   - body state
   - 46 player inventory slots
   - interactable target features
@@ -26,7 +28,7 @@ Python observation encoder (schema v3)
         |
         v
 Neural ActorCritic
-  - 15 action choices
+  - 21 action choices
   - conditional parameter heads
         |
         v
@@ -65,14 +67,25 @@ The policy chooses the operation and any required parameters. Dynamic masks only
 - Slot clicks can be repeated as separate neural decisions to pick up an item and place it into another slot.
 - Shift-click, number-key click, drop click, drag click, and double click are not exposed in this first slice.
 
+### World and curiosity actions
+
+- Activates visible buttons, levers, doors, trapdoors, fence gates, bells, and note blocks through a bounded `activate_block` action.
+- Interacts with visible nearby allowlisted peaceful entities through `interact_entity`. Player entities and recognized hostile mobs are excluded by a second body-side validation.
+- Requests a recipe-aware crafting cycle through `craft_item`. The existing crafting controller checks version-matched recipes and verifies the resulting inventory output.
+- Requests one bounded safe resource-gathering action through `gather_resource`. The existing block controller protects utility/structural blocks, checks tool requirements, verifies removal, and attempts nearby drop pickup.
+- Uses an allowlisted food item through `eat_food` when hunger is low, a known food item is available, and no nearby recognized hostile is present.
+- Selects a persistent open question through `investigate`. The curiosity ledger stores questions about first-seen blocks, entities, items, and environment patterns, then records experiment outcomes and evidence. Failed questions are retried after a cooldown and can eventually be parked instead of being asserted as facts.
+- All world actions are disabled while a container or entity interaction window is open. The body rechecks range, visibility, target allowlist, and current world state immediately before execution.
+- No attack action is currently exposed to the neural policy.
+
 ### Neural decision model
 
-- Observation schema v3 has 465 input features.
-- The action vocabulary has 15 choices: the original nine movement actions plus six inventory/container operations.
+- Observation schema v4 has 518 input features.
+- The action vocabulary has 21 choices: nine movement actions, six inventory/container operations, and six world/curiosity operations.
 - A shared neural trunk produces operation logits, value estimates, and conditional parameter logits.
-- Parameter heads cover nearby target, window slot, mouse button, inventory slot, equipment destination, and hotbar slot.
+- Parameter heads cover nearby container target, nearby block-activation target, nearby safe entity, window slot, mouse button, inventory slot, equipment destination, and hotbar slot.
 - PPO recomputes the masked joint log probability of the selected operation and its selected parameters.
-- Model checkpoints use v3 filenames. Existing v2 checkpoint files are not overwritten or silently loaded into the new architecture.
+- Model checkpoints use v4 filenames. Existing v3 checkpoint files are preserved and are not silently loaded into the new architecture because the action and observation schemas changed.
 - Selected action parameters are persisted with decisions and transitions. SQLite schema v4 adds parameter JSON columns and migrates older databases in place.
 
 ## Catalog and support status
@@ -105,12 +118,12 @@ The observation catalog recognizes the requested block families, but only contai
 ## What this does not claim
 
 - A randomly initialized policy does not know how to manage inventory or use a chest. The network has the action vocabulary and can sample valid actions, but useful behavior must be learned.
-- The current PPO reward is still the existing spatial exploration objective. It does not yet reward useful inventory management, item transfer, successful processing, or learning new interaction consequences.
+- The current PPO reward is still the existing spatial exploration objective. It does not yet reward useful inventory management, crafting quality, successful entity/block interactions, eating decisions, or learning new interaction consequences. Action availability is not the same as a mastered skill.
 - The item and block registry IDs are currently encoded as normalized numeric identifiers. A learned categorical embedding or token encoder would be a stronger representation.
-- The interaction catalog is not a learned concept system. It is a bounded list of game affordances that the body can currently expose.
+- The interaction catalog is not a learned concept system. It is a bounded list of game affordances that the body can currently expose. Curiosity questions are a persistent symbolic research queue, not proof of human-like understanding.
 - No live Minecraft 1.21.11 field test has been completed for this new interaction slice. Unit tests and CI cannot prove that every container interaction works in the live server.
 
-The existing symbolic exploration, crafting, and block-autonomy controllers remain separate opt-in scaffolding. They are not the neural interaction policy and should not be treated as learned intelligence.
+The curiosity navigator, crafting controller, and block-autonomy controller remain symbolic body-side systems. The neural policy can now request those bounded capabilities, but the symbolic controllers still choose the concrete recipe/resource operation.
 
 ## Validation
 
