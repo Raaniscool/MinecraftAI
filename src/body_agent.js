@@ -1699,7 +1699,7 @@ function startSurvivalSupervisor() {
   if (survivalTimer || shuttingDown) return;
   survivalTimer = setInterval(() => {
     if (
-      !bot || !bot.entity || worldActionBusy ||
+      !bot || !bot.entity || worldActionBusy || userPaused ||
       (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0) ||
       !Number.isFinite(Number(bot.food)) || Number(bot.food) > 8 ||
       Date.now() - lastSurvivalEatAt < 4000
@@ -1890,10 +1890,14 @@ function startBody() {
       setTimeout(() => {
         if (!shuttingDown && bot && bot.entity) {
           try {
-            navigator.start("respawn");
-            startBlockAutonomyLoop("respawn");
-            startCuriositySystems("respawn");
-            startSurvivalSupervisor();
+            if (userPaused) {
+              navigator.stop("respawn_while_user_paused");
+            } else {
+              navigator.start("respawn");
+              startBlockAutonomyLoop("respawn");
+              startCuriositySystems("respawn");
+              startSurvivalSupervisor();
+            }
             if (!userPaused && activeUserCommand && activeUserCommand.type === "gather") {
               void runManualGatherStep();
             }
