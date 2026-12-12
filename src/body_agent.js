@@ -23,9 +23,11 @@ const { createGoalNavigator } = require("./goal_navigation");
 const {
   HOSTILE_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
+  isEntityAggressive,
   isHostileEntity,
   scanNavigation,
-  selectSafetyOverride
+  selectSafetyOverride,
+  shouldEvadeThreat
 } = require("./navigation_safety");
 
 const CONTROL_NAMES = [
@@ -248,7 +250,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+  if (shouldEvadeThreat(lastObservation, threat)) {
     const result = {
       success: false,
       action: "craft",
@@ -321,7 +323,7 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+  if (shouldEvadeThreat(lastObservation, threat)) {
     const result = {
       success: false,
       action: "idle",
@@ -416,7 +418,7 @@ async function runBlockBreakTrial(trigger = "configured_task") {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+  if (shouldEvadeThreat(lastObservation, threat)) {
     recordEvent("block_task_skipped", {
       reason: "hostile_nearby",
       hostile_name: threat.name || "unknown",
@@ -490,7 +492,7 @@ async function runInteractionAction(action, policy, observationSequence) {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+  if (shouldEvadeThreat(lastObservation, threat)) {
     const rejected = {
       success: false,
       reason: "hostile_nearby",
@@ -665,7 +667,7 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     return result;
   }
   const threat = lastObservation.navigation && lastObservation.navigation.nearest_hostile;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+  if (shouldEvadeThreat(lastObservation, threat)) {
     const result = { success: false, reason: "hostile_nearby" };
     recordEvent("entity_interaction_rejected", {
       entity_index: entityIndex,
@@ -728,7 +730,7 @@ async function runEatFoodAction(observationSequence) {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+  if (shouldEvadeThreat(lastObservation, threat)) {
     return { success: false, reason: "hostile_nearby" };
   }
 
@@ -1152,8 +1154,9 @@ function getObservation() {
         name: entity.name || "unknown",
         username: entity.username || null,
         type: entity.type || "unknown",
-        hostile: isHostileEntity(entity),
-        attackable_hostile: isAttackableHostileEntity(entity),
+        hostile: isHostileEntity(entity, bot.entity),
+        aggressive: isEntityAggressive(entity, bot.entity),
+        attackable_hostile: isAttackableHostileEntity(entity, bot.entity),
         interactable: isSafeInteractableEntity(entity) &&
           distance <= 4.5 &&
           (typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entity)),
