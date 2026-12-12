@@ -9,6 +9,7 @@ const DEFAULT_PERCEPTION_BLOCK_LIMIT = 128;
 const MAX_VISITED_CELLS = 5000;
 const MAX_SEEN_TYPES = 800;
 const MAX_RECENT_GOALS = 16;
+const QUESTION_RETRY_COOLDOWN_MS = 15000;
 const AIR_NAMES = new Set(["air", "cave_air", "void_air"]);
 
 const DIRECTIONS = [
@@ -83,8 +84,15 @@ function queueQuestion(state, kind, subject, question, priority = 1) {
 }
 
 function openQuestions(state) {
+  const now = Date.now();
   return state.questions
-    .filter(entry => entry && entry.status === "open")
+    .filter(entry => {
+      if (!entry || entry.status !== "open") return false;
+      if (!entry.last_attempt_at) return true;
+      const attemptedAt = Date.parse(entry.last_attempt_at);
+      return !Number.isFinite(attemptedAt) ||
+        now - attemptedAt >= QUESTION_RETRY_COOLDOWN_MS;
+    })
     .sort((a, b) => {
       const scoreA = Number(a.priority || 1) / (1 + Number(a.attempts || 0));
       const scoreB = Number(b.priority || 1) / (1 + Number(b.attempts || 0));
@@ -303,7 +311,8 @@ function createCuriosity(bot, options = {}) {
       new_item_types: newItems,
       new_environment_pattern: newPattern,
       novelty_score: Number(noveltyScore.toFixed(2)),
-      open_question_count: openQuestions(state).length,
+      open_question_count: state.questions.filter(entry => entry && entry.status === "open").length,
+      eligible_question_count: openQuestions(state).length,
       questions: openQuestions(state).slice(0, 8).map(entry => ({
         id: entry.id,
         kind: entry.kind,
@@ -423,7 +432,8 @@ function createCuriosity(bot, options = {}) {
       known_entity_type_count: state.seenEntities.length,
       known_item_type_count: state.seenItems.length,
       known_environment_pattern_count: state.seenPatterns.length,
-      open_question_count: openQuestions(state).length,
+      open_question_count: state.questions.filter(entry => entry && entry.status === "open").length,
+      eligible_question_count: openQuestions(state).length,
       questions: openQuestions(state).slice(0, 8).map(entry => ({ ...entry })),
       observations: state.observations,
       latest
