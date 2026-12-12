@@ -231,20 +231,33 @@ test("pauses A* for a nearby hostile and resumes the same goal afterward", () =>
   assert.equal(events.some(event => event.name === "navigation_resumed"), true);
 });
 
-test("stops goal control when A* reports no path", async () => {
+test("retries A* no-path results and escalates to parkour before releasing control", async () => {
   const bot = makeBot();
   const events = [];
   const navigator = makeNavigator(bot, events);
+  const target = navigator.target;
 
   navigator.start("test");
   bot.emit("path_update", { status: "noPath", path: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(navigator.isControlling(), true);
+  assert.deepEqual(navigator.target, target);
+  assert.equal(bot.pathfinder.movements.allowParkour, false);
 
+  bot.emit("path_update", { status: "noPath", path: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(navigator.isControlling(), true);
+  assert.equal(bot.pathfinder.movements.allowParkour, true);
+
+  bot.emit("path_update", { status: "noPath", path: [] });
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.target, null);
-  assert.equal(bot.pathfinder.goal !== null, true);
-  await new Promise(resolve => setImmediate(resolve));
   assert.equal(bot.pathfinder.goal, null);
-  assert.equal(events.some(event => event.name === "navigation_goal_failed"), true);
+  assert.equal(events.some(event =>
+    event.name === "navigation_goal_failed" &&
+    event.details.reason === "no_path"
+  ), true);
 });
 
 test("stops goal control when A* search times out", async () => {
