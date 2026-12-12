@@ -110,6 +110,7 @@ let interactability = null;
 let hostileCombat = null;
 let movementAuthority = null;
 let activeMovementLease = null;
+let pathfinderMovementLease = null;
 let combatEngagement = null;
 const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
@@ -1400,6 +1401,8 @@ function getObservation() {
   navigation.nearest_attackable_hostile = attackableHostiles.length > 0
     ? attackableHostiles[0]
     : null;
+  navigation.pathfinder_active = Boolean(navigator && navigator.isControlling());
+  navigation.movement_controller = movementAuthority ? movementAuthority.snapshot() : null;
 
   return {
     observation_id: ++observationNumber,
@@ -1916,6 +1919,8 @@ function showCommandStatus() {
       ? bot.inventory.slots[45].name
       : null,
     paused: userPaused,
+    movement_controller: movementAuthority ? movementAuthority.snapshot() : null,
+    combat_engagement: combatEngagement ? { ...combatEngagement } : null,
     current_command: activeUserCommand
   });
 }
@@ -2121,13 +2126,22 @@ function startBody() {
             const lease = movementAuthority.acquire("pathfinder", {
               reason: change.reason || "navigation_active"
             });
-            if (lease && activeMovementLease) {
-              if (actionTimer) clearTimeout(actionTimer);
-              actionTimer = null;
-              clearControls();
+            if (lease) {
+              pathfinderMovementLease = lease;
+              if (activeMovementLease) {
+                if (actionTimer) clearTimeout(actionTimer);
+                actionTimer = null;
+                clearControls();
+              }
             }
           } else {
-            movementAuthority.release("pathfinder", change.reason || "navigation_inactive");
+            if (pathfinderMovementLease) {
+              movementAuthority.release(
+                pathfinderMovementLease,
+                change.reason || "navigation_inactive"
+              );
+            }
+            pathfinderMovementLease = null;
           }
         }
       });
