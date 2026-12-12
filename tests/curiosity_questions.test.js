@@ -82,7 +82,7 @@ test("records evidence for an answered question and preserves its status after r
     assert.equal(updated.attempts, 1);
 
     const restarted = createCuriosity(makeBot(), { statePath });
-    const restored = restarted.summary().questions.find(entry => entry.id === question.id);
+    const restored = restarted.summary().recent_questions.find(entry => entry.id === question.id);
     assert.equal(restored.status, "answered");
     assert.equal(restored.last_result.evidence.output, "oak_planks");
   } finally {
@@ -104,6 +104,7 @@ test("retries uncertain questions and eventually parks terminally untestable one
       terminal: true,
       reason: "no_safe_test_available"
     });
+    assert.equal(curiosity.chooseQuestion().id === question.id, false);
     const second = curiosity.recordQuestionResult(question.id, {
       success: false,
       terminal: true,
