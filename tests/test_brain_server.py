@@ -133,7 +133,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 connection.close()
 
 
-    def test_safety_override_discards_partial_rollout_and_skips_action(self) -> None:
+    def test_safety_override_preserves_prior_rollout_and_excludes_overridden_action(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             database_path = root / "memory.sqlite3"
@@ -206,12 +206,15 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             },
                         )
                         self.assertTrue(override["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
 
                         self.assertTrue(
                             send_message(5, "observation", observation_c)["ok"]
                         )
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        # The overridden action is persisted to SQLite but is not
+                        # appended to PPO. The earlier valid sample remains.
+                        self.assertEqual(len(agent.trainer.rollout), 1)
 
                         self.assertTrue(
                             send_message(6, "event", {"event_type": "run_ended"})["ok"]
@@ -231,8 +234,9 @@ class BrainServerIntegrationTests(unittest.TestCase):
             finally:
                 connection.close()
 
-            self.assertEqual(agent.trainer.update_count, 0)
+            self.assertEqual(agent.trainer.update_count, 1)
             self.assertEqual(agent.trainer.total_timesteps, 2)
+            self.assertTrue(Path(root / "trained.pt").exists())
 
 
     def test_goal_navigation_control_override_excludes_policy_action_from_ppo(self) -> None:
