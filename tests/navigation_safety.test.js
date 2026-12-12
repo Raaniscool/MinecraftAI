@@ -227,3 +227,29 @@ test("scans supported paths and identifies a drop ahead", () => {
   assert.equal(scan.paths.right.status, "clear");
   assert.equal(scan.paths.back.status, "clear");
 });
+
+test("probes with a short jump instead of idling when movement paths are blocked", () => {
+  const state = observation();
+  for (const direction of ["forward", "left", "right", "back"]) {
+    state.navigation.paths[direction] = { status: "blocked" };
+  }
+
+  const override = selectSafetyOverride("forward", state);
+  assert.equal(override.kind, "recovery");
+  assert.equal(override.action_name, "jump");
+  assert.equal(override.duration_ticks, 6);
+  assert.equal(override.reason, "no_safe_route_jump_probe_forward");
+});
+
+test("uses a jump probe when a hostile is directly on the observed position", () => {
+  const state = observation();
+  state.navigation.nearest_hostile = {
+    name: "zombie",
+    distance: 0,
+    position: { x: 0, y: 64, z: 0 }
+  };
+
+  const override = selectSafetyOverride("idle", state);
+  assert.equal(override.action_name, "jump");
+  assert.equal(override.reason, "hostile_contact_jump_probe");
+});
