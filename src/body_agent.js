@@ -1292,6 +1292,9 @@ function getObservation() {
 }
 
 function observe() {
+  // Do not ask the policy for a second action while a bounded world action is still executing.
+  // This keeps each action's verified outcome aligned with its pending PPO transition.
+  if (worldActionBusy) return;
   const observation = getObservation();
   if (!observation) return;
 
@@ -1407,7 +1410,8 @@ async function runManualGatherStep() {
   const command = activeUserCommand;
   if (
     !command || command.type !== "gather" || userPaused ||
-    !bot || !bot.entity || worldActionBusy || shuttingDown
+    !bot || !bot.entity || worldActionBusy || shuttingDown ||
+    (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0)
   ) return;
 
   const currentCount = userCommandResourceCount(command.category);
@@ -1531,6 +1535,9 @@ function handleUserInstruction(input) {
     userPaused = true;
     activeUserCommand = null;
     if (navigator) navigator.stop("user_command_stop");
+    if (blockAutonomy && blockAutonomy.isDigging()) {
+      blockAutonomy.cancelCurrentDig("user_pause");
+    }
     clearControls();
     recordEvent("user_command_paused");
     console.log("[MINEBRAIN COMMAND] Paused. Type resume to continue.");
@@ -1598,6 +1605,7 @@ function startSurvivalSupervisor() {
   survivalTimer = setInterval(() => {
     if (
       !bot || !bot.entity || worldActionBusy ||
+      (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0) ||
       !Number.isFinite(Number(bot.food)) || Number(bot.food) > 8 ||
       Date.now() - lastSurvivalEatAt < 4000
     ) return;
