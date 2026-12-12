@@ -810,6 +810,8 @@ function createBlockAutonomy(bot, options = {}) {
   let digging = false;
   let currentDigReason = null;
   let actionsCompleted = 0;
+  let availabilityCachedAt = 0;
+  let availabilityCache = { available: false, action: "idle", intent: null, reason: "not_checked" };
   let lastMarkerPosition = bot && bot.entity && bot.entity.position
     ? bot.entity.position.clone()
     : null;
@@ -1032,6 +1034,19 @@ function createBlockAutonomy(bot, options = {}) {
     };
   }
 
+  function availability() {
+    if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
+    const decision = chooseDecision();
+    availabilityCache = {
+      available: decision.action !== "idle",
+      action: decision.action,
+      intent: decision.intent || null,
+      reason: decision.reason || null
+    };
+    availabilityCachedAt = Date.now();
+    return { ...availabilityCache };
+  }
+
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) {
       return { success: false, action: "idle", reason: "interaction_busy" };
@@ -1088,6 +1103,7 @@ function createBlockAutonomy(bot, options = {}) {
       return result;
     } finally {
       busy = false;
+      availabilityCachedAt = 0;
     }
   }
 
@@ -1110,6 +1126,7 @@ function createBlockAutonomy(bot, options = {}) {
   return {
     runCycle,
     chooseDecision,
+    availability,
     isBusy: () => busy,
     isDigging: () => digging,
     cancelCurrentDig,
