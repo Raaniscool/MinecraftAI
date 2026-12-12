@@ -89,8 +89,6 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             reward=reward,
             reward_components=reward_components,
             done=done,
-            observation=pending["observation"],
-            next_observation=next_observation,
         )
         metrics = None
         if pending.get("policy_trainable", True):
