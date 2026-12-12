@@ -15,6 +15,7 @@ Minecraft / Mineflayer state
 Node body observation
   - player inventory snapshot
   - up to 8 nearby entities and safe entity affordances
+  - nearest hostile mob features
   - up to 8 nearby interactable blocks
   - persistent curiosity/question summary
   - active window type, slots, cursor item
@@ -81,13 +82,13 @@ The policy chooses the operation and any required parameters. Dynamic masks only
 
 ### Neural decision model
 
-- Observation schema v5 has 518 input features.
-- The action vocabulary has 21 choices: nine movement actions, six inventory/container operations, and six world/curiosity operations.
+- Observation schema v5 has 524 input features.
+- The action vocabulary has 22 choices: nine movement actions, six inventory/container operations, and seven world/curiosity operations.
 - A shared neural trunk produces operation logits, value estimates, and conditional parameter logits.
 - Parameter heads cover nearby container target, nearby block-activation target, nearby safe entity, window slot, mouse button, inventory slot, equipment destination, and hotbar slot.
 - PPO recomputes the masked joint log probability of the selected operation and its selected parameters.
 - Model checkpoints use v5 filenames. Existing v3 and v4 checkpoint files are preserved and are not silently loaded into the new architecture because the action and observation schemas changed.
-- Selected action parameters are persisted with decisions and transitions. SQLite schema v5 adds parameter JSON columns and migrates older databases in place.
+- Selected action parameters are persisted with decisions and transitions. SQLite schema v4 stores parameter JSON columns and migrates older databases in place; the v5 neural observation/action schema does not require a database schema bump.
 
 ## Catalog and support status
 
