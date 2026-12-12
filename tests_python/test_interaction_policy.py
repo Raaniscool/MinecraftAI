@@ -20,7 +20,13 @@ from brain.encoder import (
     encode_observation,
 )
 from brain.model import ActorCritic
-from memory.store import open_database, record_decision, record_message, record_transition
+from memory.store import (
+    SCHEMA_VERSION,
+    open_database,
+    record_decision,
+    record_message,
+    record_transition,
+)
 
 
 def make_observation(*, window_open: bool = True) -> dict:
@@ -347,8 +353,6 @@ class InteractionPolicyTests(unittest.TestCase):
                 reward=0.0,
                 reward_components={},
                 done=True,
-                observation=observation,
-                next_observation=observation,
             )
             decision_row = connection.execute(
                 "SELECT action_parameters_json FROM decisions"
@@ -361,7 +365,7 @@ class InteractionPolicyTests(unittest.TestCase):
 
             self.assertEqual(decision_row[0], '{"target_index":0}')
             self.assertEqual(transition_row[0], '{"target_index":0}')
-            self.assertEqual(version, 4)
+            self.assertEqual(version, SCHEMA_VERSION)
 
 
 if __name__ == "__main__":
