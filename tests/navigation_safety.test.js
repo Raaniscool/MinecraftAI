@@ -6,6 +6,7 @@ const test = require("node:test");
 const {
   isEntityAggressive,
   isHostileEntity,
+  NAVIGATION_AVOID_ENTITY_NAMES,
   scanNavigation,
   selectSafetyOverride,
   shouldEvadeThreat
@@ -34,6 +35,13 @@ test("recognizes common hostile mobs but not players or passive mobs", () => {
   assert.equal(isHostileEntity({ name: "creeper", type: "mob" }), true);
   assert.equal(isHostileEntity({ name: "cow", type: "mob" }), false);
   assert.equal(isHostileEntity({ name: "zombie", type: "player", username: "zombie" }), false);
+});
+
+test("pathfinder avoidance excludes conditionally neutral mob types", () => {
+  assert.equal(NAVIGATION_AVOID_ENTITY_NAMES.has("zombie"), true);
+  assert.equal(NAVIGATION_AVOID_ENTITY_NAMES.has("enderman"), false);
+  assert.equal(NAVIGATION_AVOID_ENTITY_NAMES.has("spider"), false);
+  assert.equal(NAVIGATION_AVOID_ENTITY_NAMES.has("zombified_piglin"), false);
 });
 
 test("conditionally neutral mobs are not threats unless aggression is explicit", () => {
