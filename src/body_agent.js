@@ -1571,11 +1571,26 @@ async function runManualFoodSearchStep() {
 
   const source = findNearestRipeBerryBush();
   if (!source) {
+    command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
+    if (command.searchAttempts >= 60) {
+      recordEvent("food_search_limit_reached", {
+        attempts: command.searchAttempts,
+        max_attempts: 60,
+        reason: "no_visible_ripe_sweet_berry_bush_found"
+      });
+      console.log("[MINEBRAIN COMMAND] Food search stopped: no ripe sweet-berry bush was found in the bounded search.");
+      activeUserCommand = null;
+      if (navigator) {
+        try { navigator.start("food_search_limit_reached"); } catch {}
+      }
+      return;
+    }
     if (navigator && !navigator.isControlling()) {
       try { navigator.start("user_food_search"); } catch {}
     }
     return;
   }
+  command.searchAttempts = 0;
 
   if (source.distance > 4.5) {
     const currentTarget = navigator && navigator.target;
@@ -1655,6 +1670,26 @@ async function runManualGatherStep() {
   }
   if (command.type !== "gather") return;
 
+  if (
+    blockAutonomy &&
+    Number.isFinite(Number(blockAutonomy.manualActionsCompleted)) &&
+    Number(blockAutonomy.manualActionsCompleted) >=
+      Number(blockAutonomy.maxUserCommandActions)
+  ) {
+    recordEvent("user_command_limit_reached", {
+      command: "gather",
+      category: command.category,
+      manual_actions_completed: blockAutonomy.manualActionsCompleted,
+      max_actions: blockAutonomy.maxUserCommandActions
+    });
+    console.log("[MINEBRAIN COMMAND] Gather command stopped at its bounded action limit.");
+    activeUserCommand = null;
+    if (navigator) {
+      try { navigator.start("user_gather_action_limit"); } catch {}
+    }
+    return;
+  }
+
   const currentCount = userCommandResourceCount(command.category);
   if (currentCount >= command.requestedCount) {
     recordEvent("user_command_completed", {
@@ -1673,11 +1708,27 @@ async function runManualGatherStep() {
 
   const nearest = findNearestUserCommandResource(command.category);
   if (!nearest) {
+    command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
+    if (command.searchAttempts >= 120) {
+      recordEvent("user_command_search_limit_reached", {
+        command: "gather",
+        category: command.category,
+        attempts: command.searchAttempts,
+        max_attempts: 120
+      });
+      console.log("[MINEBRAIN COMMAND] Gather search stopped: no reachable resource was found.");
+      activeUserCommand = null;
+      if (navigator) {
+        try { navigator.start("user_gather_search_limit"); } catch {}
+      }
+      return;
+    }
     if (navigator && !navigator.isControlling()) {
       try { navigator.start("user_gather_search"); } catch {}
     }
     return;
   }
+  command.searchAttempts = 0;
 
   const { block, distance } = nearest;
   if (distance > 6) {
@@ -1800,7 +1851,7 @@ function handleUserInstruction(input) {
   }
 
   if (command.type === "gather") {
-    activeUserCommand = command;
+    activeUserCommand = { ...command, searchAttempts: 0 };
     if (blockAutonomy && typeof blockAutonomy.resetManualCommandBudget === "function") {
       blockAutonomy.resetManualCommandBudget();
     }
@@ -1812,7 +1863,7 @@ function handleUserInstruction(input) {
   }
 
   if (command.type === "find_food") {
-    activeUserCommand = command;
+    activeUserCommand = { ...command, searchAttempts: 0 };
     console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
     void runManualFoodSearchStep();
     return;
