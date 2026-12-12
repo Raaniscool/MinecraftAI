@@ -8,26 +8,26 @@ const OPEN_DISTANCE = 4.5;
 const MAX_WINDOW_SLOTS = 90;
 
 const INTERACTABLE_BLOCK_CATALOG = Object.freeze({
-  crafting_table: { group: "crafting", implemented: false },
-  furnace: { group: "processing", implemented: false },
+  crafting_table: { group: "crafting", implemented: true, operation: "open_block" },
+  furnace: { group: "processing", implemented: true, operation: "open_furnace" },
   chest: { group: "storage", implemented: true, operation: "open_container" },
   trapped_chest: { group: "storage", implemented: true, operation: "open_container" },
   barrel: { group: "storage", implemented: true, operation: "open_container" },
-  bed: { group: "world", implemented: false },
-  campfire: { group: "processing", implemented: false },
-  composter: { group: "world", implemented: false },
-  stonecutter: { group: "workstation", implemented: false },
-  loom: { group: "workstation", implemented: false },
-  cartography_table: { group: "workstation", implemented: false },
-  blast_furnace: { group: "processing", implemented: false },
-  smoker: { group: "processing", implemented: false },
-  grindstone: { group: "workstation", implemented: false },
-  anvil: { group: "workstation", implemented: false },
-  enchanting_table: { group: "workstation", implemented: false },
-  brewing_stand: { group: "processing", implemented: false },
-  smithing_table: { group: "workstation", implemented: false },
-  cauldron: { group: "world", implemented: false },
-  lectern: { group: "world", implemented: false }
+  bed: { group: "world", implemented: true, operation: "activate_block" },
+  campfire: { group: "processing", implemented: true, operation: "activate_block" },
+  composter: { group: "world", implemented: true, operation: "activate_block" },
+  stonecutter: { group: "workstation", implemented: true, operation: "open_block" },
+  loom: { group: "workstation", implemented: true, operation: "open_block" },
+  cartography_table: { group: "workstation", implemented: true, operation: "open_block" },
+  blast_furnace: { group: "processing", implemented: true, operation: "open_furnace" },
+  smoker: { group: "processing", implemented: true, operation: "open_furnace" },
+  grindstone: { group: "workstation", implemented: true, operation: "open_block" },
+  anvil: { group: "workstation", implemented: true, operation: "open_anvil" },
+  enchanting_table: { group: "workstation", implemented: true, operation: "open_enchantment_table" },
+  brewing_stand: { group: "processing", implemented: true, operation: "open_block" },
+  smithing_table: { group: "workstation", implemented: true, operation: "open_block" },
+  cauldron: { group: "world", implemented: true, operation: "activate_block" },
+  lectern: { group: "world", implemented: true, operation: "open_block" }
 });
 
 const EQUIPMENT_DESTINATIONS = Object.freeze([
@@ -316,7 +316,13 @@ function createInteractability(bot, options = {}) {
           });
         }
         const catalog = INTERACTABLE_BLOCK_CATALOG[block.name];
-        if (!catalog.implemented || catalog.operation !== "open_container") {
+        if (!catalog.implemented || ![
+          "open_container",
+          "open_block",
+          "open_furnace",
+          "open_anvil",
+          "open_enchantment_table"
+        ].includes(catalog.operation)) {
           return reject(name, "interaction_not_implemented", {
             block_name: block.name,
             group: catalog.group
@@ -335,14 +341,37 @@ function createInteractability(bot, options = {}) {
         ) {
           return reject(name, "target_not_visible", { block_name: block.name });
         }
-        if (typeof bot.openContainer !== "function") {
-          return reject(name, "container_open_unavailable");
+        let openedWindow = null;
+        if (catalog.operation === "open_container") {
+          if (typeof bot.openContainer !== "function") {
+            return reject(name, "container_open_unavailable");
+          }
+          openedWindow = await bot.openContainer(block);
+        } else if (catalog.operation === "open_furnace") {
+          if (typeof bot.openFurnace !== "function") {
+            return reject(name, "furnace_open_unavailable");
+          }
+          openedWindow = await bot.openFurnace(block);
+        } else if (catalog.operation === "open_anvil") {
+          if (typeof bot.openAnvil !== "function") {
+            return reject(name, "anvil_open_unavailable");
+          }
+          openedWindow = await bot.openAnvil(block);
+        } else if (catalog.operation === "open_enchantment_table") {
+          if (typeof bot.openEnchantmentTable !== "function") {
+            return reject(name, "enchantment_table_open_unavailable");
+          }
+          openedWindow = await bot.openEnchantmentTable(block);
+        } else if (catalog.operation === "open_block") {
+          if (typeof bot.openBlock !== "function") {
+            return reject(name, "workstation_open_unavailable");
+          }
+          openedWindow = await bot.openBlock(block);
         }
-
-        const openedWindow = await bot.openContainer(block);
         details = {
           block_name: block.name,
           position: targetPosition,
+          operation: catalog.operation,
           window_type: openedWindow && typeof openedWindow.type === "string"
             ? openedWindow.type
             : "unknown"
