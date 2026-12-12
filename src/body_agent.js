@@ -733,11 +733,6 @@ async function runCuriosityExperiment(observationSequence) {
         name: "activate_block",
         activate_target_index: candidate.index
       }, null, observationSequence) || result;
-    } else if (blockAutonomy && typeof blockAutonomy.chooseDecisionForBlockName === "function") {
-      const blockDecision = blockAutonomy.chooseDecisionForBlockName(question.subject);
-      if (blockDecision.action === "break") {
-        result = await runAutonomousBlockCycle("curiosity_experiment", blockDecision);
-      }
     } else {
       const openable = lastObservation.interaction.candidates.find(entry =>
         entry && entry.block_name === question.subject &&
@@ -749,6 +744,11 @@ async function runCuriosityExperiment(observationSequence) {
           name: "open_interactable",
           target_index: openable.index
         }, null, observationSequence) || result;
+      } else if (blockAutonomy && typeof blockAutonomy.chooseDecisionForBlockName === "function") {
+        const blockDecision = blockAutonomy.chooseDecisionForBlockName(question.subject);
+        if (blockDecision.action === "break") {
+          result = await runAutonomousBlockCycle("curiosity_experiment", blockDecision);
+        }
       }
     }
   } else if (question.kind === "item") {
