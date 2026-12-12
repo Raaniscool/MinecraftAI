@@ -962,41 +962,42 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
       }
     } else if (question.kind === "environment_pattern") {
       if (activeCuriosityProbe) {
-        return {
+        result = {
           success: false,
           answered: false,
           terminal: false,
           reason: "another_experiment_probe_is_active"
         };
-      }
-      const previousTarget = navigator ? navigator.target : null;
-      const alreadyNavigating = Boolean(navigator && navigator.isControlling());
-      const selected = alreadyNavigating
-        ? true
-        : Boolean(navigator && navigator.start("curiosity_environment_pattern"));
-      if (selected) {
-        activeCuriosityProbe = {
-          question_id: question.id,
-          subject: question.subject,
-          target: navigator ? navigator.target : null
+      } else {
+        const previousTarget = navigator ? navigator.target : null;
+        const alreadyNavigating = Boolean(navigator && navigator.isControlling());
+        const selected = alreadyNavigating
+          ? true
+          : Boolean(navigator && navigator.start("curiosity_environment_pattern"));
+        if (selected) {
+          activeCuriosityProbe = {
+            question_id: question.id,
+            subject: question.subject,
+            target: navigator ? navigator.target : null
+          };
+        }
+        result = {
+          success: Boolean(selected),
+          answered: false,
+          terminal: !selected,
+          reason: selected
+            ? alreadyNavigating
+              ? "existing_exploration_route_attached_as_probe"
+              : "exploration_probe_started_evidence_pending"
+            : "navigator_unavailable",
+          evidence: {
+            previous_target: previousTarget,
+            selected_target: navigator ? navigator.target : null,
+            already_navigating: alreadyNavigating,
+            interpretation: "A route and its arrival observations gather evidence; they do not prove a causal explanation."
+          }
         };
       }
-      result = {
-        success: Boolean(selected),
-        answered: false,
-        terminal: !selected,
-        reason: selected
-          ? alreadyNavigating
-            ? "existing_exploration_route_attached_as_probe"
-            : "exploration_probe_started_evidence_pending"
-          : "navigator_unavailable",
-        evidence: {
-          previous_target: previousTarget,
-          selected_target: navigator ? navigator.target : null,
-          already_navigating: alreadyNavigating,
-          interpretation: "A route and its arrival observations gather evidence; they do not prove a causal explanation."
-        }
-      };
     }
   } catch (error) {
     result = {
