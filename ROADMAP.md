@@ -154,6 +154,21 @@ See [docs/AUTONOMOUS_BLOCK_ACTIONS.md](docs/AUTONOMOUS_BLOCK_ACTIONS.md) for ena
 
 See [docs/CURIOSITY_AND_CRAFTING.md](docs/CURIOSITY_AND_CRAFTING.md) for mode enablement, slot mapping, timings, event records, tests, and limitations.
 
+### MINEBRAIN v0.3 — Independent Agency and Learning milestone
+
+**Feature-branch implementation added; automated checks and live field validation pending.**
+
+- Added an interactive PowerShell command console for bounded explore, pause/resume, status, resource-gathering, crafting, eating, and investigation requests.
+- Added one-shot A* targets so gather commands can route to a nearby resource without the regular waypoint planner immediately replacing the requested destination.
+- Added a conservative hunger fallback that eats known inventory food at very low hunger and reports when no food is available. Food foraging remains future work.
+- Expanded Mineflayer interaction adapters for generic workstations, furnace-family windows, anvils, enchanting tables, and safe world-block activations. Dedicated workstation strategies and live compatibility tests remain required.
+- Increased the bounded post-break dropped-item scan and added repeatable manual gathering commands with inventory targets.
+- Added neural-policy-only task outcome shaping for selected gathering, crafting, eating, investigation, and interaction actions. User and symbolic-scheduler commands are not used as neural policy rewards.
+- Extended run evaluation to report neural action success/failure totals and notable world outcomes.
+- Corrected curiosity experiment bookkeeping: a successful probe is not automatically an answer; route-arrival observations are recorded as evidence, and three successful samples can mark a question `evidence_ready` without inventing a causal explanation.
+
+This milestone does **not** claim that MINEBRAIN has learned all these skills. Its crafting/resource selectors remain partly symbolic, task shaping is preliminary, and the expanded adapters still need local Minecraft 1.21.11 validation. Multi-agent independence and knowledge sharing remain later roadmap phases.
+
 ---
 
 ## Phase 3 — Untrained exploration baseline
@@ -227,7 +242,7 @@ Memory persists automatically and can be restored without silently mixing it wit
 
 **Implementation added:** The first PPO experiment uses a spatial-novelty objective, position-aware schema-v2 inputs, completed transitions in SQLite, PPO/GAE updates, a preserved untrained baseline checkpoint, a separate trained checkpoint with optimizer state, and persisted update metrics. A clean run end finalizes the outstanding transition and trains a smaller batch when at least eight samples are available.
 
-**Status:** Code and automated tests added; local test suite and live training run still need verification. No learning-performance claim is made until trained and baseline policies are compared over repeated runs.
+**Status:** Code and automated tests added; the v0.3 feature branch adds bounded action-outcome rewards and per-run outcome counts. Local test suite and live training run still need verification. No learning-performance claim is made until trained and baseline policies are compared over repeated runs.
 
 See [docs/LEARNING_EXPERIMENT.md](docs/LEARNING_EXPERIMENT.md) for the exact reward definition, PPO settings, and evaluation procedure.
 
