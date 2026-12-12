@@ -63,13 +63,37 @@ def main() -> None:
     source.row_factory = sqlite3.Row
     try:
         before_bytes = _database_bytes(source)
-        free_bytes = shutil.disk_usage(backup_path.parent).free
-        if free_bytes < before_bytes + 64 * 1024 * 1024:
-            parser.error(
-                "Not enough free disk space for a full database backup plus "
-                "migration overhead. Free at least "
-                f"{(before_bytes + 64 * 1024 * 1024) / 1024 / 1024:.1f} MiB."
-            )
+        wal_path = Path(str(database_path) + "-wal")
+        wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
+        backup_bytes = before_bytes + wal_bytes
+        reserve_bytes = 64 * 1024 * 1024
+        database_device = database_path.parent.stat().st_dev
+        backup_device = backup_path.parent.stat().st_dev
+
+        database_free = shutil.disk_usage(database_path.parent).free
+        backup_free = shutil.disk_usage(backup_path.parent).free
+        if database_device == backup_device:
+            required_free = (2 * backup_bytes) + (2 * reserve_bytes)
+            if database_free < required_free:
+                parser.error(
+                    "Not enough free space on the database/backup volume. "
+                    "A safe backup plus SQLite VACUUM needs approximately "
+                    f"{required_free / 1024 / 1024:.1f} MiB free; "
+                    f"currently available: {database_free / 1024 / 1024:.1f} MiB."
+                )
+        else:
+            database_required = backup_bytes + reserve_bytes
+            backup_required = backup_bytes + reserve_bytes
+            if database_free < database_required or backup_free < backup_required:
+                parser.error(
+                    "Not enough free space for a separate-volume backup and "
+                    "VACUUM. Required: "
+                    f"{database_required / 1024 / 1024:.1f} MiB on the database "
+                    f"volume and {backup_required / 1024 / 1024:.1f} MiB on the "
+                    f"backup volume. Available: "
+                    f"{database_free / 1024 / 1024:.1f} MiB and "
+                    f"{backup_free / 1024 / 1024:.1f} MiB."
+                )
 
         backup_connection = sqlite3.connect(backup_path, timeout=30.0)
         try:
