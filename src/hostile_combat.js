@@ -109,7 +109,7 @@ function createHostileCombat(bot, options = {}) {
     const target = bot.entities[entityId] || Object.values(bot.entities).find(entity =>
       entity && String(entity.id) === String(entityId)
     );
-    if (!isAttackableHostileEntity(target) || target.username || target.type === "player") {
+    if (!isAttackableHostileEntity(target, bot.entity) || target.username || target.type === "player") {
       return { success: false, reason: "target_not_a_hostile_mob" };
     }
     if (!target.position) {
