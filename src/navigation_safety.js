@@ -58,7 +58,7 @@ const HOSTILE_CRITICAL_HEALTH = 8;
 const HOSTILE_GROUP_DISTANCE = 5;
 const HOSTILE_GROUP_SIZE = 2;
 const LOW_HEALTH_GROUP_THRESHOLD = 12;
-const HOSTILE_CONTACT_DISTANCE = 1.5;
+const HOSTILE_CONTACT_DISTANCE = 0.9;
 
 function targetMatchesEntity(target, entity) {
   if (!target || !entity) return false;
