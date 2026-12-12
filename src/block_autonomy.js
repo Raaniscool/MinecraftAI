@@ -392,8 +392,8 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
   await new Promise(resolve => setTimeout(resolve, 250));
 
   const maxDistance = Number.isFinite(Number(options.maxDistance))
-    ? Math.max(2, Math.min(8, Number(options.maxDistance)))
-    : 6;
+    ? Math.max(2, Math.min(20, Number(options.maxDistance)))
+    : 8;
   const drops = Object.values(bot.entities)
     .filter(entity => {
       if (!entity || !entity.position) return false;
@@ -483,7 +483,8 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
       bot.pathfinder.goto(goal),
       threatPromise,
       new Promise((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), 4500);
+        const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
+        timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
       })
     ]);
 
@@ -913,7 +914,7 @@ function createBlockAutonomy(bot, options = {}) {
           bot,
           target.position,
           recordEvent,
-          { maxDistance: 6 }
+          { maxDistance: 16 }
         );
       }
       return result;
