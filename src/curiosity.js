@@ -429,10 +429,20 @@ function createCuriosity(bot, options = {}) {
         question.evidence = question.evidence.slice(-8);
       }
     }
-    if (result.answered === true || (result.answered !== false && result.success === true)) {
+    const successfulEvidenceCount = question.evidence.filter(entry =>
+      entry && entry.success === true
+    ).length;
+    if (result.answered === true) {
       question.status = "answered";
       question.answered_at = question.last_attempt_at;
-    } else if (question.attempts >= 3 && result.terminal === true) {
+    } else if (successfulEvidenceCount >= 3 || result.research_complete === true) {
+      question.status = "evidence_ready";
+      question.evidence_ready_at = question.last_attempt_at;
+    } else if (
+      question.attempts >= 3 &&
+      result.terminal === true &&
+      successfulEvidenceCount === 0
+    ) {
       question.status = "parked";
     }
     saveState();
