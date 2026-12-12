@@ -300,6 +300,9 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
   }
 
   const decision = plannedDecision || blockAutonomy.chooseDecision();
+  if (trigger === "neural_policy" && decision.action !== "break") {
+    return { success: false, action: "idle", reason: "no_gatherable_resource_available" };
+  }
   if (decision.action === "idle") {
     recordEvent("block_autonomy_cycle_started", { trigger, planned_action: "idle" });
     const result = await blockAutonomy.runCycle(trigger, decision);
@@ -599,7 +602,9 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     return result;
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    const interactionState = interactability ? interactability.observe() : null;
+    const windowOpen = Boolean(interactionState && interactionState.window && interactionState.window.is_open);
+    if (!windowOpen && !shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
       try {
         navigator.start("neural_entity_interaction_finished");
       } catch (error) {
