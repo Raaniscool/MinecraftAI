@@ -172,6 +172,18 @@ This milestone does **not** claim that MINEBRAIN has learned all these skills. I
 
 ---
 
+### Movement control and recovery milestone
+
+**Implemented in the current v0.3.1 draft; automated and live validation pending.**
+
+- A priority-based movement authority makes pathfinder, neural-policy, and safety-override ownership explicit. Stale action timers cannot release a newer movement lease.
+- The navigator detects sustained lack of player movement, retries the current destination, and escalates to a bounded parkour/sprint profile without enabling digging or unsafe drops.
+- A* no-path and timeout results receive the same bounded recovery attempts before navigation relinquishes control.
+- When a policy-selected attack succeeds, MINEBRAIN keeps its selected weapon equipped and retains a short combat-engagement state. Ordinary proximity evasion no longer interrupts an active engagement, while critical safety conditions can still force retreat.
+- If local safety probes find no usable direction, MINEBRAIN performs a short jump probe and reassesses instead of silently idling.
+
+See [docs/MOVEMENT_CONTROL_AND_RECOVERY.md](docs/MOVEMENT_CONTROL_AND_RECOVERY.md) for priorities, thresholds, event names, safety limits, and the live validation checklist.
+
 ## Phase 3 — Untrained exploration baseline
 
 **Objective:** Establish what an untrained agent does before trying to improve it.
