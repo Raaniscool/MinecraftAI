@@ -18,12 +18,12 @@ from .encoder import (
 from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 4
+MODEL_VERSION = 5
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Version-3 checkpoints are deliberately left untouched; the expanded action
 # and observation schemas create a separate version-4 checkpoint lineage.
-DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v4.pt"
-DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v4.pt"
+DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v5.pt"
+DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v5.pt"
 
 
 def _masked_distribution(
