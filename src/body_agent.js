@@ -196,7 +196,7 @@ function startCuriositySystems(trigger = "spawn") {
   }, 12000);
 }
 
-async function runCraftingCycle(trigger = "scheduled") {
+async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
   if (
     !bot ||
     !bot.entity ||
@@ -226,7 +226,7 @@ async function runCraftingCycle(trigger = "scheduled") {
     return result;
   }
 
-  const decision = craftingAutonomy.chooseDecision();
+  const decision = plannedDecision || craftingAutonomy.chooseDecision();
   if (decision.action === "idle") {
     const result = await craftingAutonomy.runCycle(trigger, decision);
     recordEvent("crafting_cycle_finished", result);
@@ -757,13 +757,26 @@ async function runCuriosityExperiment(observationSequence) {
       }
     }
   } else if (question.kind === "item") {
-    const availability = craftingAutonomy ? craftingAutonomy.availability() : { available: false };
-    if (availability.available) result = await runCraftingCycle("curiosity_experiment");
+    const decision = craftingAutonomy
+      ? craftingAutonomy.chooseDecisionForInputItem(question.subject)
+      : { action: "idle", reason: "crafting_unavailable" };
+    if (decision.action === "craft") {
+      result = await runCraftingCycle("curiosity_experiment", decision);
+    } else {
+      result = { success: false, reason: decision.reason || "no_related_recipe_available" };
+    }
   } else if (question.kind === "environment_pattern") {
+    const previousTarget = navigator ? navigator.target : null;
+    const selected = navigator
+      ? navigator.start("curiosity_environment_pattern")
+      : false;
     result = {
-      success: false,
-      reason: "exploration_needed",
-      evidence: "The exploration navigator will seek a less-visited region."
+      success: Boolean(selected),
+      reason: selected ? "new_exploration_goal_selected" : "navigator_unavailable",
+      evidence: {
+        previous_target: previousTarget,
+        selected_target: navigator ? navigator.target : null
+      }
     };
   }
 
