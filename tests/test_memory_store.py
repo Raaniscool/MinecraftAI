@@ -157,13 +157,12 @@ class MemoryStoreTests(unittest.TestCase):
             next_observation_sequence=2,
             action_index=1,
             action_name="forward",
+            action_parameters={},
             old_log_probability=-2.1972,
             value_estimate=0.0,
             reward=0.99,
             reward_components={"discovery": 1.0, "step_cost": -0.01},
             done=False,
-            observation=observation["payload"],
-            next_observation=next_observation["payload"],
         )
         transition = self.connection.execute(
             "SELECT reward, done, action_name FROM transitions"
@@ -252,7 +251,7 @@ class MemoryStoreTests(unittest.TestCase):
         upgraded = open_database(legacy_path)
         try:
             version = upgraded.execute("PRAGMA user_version").fetchone()[0]
-            self.assertEqual(version, 3)
+            self.assertEqual(version, SCHEMA_VERSION)
             record = upgraded.execute(
                 "SELECT payload_json FROM records WHERE record_id = 1"
             ).fetchone()
