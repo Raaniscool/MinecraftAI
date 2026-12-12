@@ -1514,7 +1514,13 @@ function observe() {
 
   if (navigator) {
     const threat = observation.navigation.nearest_hostile;
-    if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
+    const shouldYieldNavigation = Boolean(
+      threat && (
+        shouldEvadeThreat(observation, threat) ||
+        (combatEngagement && combatEngagement.phase === "engaging")
+      )
+    );
+    if (shouldYieldNavigation) {
       if (worldActionBusy && blockAutonomy && blockAutonomy.isDigging()) {
         blockAutonomy.cancelCurrentDig("hostile_nearby");
       } else if (worldActionBusy && blockInteraction && blockInteraction.isBusy()) {
