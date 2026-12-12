@@ -80,7 +80,7 @@ test("selects only a nearby recognized hostile mob, never a player or passive en
   assert.equal(target.hostile, true);
 });
 
-test("attacks a revalidated hostile mob and restores the previous held item", async () => {
+test("attacks a revalidated hostile mob and keeps its selected weapon equipped", async () => {
   const bot = makeBot();
   const events = [];
   const combat = createHostileCombat(bot, {
@@ -94,7 +94,8 @@ test("attacks a revalidated hostile mob and restores the previous held item", as
   assert.equal(result.held_item, "iron_sword");
   assert.equal(result.damage_confirmed, false);
   assert.deepEqual(bot.attacks, [{ target: 3, held: "iron_sword" }]);
-  assert.equal(bot.heldItem.name, "iron_pickaxe");
+  assert.equal(bot.heldItem.name, "iron_sword");
+  assert.equal(events.some(event => event.name === "combat_item_equipped"), true);
   assert.equal(events.some(event => event.name === "hostile_attack_issued"), true);
 });
 
