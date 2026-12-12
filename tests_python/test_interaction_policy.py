@@ -111,12 +111,12 @@ def make_observation(*, window_open: bool = True) -> dict:
         "crafting": {"available": True},
         "block_autonomy": {"available": True},
         "navigation": {
-            "hostile_count": 1,
-            "nearest_hostile": {
+            "attackable_hostile_count": 1,
+            "nearest_attackable_hostile": {
                 "entity_id": 99,
                 "entity_type_id": 54,
                 "name": "zombie",
-                "hostile": True,
+                "attackable_hostile": True,
                 "position": {"x": 3.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
             },
@@ -212,12 +212,12 @@ class InteractionPolicyTests(unittest.TestCase):
 
     def test_hostile_attack_is_not_available_for_non_hostile_targets(self) -> None:
         observation = make_observation(window_open=False)
-        observation["navigation"]["nearest_hostile"]["hostile"] = False
+        observation["navigation"]["nearest_attackable_hostile"]["attackable_hostile"] = False
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
-        observation["navigation"]["nearest_hostile"]["hostile"] = True
-        observation["navigation"]["nearest_hostile"]["distance"] = 6.0
+        observation["navigation"]["nearest_attackable_hostile"]["attackable_hostile"] = True
+        observation["navigation"]["nearest_attackable_hostile"]["distance"] = 6.0
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
