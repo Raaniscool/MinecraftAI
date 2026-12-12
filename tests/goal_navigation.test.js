@@ -235,9 +235,9 @@ test("retries A* no-path results and escalates to parkour before releasing contr
   const bot = makeBot();
   const events = [];
   const navigator = makeNavigator(bot, events);
-  const target = navigator.target;
 
   navigator.start("test");
+  const target = navigator.target;
   bot.emit("path_update", { status: "noPath", path: [] });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(navigator.isControlling(), true);
