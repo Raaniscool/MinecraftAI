@@ -1801,6 +1801,9 @@ function handleUserInstruction(input) {
 
   if (command.type === "gather") {
     activeUserCommand = command;
+    if (blockAutonomy && typeof blockAutonomy.resetManualCommandBudget === "function") {
+      blockAutonomy.resetManualCommandBudget();
+    }
     if (navigator) navigator.stop("user_gather_command");
     console.log("[MINEBRAIN COMMAND] Gathering", command.category,
       "until inventory reaches", command.requestedCount, "items.");
