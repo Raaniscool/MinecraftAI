@@ -1790,7 +1790,6 @@ function startBody() {
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
-    if (navigator) navigator.stop("death");
     recordEvent("death");
   });
 
