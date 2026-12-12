@@ -62,9 +62,24 @@ function makeBot() {
     visible: true,
     blocks,
     async openContainer(block) {
+      return this.makeOpenedWindow(block, "chest");
+    },
+    async openFurnace(block) {
+      return this.makeOpenedWindow(block, "furnace");
+    },
+    async openAnvil(block) {
+      return this.makeOpenedWindow(block, "anvil");
+    },
+    async openEnchantmentTable(block) {
+      return this.makeOpenedWindow(block, "enchanting_table");
+    },
+    async openBlock(block) {
+      return this.makeOpenedWindow(block, block.name);
+    },
+    makeOpenedWindow(block, type) {
       const window = {
         id: 1,
-        type: "chest",
+        type,
         inventoryStart: 27,
         inventoryEnd: 63,
         selectedItem: null,
@@ -74,6 +89,9 @@ function makeBot() {
       this.currentWindow = window;
       this.openedBlock = block.name;
       return window;
+    },
+    async activateBlock(block) {
+      this.activatedBlock = block.name;
     },
     async clickWindow(slot, mouseButton, mode) {
       this.lastClick = { slot, mouseButton, mode };
@@ -163,7 +181,8 @@ test("discovers nearby interactables in distance order and marks implemented sup
   ]);
   assert.equal(found[0].implemented, true);
   assert.equal(found[0].available_operation, "open_container");
-  assert.equal(found[2].implemented, false);
+  assert.equal(found[2].implemented, true);
+  assert.equal(found[2].available_operation, "open_block");
 });
 
 test("observes the active window including item and cursor slots", async () => {
@@ -199,7 +218,7 @@ test("opens a nearby chest and records a verified window snapshot", async () => 
   assert.equal(events.at(-1).name, "interaction_completed");
 });
 
-test("rejects workstation interactions that have not been implemented yet", async () => {
+test("opens a crafting-table workstation through Mineflayer's generic block window", async () => {
   const bot = makeBot();
   const interaction = createInteractability(bot);
 
@@ -208,9 +227,11 @@ test("rejects workstation interactions that have not been implemented yet", asyn
     position: { x: 4, y: 64, z: 0 }
   });
 
-  assert.equal(result.success, false);
-  assert.equal(result.reason, "interaction_not_implemented");
-  assert.equal(bot.currentWindow, null);
+  assert.equal(result.success, true);
+  assert.equal(result.block_name, "crafting_table");
+  assert.equal(result.operation, "open_block");
+  assert.equal(result.window.is_open, true);
+  assert.equal(result.window.window_type, "crafting_table");
 });
 
 test("rejects targets that are too far away or not visible", async () => {
@@ -236,6 +257,45 @@ test("rejects targets that are too far away or not visible", async () => {
   });
   assert.equal(hiddenResult.success, false);
   assert.equal(hiddenResult.reason, "target_not_visible");
+});
+
+
+test("opens furnace-family blocks through the dedicated Mineflayer furnace adapter", async () => {
+  const bot = makeBot();
+  const furnace = {
+    name: "furnace",
+    type: 61,
+    position: { x: 3, y: 64, z: 1 }
+  };
+  bot.blocks.push(furnace);
+  const interaction = createInteractability(bot);
+
+  const result = await interaction.execute({
+    name: "open_interactable",
+    position: furnace.position
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.operation, "open_furnace");
+  assert.equal(result.window.window_type, "furnace");
+  assert.equal(bot.openedBlock, "furnace");
+});
+
+test("activates beds, campfires, composters, and cauldrons only through the safe block adapter", async () => {
+  const bot = makeBot();
+  const bed = {
+    name: "bed",
+    type: 26,
+    position: { x: 2, y: 64, z: 1 }
+  };
+  bot.blocks.push(bed);
+  const interaction = createInteractability(bot);
+  const result = await interaction.execute({
+    name: "activate_block",
+    position: bed.position
+  });
+  assert.equal(result.success, true);
+  assert.equal(bot.activatedBlock, "bed");
 });
 
 test("supports ordinary inventory clicks but rejects drop and shift-click modes", async () => {
