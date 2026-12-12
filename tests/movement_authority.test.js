@@ -25,8 +25,8 @@ test("higher priority safety controller can preempt ordinary policy movement", (
   });
 
   authority.acquire("neural_policy");
-  const emergency = authority.acquire("emergency_recovery", { reason: "stuck" });
-  assert.equal(authority.owns("emergency_recovery"), true);
+  const emergency = authority.acquire("safety_override", { reason: "urgent_threat" });
+  assert.equal(authority.owns("safety_override"), true);
   assert.equal(events.some(event => event.name === "movement_control_preempted"), true);
   assert.ok(emergency);
 });
