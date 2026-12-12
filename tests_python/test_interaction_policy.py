@@ -9,7 +9,15 @@ import torch
 
 from brain.actions import ACTION_NAMES, build_action_masks
 from brain.agent import BrainAgent
-from brain.encoder import OBSERVATION_SCHEMA_VERSION, OBSERVATION_SIZE, encode_observation
+from brain.encoder import (
+    CURIOSITY_FEATURE_COUNT,
+    ENTITY_FEATURES_PER_TARGET,
+    NEARBY_ENTITY_COUNT,
+    OBSERVATION_SCHEMA_VERSION,
+    OBSERVATION_SIZE,
+    WINDOW_META_FEATURES,
+    encode_observation,
+)
 from brain.model import ActorCritic
 from memory.store import open_database, record_decision, record_message, record_transition
 
@@ -135,14 +143,16 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v3_encodes_inventory_targets_and_open_window(self) -> None:
+    def test_schema_v4_encodes_entities_inventory_and_open_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
         self.assertEqual(OBSERVATION_SCHEMA_VERSION, 4)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
-        self.assertGreater(encoded[12 + 36 * 3], 0.0)
-        self.assertGreater(encoded[-5], 0.0)
+        inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
+        window_metadata_start = len(encoded) - CURIOSITY_FEATURE_COUNT - WINDOW_META_FEATURES
+        self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
+        self.assertGreater(encoded[window_metadata_start], 0.0)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
 
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
