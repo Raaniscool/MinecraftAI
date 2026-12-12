@@ -41,7 +41,7 @@ function parseUserInstruction(input) {
     else if (/\b(dirt|sand|gravel|clay|terrain)\b/.test(text)) category = "terrain";
     if (!category) return { ok: false, reason: "gather_category_not_recognized" };
 
-    const countMatch = text.match(/\b(\d{1,2})\b/);
+    const countMatch = text.match(/\b(\d+)\b/);
     const requestedCount = countMatch
       ? Math.max(1, Math.min(MAX_GATHER_COUNT, Number(countMatch[1])))
       : DEFAULT_GATHER_COUNT;
