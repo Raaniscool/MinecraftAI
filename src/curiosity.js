@@ -435,6 +435,7 @@ function createCuriosity(bot, options = {}) {
       open_question_count: state.questions.filter(entry => entry && entry.status === "open").length,
       eligible_question_count: openQuestions(state).length,
       questions: openQuestions(state).slice(0, 8).map(entry => ({ ...entry })),
+      recent_questions: state.questions.slice(-16).reverse().map(entry => ({ ...entry })),
       observations: state.observations,
       latest
     };
