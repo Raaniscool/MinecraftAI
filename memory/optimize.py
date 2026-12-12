@@ -6,6 +6,7 @@ Stop the body agent and brain server before running:
 from __future__ import annotations
 
 import argparse
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -59,9 +60,10 @@ def main() -> None:
     backup_path.parent.mkdir(parents=True, exist_ok=True)
 
     source = sqlite3.connect(database_path, timeout=30.0)
+    source.row_factory = sqlite3.Row
     try:
         before_bytes = _database_bytes(source)
-        free_bytes = __import__("shutil").disk_usage(backup_path.parent).free
+        free_bytes = shutil.disk_usage(backup_path.parent).free
         if free_bytes < before_bytes + 64 * 1024 * 1024:
             parser.error(
                 "Not enough free disk space for a full database backup plus "
@@ -72,7 +74,13 @@ def main() -> None:
         backup_connection = sqlite3.connect(backup_path, timeout=30.0)
         try:
             source.backup(backup_connection)
-            backup_connection.execute("PRAGMA integrity_check")
+            backup_integrity = backup_connection.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0]
+            if backup_integrity != "ok":
+                raise RuntimeError(
+                    f"Backup integrity check failed: {backup_integrity}"
+                )
         finally:
             backup_connection.close()
 
