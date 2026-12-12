@@ -923,6 +923,7 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
   try {
     const recorded = curiosity.recordQuestionResult(question.id, {
       success: result.success === true,
+      answered: result.answered === false ? false : result.success === true,
       terminal: result.terminal !== false,
       reason: result.reason || "experiment_finished",
       evidence: {
