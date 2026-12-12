@@ -212,8 +212,8 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
     navigation = observation.get("navigation")
     if not isinstance(navigation, dict):
         navigation = {}
-    hostile = navigation.get("nearest_hostile")
-    if not isinstance(hostile, dict) or hostile.get("hostile") is not True:
+    hostile = navigation.get("nearest_attackable_hostile")
+    if not isinstance(hostile, dict) or hostile.get("attackable_hostile") is not True:
         features.extend([0.0] * HOSTILE_FEATURE_COUNT)
     else:
         hostile_position = hostile.get("position")
@@ -223,7 +223,7 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         hostile_dy = _number(hostile_position.get("y")) - _number(position.get("y"))
         hostile_dz = _number(hostile_position.get("z")) - _number(position.get("z"))
         features.extend([
-            _clamp(_number(navigation.get("hostile_count")) / 8.0, 0.0, 1.0),
+            _clamp(_number(navigation.get("attackable_hostile_count")) / 8.0, 0.0, 1.0),
             _clamp(_number(hostile.get("entity_type_id")) / 2048.0, 0.0, 1.0),
             _clamp(hostile_dx / 8.0, -1.0, 1.0),
             _clamp(hostile_dy / 8.0, -1.0, 1.0),
