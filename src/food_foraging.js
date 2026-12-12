@@ -6,7 +6,8 @@ function getSweetBerryBushAge(block) {
 
   try {
     const properties = block.getProperties();
-    const age = Number(properties && properties.age);
+    const rawAge = properties && properties.age;
+    const age = typeof rawAge === "number" ? rawAge : Number(rawAge);
     return Number.isInteger(age) && age >= 0 && age <= 3 ? age : null;
   } catch {
     return null;
