@@ -20,7 +20,7 @@ Node body observation
   - active window type, slots, cursor item
         |
         v
-Python observation encoder (schema v4)
+Python observation encoder (schema v5)
   - body state
   - 46 player inventory slots
   - interactable target features
@@ -28,7 +28,7 @@ Python observation encoder (schema v4)
         |
         v
 Neural ActorCritic
-  - 21 action choices
+  - 22 action choices
   - conditional parameter heads
         |
         v
@@ -74,19 +74,20 @@ The policy chooses the operation and any required parameters. Dynamic masks only
 - Requests a recipe-aware crafting cycle through `craft_item`. The existing crafting controller checks version-matched recipes and verifies the resulting inventory output.
 - Requests one bounded safe resource-gathering action through `gather_resource`. The existing block controller protects utility/structural blocks, checks tool requirements, verifies removal, and attempts nearby drop pickup.
 - Uses an allowlisted food item through `eat_food` when hunger is low, a known food item is available, and no nearby recognized hostile is present.
+- Uses one defensive `attack_hostile` action against a recognized hostile Minecraft mob within 4.5 blocks and in view. The body never targets players or peaceful entities, revalidates the mob immediately before the action, applies an attack cooldown, and temporarily equips/restores a known sword or axe when one is in inventory.
 - Selects a persistent open question through `investigate`. The curiosity ledger stores questions about first-seen blocks, entities, items, and environment patterns, then records experiment outcomes and evidence. Failed questions are retried after a cooldown and can eventually be parked instead of being asserted as facts.
 - All world actions are disabled while a container or entity interaction window is open. The body rechecks range, visibility, target allowlist, and current world state immediately before execution.
-- No attack action is currently exposed to the neural policy.
+- No player-versus-player action is exposed to the neural policy. Defensive combat is restricted to recognized hostile mobs only.
 
 ### Neural decision model
 
-- Observation schema v4 has 518 input features.
+- Observation schema v5 has 518 input features.
 - The action vocabulary has 21 choices: nine movement actions, six inventory/container operations, and six world/curiosity operations.
 - A shared neural trunk produces operation logits, value estimates, and conditional parameter logits.
 - Parameter heads cover nearby container target, nearby block-activation target, nearby safe entity, window slot, mouse button, inventory slot, equipment destination, and hotbar slot.
 - PPO recomputes the masked joint log probability of the selected operation and its selected parameters.
-- Model checkpoints use v4 filenames. Existing v3 checkpoint files are preserved and are not silently loaded into the new architecture because the action and observation schemas changed.
-- Selected action parameters are persisted with decisions and transitions. SQLite schema v4 adds parameter JSON columns and migrates older databases in place.
+- Model checkpoints use v5 filenames. Existing v3 and v4 checkpoint files are preserved and are not silently loaded into the new architecture because the action and observation schemas changed.
+- Selected action parameters are persisted with decisions and transitions. SQLite schema v5 adds parameter JSON columns and migrates older databases in place.
 
 ## Catalog and support status
 
