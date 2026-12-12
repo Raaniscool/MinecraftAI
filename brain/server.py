@@ -190,6 +190,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             payload = message["payload"]
             event_name = payload.get("event_type", "unknown")
             logging.info("Saved event: %s", event_name)
+            reward_tracker.observe_event(payload)
 
             if event_name in ("safety_override", "control_override") and pending is not None:
                 pending["policy_trainable"] = False
