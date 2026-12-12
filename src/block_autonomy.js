@@ -196,6 +196,7 @@ const MARKER_ITEM_NAMES = new Set([
 
 const AIR_BLOCKS = new Set(["air", "cave_air", "void_air"]);
 const DEFAULT_MAX_ACTIONS = 6;
+const MAX_USER_COMMAND_ACTIONS = 64;
 const DEFAULT_SEARCH_DISTANCE = 6;
 const DEFAULT_MARKER_TRAVEL_DISTANCE = 24;
 const DEFAULT_MIN_RESOURCE_COUNT = 8;
@@ -811,6 +812,7 @@ function createBlockAutonomy(bot, options = {}) {
   let digging = false;
   let currentDigReason = null;
   let actionsCompleted = 0;
+  let manualActionsCompleted = 0;
   let availabilityCachedAt = 0;
   let availabilityCache = { available: false, action: "idle", intent: null, reason: "not_checked" };
   let lastMarkerPosition = bot && bot.entity && bot.entity.position
@@ -1071,10 +1073,14 @@ function createBlockAutonomy(bot, options = {}) {
     if (!bot || !bot.entity || !bot.entity.position) {
       return { success: false, action: "idle", reason: "bot_not_ready" };
     }
-    if (actionsCompleted >= maxActions) {
+    const isUserCommand = trigger === "user_command";
+    const actionLimit = isUserCommand ? MAX_USER_COMMAND_ACTIONS : maxActions;
+    const completed = isUserCommand ? manualActionsCompleted : actionsCompleted;
+    if (completed >= actionLimit) {
       recordEvent("block_autonomy_limit_reached", {
-        max_actions: maxActions,
-        actions_completed: actionsCompleted
+        trigger,
+        max_actions: actionLimit,
+        actions_completed: completed
       });
       return { success: false, action: "idle", reason: "action_limit_reached" };
     }
@@ -1111,17 +1117,26 @@ function createBlockAutonomy(bot, options = {}) {
         ? await executeBreak(decision)
         : await executePlace(decision);
 
-      if (result.success) actionsCompleted += 1;
+      if (result.success) {
+        if (isUserCommand) manualActionsCompleted += 1;
+        else actionsCompleted += 1;
+      }
       recordEvent("block_autonomy_action_finished", {
         ...result,
-        actions_completed: actionsCompleted,
-        max_actions: maxActions
+        actions_completed: isUserCommand ? manualActionsCompleted : actionsCompleted,
+        max_actions: actionLimit,
+        trigger,
+        autonomous_actions_completed: actionsCompleted
       });
       return result;
     } finally {
       busy = false;
       availabilityCachedAt = 0;
     }
+  }
+
+  function resetManualCommandBudget() {
+    manualActionsCompleted = 0;
   }
 
   function cancelCurrentDig(reason = "cancelled") {
@@ -1148,6 +1163,7 @@ function createBlockAutonomy(bot, options = {}) {
     isBusy: () => busy,
     isDigging: () => digging,
     cancelCurrentDig,
+    resetManualCommandBudget,
     get catalog() {
       return catalog;
     },
@@ -1156,6 +1172,12 @@ function createBlockAutonomy(bot, options = {}) {
     },
     get maxActions() {
       return maxActions;
+    },
+    get manualActionsCompleted() {
+      return manualActionsCompleted;
+    },
+    get maxUserCommandActions() {
+      return MAX_USER_COMMAND_ACTIONS;
     }
   };
 }
