@@ -198,6 +198,17 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
+    def test_open_action_mask_accepts_implemented_workstation_adapters(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["interaction"]["candidates"][1].update({
+            "implemented": True,
+            "available_operation": "open_block",
+        })
+
+        masks = build_action_masks(observation)
+        self.assertTrue(masks["action"][ACTION_NAMES.index("open_interactable")])
+        self.assertTrue(masks["target_index"][1])
+
     def test_closed_window_exposes_player_inventory_slots_only(self) -> None:
         masks = build_action_masks(make_observation(window_open=False))
 
