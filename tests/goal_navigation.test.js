@@ -118,6 +118,30 @@ test("assigns the next cardinal waypoint after pathfinder goal cleanup", async (
   assert.equal(bot.pathfinder.goal.z, 19);
 });
 
+test("records when a manual destination supersedes an active exploration route", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+
+  navigator.start("spawn");
+  const previousTarget = navigator.target;
+  assert.ok(previousTarget);
+
+  assert.equal(navigator.goTo({ x: 42, z: 18 }, "user_collect"), true);
+  assert.equal(
+    events.some(event =>
+      event.name === "navigation_stopped" &&
+      event.details.reason === "superseded_by_manual_goal"
+    ),
+    true
+  );
+  assert.deepEqual(navigator.target, {
+    x: 42,
+    z: 18,
+    direction: "command"
+  });
+});
+
 test("supports one-shot direct goals for user commands", async () => {
   const bot = makeBot();
   const events = [];
