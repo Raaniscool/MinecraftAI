@@ -11,7 +11,8 @@ const {
   inventoryItems,
   isWoodStockItem,
   isStoneStockItem,
-  isTerrainStockItem
+  isTerrainStockItem,
+  collectNearestItemDrop
 } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
@@ -1501,13 +1502,179 @@ function findNearestUserCommandResource(category) {
     .sort((a, b) => a.distance - b.distance)[0] || null;
 }
 
-async function runManualGatherStep() {
+
+function countKnownFood() {
+  return countItems(inventoryItems(bot), name => FOOD_ITEM_NAMES.has(name));
+}
+
+function findNearestRipeBerryBush() {
+  if (
+    !bot || !bot.entity || !bot.entity.position ||
+    !bot.registry || !bot.registry.blocksByName ||
+    typeof bot.findBlocks !== "function" ||
+    typeof bot.blockAt !== "function"
+  ) return null;
+
+  const registryEntry = bot.registry.blocksByName.sweet_berry_bush;
+  if (!registryEntry || !Number.isInteger(registryEntry.id)) return null;
+
+  let positions = [];
+  try {
+    positions = bot.findBlocks({
+      matching: registryEntry.id,
+      maxDistance: 32,
+      count: 64
+    });
+  } catch (error) {
+    recordEvent("food_search_scan_failed", {
+      message: error && error.message ? error.message : String(error)
+    });
+    return null;
+  }
+
+  return (Array.isArray(positions) ? positions : [])
+    .map(position => {
+      const block = bot.blockAt(position);
+      if (!block || block.name !== "sweet_berry_bush") return null;
+      let properties = {};
+      try {
+        properties = typeof block.getProperties === "function"
+          ? block.getProperties()
+          : {};
+      } catch {}
+      const age = Number(properties && properties.age);
+      if (!Number.isFinite(age) || age < 2) return null;
+      if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return null;
+      const distance = block.position.distanceTo(bot.entity.position);
+      return { block, distance, age };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.distance - b.distance)[0] || null;
+}
+
+async function runManualFoodSearchStep() {
   const command = activeUserCommand;
   if (
-    !command || command.type !== "gather" || userPaused ||
+    !command || command.type !== "find_food" || userPaused ||
     !bot || !bot.entity || worldActionBusy || shuttingDown ||
     (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0)
   ) return;
+
+  const currentCount = countKnownFood();
+  const targetCount = Number.isFinite(Number(command.targetCount))
+    ? Math.max(1, Math.min(16, Math.floor(Number(command.targetCount))))
+    : 4;
+  if (currentCount >= targetCount) {
+    recordEvent("user_command_completed", {
+      command: "find_food",
+      food_count: currentCount,
+      requested_count: targetCount
+    });
+    console.log("[MINEBRAIN COMMAND] Food goal complete:", currentCount);
+    activeUserCommand = null;
+    if (navigator) {
+      try { navigator.start("user_food_search_complete"); } catch {}
+    }
+    return;
+  }
+
+  const threat = lastObservation && lastObservation.navigation
+    ? lastObservation.navigation.nearest_hostile
+    : null;
+  if (shouldEvadeThreat(lastObservation, threat)) {
+    recordEvent("food_search_paused", {
+      reason: "hostile_nearby",
+      hostile_name: threat.name || "unknown",
+      distance: threat.distance
+    });
+    return;
+  }
+
+  const source = findNearestRipeBerryBush();
+  if (!source) {
+    if (navigator && !navigator.isControlling()) {
+      try { navigator.start("user_food_search"); } catch {}
+    }
+    return;
+  }
+
+  if (source.distance > 6) {
+    const currentTarget = navigator && navigator.target;
+    const sameTarget = currentTarget &&
+      Math.abs(Number(currentTarget.x) - Number(source.block.position.x)) <= 2 &&
+      Math.abs(Number(currentTarget.z) - Number(source.block.position.z)) <= 2;
+    if (!sameTarget && navigator) {
+      navigator.goTo(source.block.position, "user_food_source");
+      recordEvent("food_search_navigation", {
+        block_name: source.block.name,
+        age: source.age,
+        distance: Number(source.distance.toFixed(2))
+      });
+    }
+    return;
+  }
+
+  if (typeof bot.activateBlock !== "function") {
+    recordEvent("food_search_source_unavailable", {
+      block_name: source.block.name,
+      reason: "block_activation_unavailable"
+    });
+    return;
+  }
+
+  const before = countKnownFood();
+  worldActionBusy = true;
+  if (navigator) navigator.stop("user_food_harvest");
+  recordEvent("food_harvest_started", {
+    block_name: source.block.name,
+    age: source.age,
+    food_before: before
+  });
+
+  try {
+    await bot.activateBlock(source.block);
+    if (typeof bot.waitForTicks === "function") await bot.waitForTicks(5);
+    if (!userPaused && !shuttingDown && typeof collectNearestItemDrop === "function") {
+      await collectNearestItemDrop(bot, bot.entity.position, recordEvent, {
+        maxDistance: 8
+      });
+    }
+    const after = countKnownFood();
+    recordEvent("food_harvest_result", {
+      block_name: source.block.name,
+      success: after > before,
+      food_before: before,
+      food_after: after,
+      food_item: "sweet_berries"
+    });
+    if (after <= before) {
+      console.log("[MINEBRAIN COMMAND] Activated a berry bush, but no food pickup was verified yet.");
+    } else {
+      console.log("[MINEBRAIN COMMAND] Collected sweet berries. Inventory food:", after);
+    }
+  } catch (error) {
+    recordEvent("food_harvest_failed", {
+      block_name: source.block.name,
+      message: error && error.message ? error.message : String(error)
+    });
+  } finally {
+    worldActionBusy = false;
+    if (!userPaused && !shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+      try { navigator.start("user_food_harvest_finished"); } catch {}
+    }
+  }
+}
+
+async function runManualGatherStep() {
+  const command = activeUserCommand;
+  if (!command || userPaused || !bot || !bot.entity || worldActionBusy || shuttingDown ||
+    (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0)) return;
+
+  if (command.type === "find_food") {
+    await runManualFoodSearchStep();
+    return;
+  }
+  if (command.type !== "gather") return;
 
   const currentCount = userCommandResourceCount(command.category);
   if (currentCount >= command.requestedCount) {
@@ -1659,6 +1826,13 @@ function handleUserInstruction(input) {
     console.log("[MINEBRAIN COMMAND] Gathering", command.category,
       "until inventory reaches", command.requestedCount, "items.");
     void runManualGatherStep();
+    return;
+  }
+
+  if (command.type === "find_food") {
+    activeUserCommand = command;
+    console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
+    void runManualFoodSearchStep();
     return;
   }
 
@@ -1898,7 +2072,8 @@ function startBody() {
               startCuriositySystems("respawn");
               startSurvivalSupervisor();
             }
-            if (!userPaused && activeUserCommand && activeUserCommand.type === "gather") {
+            if (!userPaused && activeUserCommand &&
+              (activeUserCommand.type === "gather" || activeUserCommand.type === "find_food")) {
               void runManualGatherStep();
             }
           } catch (error) {
