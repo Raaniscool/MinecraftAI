@@ -109,6 +109,35 @@ test("evades a nearby hostile along the safest direction away from it", () => {
   assert.equal(override.reason, "nearby_hostile");
 });
 
+test("does not flee from a close hostile once MINEBRAIN has chosen to engage", () => {
+  const state = observation({ health: 20 });
+  state.combat = { active: true, phase: "engaging" };
+  state.navigation.hostile_count = 1;
+  state.navigation.nearest_hostile = {
+    name: "zombie",
+    distance: 2.8,
+    position: { x: 0, y: 64, z: 2.8 }
+  };
+
+  assert.equal(shouldEvadeThreat(state, state.navigation.nearest_hostile), true);
+  assert.equal(shouldEmergencyRetreat(state, state.navigation.nearest_hostile), false);
+  assert.equal(selectSafetyOverride("forward", state), null);
+});
+
+test("critical health or a low-health hostile group can still interrupt combat", () => {
+  const state = observation({ health: 7 });
+  state.combat = { active: true, phase: "engaging" };
+  state.navigation.hostile_count = 2;
+  state.navigation.nearest_hostile = {
+    name: "zombie",
+    distance: 4.2,
+    position: { x: 0, y: 64, z: 4.2 }
+  };
+
+  assert.equal(shouldEmergencyRetreat(state, state.navigation.nearest_hostile), true);
+  assert.equal(selectSafetyOverride("forward", state).kind, "evade");
+});
+
 test("does not panic at a distant single hostile when health is good", () => {
   const state = observation({ health: 20 });
   state.navigation.hostile_count = 1;
@@ -147,15 +176,22 @@ test("does not trigger mob evasion outside the threat radius", () => {
   assert.equal(selectSafetyOverride("forward", state), null);
 });
 
-test("stops when every route is unsafe", () => {
+test("uses a bounded jump probe instead of idling when every escape direction is unsafe", () => {
   const state = observation();
+  state.navigation.nearest_hostile = {
+    name: "zombie",
+    distance: 2.5,
+    position: { x: 0, y: 64, z: 2.5 }
+  };
   for (const direction of ["forward", "left", "right", "back"]) {
     state.navigation.paths[direction] = { status: "drop" };
   }
 
   const override = selectSafetyOverride("forward", state);
-  assert.equal(override.kind, "stop");
-  assert.equal(override.action_name, "idle");
+  assert.equal(override.kind, "recovery");
+  assert.equal(override.action_name, "jump");
+  assert.equal(override.duration_ticks, 6);
+  assert.equal(override.reason, "hostile_no_safe_route_jump_probe");
 });
 
 test("scans supported paths and identifies a drop ahead", () => {
