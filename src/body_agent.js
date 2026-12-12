@@ -120,6 +120,7 @@ let blockAutonomyTimer = null;
 let worldActionBusy = false;
 let shuttingDown = false;
 let lastCuriosityQuestionId = null;
+let activeCuriosityProbe = null;
 let userPaused = false;
 let activeUserCommand = null;
 let commandInterface = null;
@@ -129,6 +130,72 @@ let lastSurvivalWarningAt = 0;
 let lastSurvivalEatAt = 0;
 
 function recordEvent(eventType, details = {}) {
+  if (eventType === "navigation_goal_reached" && activeCuriosityProbe && curiosity) {
+    const probe = activeCuriosityProbe;
+    let observed = null;
+    try {
+      observed = curiosity.observe();
+    } catch (error) {
+      console.warn("[MINEBRAIN CURIOSITY] Could not collect route-arrival evidence:", error.message);
+    }
+    const evidence = {
+      reached_target: details.target || null,
+      observed_region: observed ? observed.region : null,
+      visible_block_types: observed ? observed.visible_block_types : [],
+      nearby_entity_types: observed ? observed.nearby_entity_types : [],
+      new_block_types: observed ? observed.new_block_types : [],
+      new_entity_types: observed ? observed.new_entity_types : [],
+      novelty_score: observed ? observed.novelty_score : null
+    };
+    const updated = curiosity.recordQuestionResult(probe.question_id, {
+      success: Boolean(observed),
+      answered: false,
+      terminal: false,
+      reason: observed ? "exploration_arrival_evidence_recorded" : "arrival_observation_unavailable",
+      evidence
+    });
+    recordEvent("curiosity_experiment_evidence", {
+      question_id: probe.question_id,
+      status: updated ? updated.status : "missing",
+      evidence_count: updated && Array.isArray(updated.evidence) ? updated.evidence.length : 0,
+      evidence
+    });
+    if (updated && updated.status === "evidence_ready") {
+      activeCuriosityProbe = null;
+      recordEvent("curiosity_hypothesis_evidence_ready", {
+        question_id: probe.question_id,
+        answered: false,
+        evidence_count: updated.evidence.length,
+        note: "Evidence was gathered repeatedly; no causal explanation has been asserted."
+      });
+    }
+  } else if (eventType === "navigation_goal_failed" && activeCuriosityProbe && curiosity) {
+    const probe = activeCuriosityProbe;
+    const updated = curiosity.recordQuestionResult(probe.question_id, {
+      success: false,
+      answered: false,
+      terminal: false,
+      reason: details.reason || "exploration_route_failed",
+      evidence: { failed_target: details.target || null }
+    });
+    activeCuriosityProbe = null;
+    recordEvent("curiosity_experiment_evidence", {
+      question_id: probe.question_id,
+      status: updated ? updated.status : "missing",
+      reason: details.reason || "exploration_route_failed"
+    });
+  } else if (
+    eventType === "navigation_stopped" &&
+    activeCuriosityProbe &&
+    ["death", "shutdown", "user_command_stop", "adapter_disconnected"].includes(details.reason)
+  ) {
+    recordEvent("curiosity_experiment_interrupted", {
+      question_id: activeCuriosityProbe.question_id,
+      reason: details.reason
+    });
+    activeCuriosityProbe = null;
+  }
+
   const event = {
     ...details,
     event_type: eventType,
@@ -894,21 +961,40 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
         result = { success: false, reason: decision.reason || "no_related_recipe_available" };
       }
     } else if (question.kind === "environment_pattern") {
+      if (activeCuriosityProbe) {
+        return {
+          success: false,
+          answered: false,
+          terminal: false,
+          reason: "another_experiment_probe_is_active"
+        };
+      }
       const previousTarget = navigator ? navigator.target : null;
-      const selected = navigator
-        ? navigator.start("curiosity_environment_pattern")
-        : false;
+      const alreadyNavigating = Boolean(navigator && navigator.isControlling());
+      const selected = alreadyNavigating
+        ? true
+        : Boolean(navigator && navigator.start("curiosity_environment_pattern"));
+      if (selected) {
+        activeCuriosityProbe = {
+          question_id: question.id,
+          subject: question.subject,
+          target: navigator ? navigator.target : null
+        };
+      }
       result = {
         success: Boolean(selected),
         answered: false,
         terminal: !selected,
         reason: selected
-          ? "exploration_probe_started_evidence_pending"
+          ? alreadyNavigating
+            ? "existing_exploration_route_attached_as_probe"
+            : "exploration_probe_started_evidence_pending"
           : "navigator_unavailable",
         evidence: {
           previous_target: previousTarget,
           selected_target: navigator ? navigator.target : null,
-          interpretation: "A new exploration route gathers evidence but does not prove the environmental hypothesis."
+          already_navigating: alreadyNavigating,
+          interpretation: "A route and its arrival observations gather evidence; they do not prove a causal explanation."
         }
       };
     }
@@ -923,7 +1009,7 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
   try {
     const recorded = curiosity.recordQuestionResult(question.id, {
       success: result.success === true,
-      answered: result.answered === false ? false : result.success === true,
+      answered: result.answered === true,
       terminal: result.terminal !== false,
       reason: result.reason || "experiment_finished",
       evidence: {
@@ -938,7 +1024,7 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
       trigger,
       question_id: question.id,
       success: result.success === true,
-      answered: result.answered === true || (result.answered !== false && result.success === true),
+      answered: result.answered === true,
       reason: result.reason || "experiment_finished",
       evidence: result.evidence || null,
       attempts: recorded ? recorded.attempts : null,
