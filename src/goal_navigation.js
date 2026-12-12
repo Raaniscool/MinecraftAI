@@ -141,6 +141,7 @@ function createGoalNavigator(bot, options = {}) {
       enabled = false;
       activeGoal = null;
       activeTarget = null;
+      notifyControl(false, "invalid_origin");
       recordEvent("navigation_stopped", {
         reason: "invalid_origin",
         trigger: reason
@@ -258,6 +259,31 @@ function createGoalNavigator(bot, options = {}) {
         !suspended &&
         bot.pathfinder.goal === activeGoal
       ) {
+        if (stuckRecoveries < maxStuckRecoveries) {
+          stuckRecoveries += 1;
+          if (stuckRecoveries >= 2 && !recoveryMode) {
+            recoveryMode = true;
+            configureMovements();
+          }
+          captureProgressBaseline();
+          const attempt = stuckRecoveries;
+          const failedTarget = targetDetails();
+          const mode = recoveryMode ? "parkour_replan" : "pathfinder_replan";
+          bot.pathfinder.setGoal(null);
+          setImmediate(() => {
+            if (!enabled || suspended || !activeGoal) return;
+            bot.pathfinder.setGoal(activeGoal);
+            notifyControl(true, "path_update_recovery_" + attempt);
+          });
+          recordEvent("navigation_recovery_attempted", {
+            attempt,
+            mode,
+            trigger_status: result.status,
+            target: failedTarget
+          });
+          return;
+        }
+
         const failedTarget = targetDetails();
         const failedGoal = activeGoal;
         enabled = false;
