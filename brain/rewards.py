@@ -29,7 +29,7 @@ class ExplorationReward:
         "gather_resource": 0.45,
         "craft_item": 0.55,
         "eat_food": 0.25,
-        "investigate": 0.30,
+        "investigate": 0.05,
         "interact_entity": 0.20,
         "activate_block": 0.15,
         "open_interactable": 0.15,
