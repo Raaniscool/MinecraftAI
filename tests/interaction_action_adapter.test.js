@@ -57,3 +57,12 @@ test("rejects unknown action names", () => {
     /Unsupported interaction action/
   );
 });
+
+
+test("maps neural block activation target to the current observed candidate", () => {
+  const request = toInteractabilityRequest({
+    name: "activate_block",
+    activate_target_index: 5
+  });
+  assert.equal(request.target_index, 5);
+});

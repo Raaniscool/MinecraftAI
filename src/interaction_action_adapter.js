@@ -19,6 +19,9 @@ function toInteractabilityRequest(action) {
   switch (action.name) {
     case "open_interactable":
       break;
+    case "activate_block":
+      request.target_index = action.activate_target_index;
+      break;
     case "window_click":
       request.slot = action.window_slot;
       break;

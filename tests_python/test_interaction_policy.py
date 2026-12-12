@@ -9,7 +9,16 @@ import torch
 
 from brain.actions import ACTION_NAMES, build_action_masks
 from brain.agent import BrainAgent
-from brain.encoder import OBSERVATION_SCHEMA_VERSION, OBSERVATION_SIZE, encode_observation
+from brain.encoder import (
+    CURIOSITY_FEATURE_COUNT,
+    ENTITY_FEATURES_PER_TARGET,
+    HOSTILE_FEATURE_COUNT,
+    NEARBY_ENTITY_COUNT,
+    OBSERVATION_SCHEMA_VERSION,
+    OBSERVATION_SIZE,
+    WINDOW_META_FEATURES,
+    encode_observation,
+)
 from brain.model import ActorCritic
 from memory.store import open_database, record_decision, record_message, record_transition
 
@@ -33,6 +42,10 @@ def make_observation(*, window_open: bool = True) -> dict:
         "slot": 5,
         "item": {"name": "leather_helmet", "type": 298, "count": 1},
     }
+    inventory_slots[37] = {
+        "slot": 37,
+        "item": {"name": "bread", "type": 297, "count": 2},
+    }
 
     candidates = [
         {
@@ -55,6 +68,16 @@ def make_observation(*, window_open: bool = True) -> dict:
             "position": {"x": 3, "y": 64, "z": 0},
             "distance": 3.0,
         },
+        {
+            "index": 2,
+            "block_name": "stone_button",
+            "block_type": 77,
+            "group": "redstone",
+            "implemented": True,
+            "available_operation": "activate_block",
+            "position": {"x": 2, "y": 64, "z": 1},
+            "distance": 2.2,
+        },
     ]
 
     window_slots = [
@@ -69,13 +92,42 @@ def make_observation(*, window_open: bool = True) -> dict:
 
     return {
         "health": 20,
-        "hunger": 19,
+        "hunger": 10,
         "orientation": {"yaw": 0.2},
         "position": {"x": 1.0, "y": 64.0, "z": 1.0},
         "velocity": {"x": 0.01, "y": 0.0, "z": -0.02},
         "on_ground": True,
-        "nearby_entities": [],
+        "nearby_entities": [
+            {
+                "entity_id": 33,
+                "entity_type_id": 120,
+                "name": "villager",
+                "position": {"x": 2.0, "y": 64.0, "z": 1.0},
+                "distance": 2.0,
+                "interactable": True,
+            }
+        ],
         "environment": {"block_below": "grass_block"},
+        "crafting": {"available": True},
+        "block_autonomy": {"available": True},
+        "navigation": {
+            "attackable_hostile_count": 1,
+            "nearest_attackable_hostile": {
+                "entity_id": 99,
+                "entity_type_id": 54,
+                "name": "zombie",
+                "attackable_hostile": True,
+                "position": {"x": 3.0, "y": 64.0, "z": 1.0},
+                "distance": 2.0,
+            },
+        },
+        "curiosity": {
+            "novelty_score": 3.0,
+            "open_question_count": 2,
+            "new_block_types": ["stone"],
+            "new_entity_types": ["villager"],
+            "new_item_types": ["oak_log"],
+        },
         "inventory": {
             "selected_hotbar_slot": 0,
             "slots": inventory_slots,
@@ -103,14 +155,20 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v3_encodes_inventory_targets_and_open_window(self) -> None:
+    def test_schema_v5_encodes_hostiles_entities_inventory_and_open_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 3)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 5)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
-        self.assertGreater(encoded[12 + 36 * 3], 0.0)
-        self.assertGreater(encoded[-5], 0.0)
+        inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
+        window_metadata_start = (
+            len(encoded) - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
+        )
+        hostile_features_start = window_metadata_start + WINDOW_META_FEATURES
+        self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
+        self.assertGreater(encoded[window_metadata_start], 0.0)
+        self.assertGreater(encoded[hostile_features_start], 0.0)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
 
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
@@ -126,6 +184,13 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(masks["inventory_slot"][36])
         self.assertTrue(masks["action"][ACTION_NAMES.index("inventory_equip")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("inventory_unequip")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("activate_block")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("interact_entity")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("craft_item")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("gather_resource")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("investigate")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
     def test_closed_window_exposes_player_inventory_slots_only(self) -> None:
         masks = build_action_masks(make_observation(window_open=False))
@@ -135,6 +200,26 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(masks["window_slot"][45])
         self.assertFalse(masks["window_slot"][46])
         self.assertTrue(masks["action"][ACTION_NAMES.index("window_click")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("activate_block")])
+        self.assertTrue(masks["activate_target_index"][2])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("interact_entity")])
+        self.assertTrue(masks["entity_index"][0])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("craft_item")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("gather_resource")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("investigate")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("attack_hostile")])
+
+    def test_hostile_attack_is_not_available_for_non_hostile_targets(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["navigation"]["nearest_attackable_hostile"]["attackable_hostile"] = False
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
+
+        observation["navigation"]["nearest_attackable_hostile"]["attackable_hostile"] = True
+        observation["navigation"]["nearest_attackable_hostile"]["distance"] = 6.0
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
@@ -149,6 +234,8 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertEqual(tuple(parameter_logits["window_slot"].shape), (2, 90))
         self.assertEqual(tuple(parameter_logits["inventory_slot"].shape), (2, 46))
         self.assertEqual(tuple(parameter_logits["mouse_button"].shape), (2, 2))
+        self.assertEqual(tuple(parameter_logits["activate_target_index"].shape), (2, 8))
+        self.assertEqual(tuple(parameter_logits["entity_index"].shape), (2, 8))
 
     def test_agent_chooses_a_valid_neural_container_target(self) -> None:
         observation = make_observation(window_open=False)

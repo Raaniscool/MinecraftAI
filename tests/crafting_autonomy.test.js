@@ -20,6 +20,7 @@ function makeBot() {
     entity: { position: { x: 0, y: 64, z: 0 } },
     registry: {
       itemsByName: {
+        oak_log: { id: 1, name: "oak_log" },
         oak_planks: { id: 2, name: "oak_planks" },
         sticks: { id: 3, name: "sticks" },
         wooden_pickaxe: { id: 4, name: "wooden_pickaxe" },
@@ -105,4 +106,24 @@ test("crafting action budget resets per process while recipe memory persists", (
   assert.equal(crafting.summary().actions_this_run, 0);
 
   fs.rmSync(directory, { recursive: true, force: true });
+});
+
+
+test("chooses a recipe that actually consumes the question's input item", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-crafting-input-"));
+  try {
+    const crafting = createCraftingAutonomy(makeBot(), {
+      statePath: path.join(directory, "crafting.json")
+    });
+    const decision = crafting.chooseDecisionForInputItem("oak_log");
+    assert.equal(decision.action, "craft");
+    assert.equal(decision.output, "oak_planks");
+    assert.equal(decision.reason, "curiosity_input_item_experiment");
+
+    const unavailable = crafting.chooseDecisionForInputItem("sticks");
+    assert.equal(unavailable.action, "idle");
+    assert.equal(unavailable.reason, "input_item_unavailable");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

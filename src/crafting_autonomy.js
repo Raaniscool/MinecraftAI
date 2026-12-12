@@ -166,6 +166,8 @@ function createCraftingAutonomy(bot, options = {}) {
   let memory = normalizeCraftingMemory(null);
   let actionsThisRun = 0;
   let busy = false;
+  let availabilityCachedAt = 0;
+  let availabilityCache = { available: false, action: "idle", output: null, reason: "not_checked" };
 
   function loadMemory() {
     try {
@@ -321,6 +323,50 @@ function createCraftingAutonomy(bot, options = {}) {
     return { action: "idle", reason: "no_new_or_useful_safe_recipe" };
   }
 
+  function chooseDecisionForInputItem(itemName) {
+    if (!bot || !bot.entity || !bot.inventory || !bot.registry || !bot.registry.itemsByName) {
+      return { action: "idle", reason: "bot_not_ready" };
+    }
+    if (actionsThisRun >= maxActions) {
+      return { action: "idle", reason: "craft_action_limit_reached" };
+    }
+    const input = bot.registry.itemsByName[itemName];
+    if (!input || !Number.isInteger(input.id) || itemCount(bot, itemName) <= 0) {
+      return { action: "idle", reason: "input_item_unavailable" };
+    }
+    const table = nearestCraftingTable();
+    const related = recipeCandidates(table)
+      .filter(candidate =>
+        Array.isArray(candidate.recipe && candidate.recipe.ingredients) &&
+        candidate.recipe.ingredients.some(ingredient =>
+          ingredient && Number(ingredient.id) === input.id
+        )
+      )
+      .sort((a, b) => a.priority - b.priority || a.output.localeCompare(b.output));
+    if (!related.length) {
+      return { action: "idle", reason: "no_available_recipe_uses_input_item" };
+    }
+    return {
+      action: "craft",
+      reason: "curiosity_input_item_experiment",
+      ...related[0],
+      table
+    };
+  }
+
+  function availability() {
+    if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
+    const decision = chooseDecision();
+    availabilityCache = {
+      available: decision.action !== "idle",
+      action: decision.action,
+      output: decision.output || null,
+      reason: decision.reason || null
+    };
+    availabilityCachedAt = Date.now();
+    return { ...availabilityCache };
+  }
+
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) return { success: false, action: "idle", reason: "crafting_busy" };
     const decision = plannedDecision || chooseDecision();
@@ -421,6 +467,7 @@ function createCraftingAutonomy(bot, options = {}) {
       return result;
     } finally {
       busy = false;
+      availabilityCachedAt = 0;
     }
   }
 
@@ -428,6 +475,8 @@ function createCraftingAutonomy(bot, options = {}) {
 
   return {
     chooseDecision,
+    chooseDecisionForInputItem,
+    availability,
     runCycle,
     get busy() {
       return busy;

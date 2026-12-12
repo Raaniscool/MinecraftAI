@@ -389,3 +389,22 @@ test("collects a nearby item drop after a verified block break", async () => {
     true
   );
 });
+
+
+test("can select one specific safe block for a curiosity experiment", () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const { bot } = makeBot([log]);
+  const autonomy = createBlockAutonomy(bot, {
+    searchDistance: 6,
+    minimumResourceCount: 8
+  });
+
+  const decision = autonomy.chooseDecisionForBlockName("oak_log");
+  assert.equal(decision.action, "break");
+  assert.equal(decision.intent, "curiosity_investigate");
+  assert.equal(decision.target.name, "oak_log");
+  assert.equal(autonomy.availability().available, true);
+
+  const unsupported = autonomy.chooseDecisionForBlockName("chest");
+  assert.equal(unsupported.action, "idle");
+});

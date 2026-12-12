@@ -810,6 +810,8 @@ function createBlockAutonomy(bot, options = {}) {
   let digging = false;
   let currentDigReason = null;
   let actionsCompleted = 0;
+  let availabilityCachedAt = 0;
+  let availabilityCache = { available: false, action: "idle", intent: null, reason: "not_checked" };
   let lastMarkerPosition = bot && bot.entity && bot.entity.position
     ? bot.entity.position.clone()
     : null;
@@ -991,6 +993,22 @@ function createBlockAutonomy(bot, options = {}) {
     }
   }
 
+  function chooseDecisionForBlockName(blockName) {
+    const definition = catalog.get(String(blockName || ""));
+    if (!definition) return { action: "idle", reason: "block_not_in_safe_resource_catalog" };
+    const target = findNearbyBlocks(bot, catalog, [definition.category], {
+      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE
+    }).find(block => block && block.name === blockName);
+    if (!target) return { action: "idle", reason: "safe_block_not_visible_or_reachable" };
+    return {
+      action: "break",
+      intent: "curiosity_investigate",
+      reason: "curiosity_block_hypothesis",
+      target,
+      tool: findCompatibleTool(bot, target).item
+    };
+  }
+
   function chooseDecision() {
     const breakDecision = chooseAutonomousBreakTarget(bot, catalog, options);
     if (breakDecision) return breakDecision;
@@ -1030,6 +1048,19 @@ function createBlockAutonomy(bot, options = {}) {
       placement,
       distance_since_marker: Number(traveled.toFixed(2))
     };
+  }
+
+  function availability() {
+    if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
+    const decision = chooseDecision();
+    availabilityCache = {
+      available: decision.action === "break",
+      action: decision.action,
+      intent: decision.intent || null,
+      reason: decision.reason || null
+    };
+    availabilityCachedAt = Date.now();
+    return { ...availabilityCache };
   }
 
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
@@ -1088,6 +1119,7 @@ function createBlockAutonomy(bot, options = {}) {
       return result;
     } finally {
       busy = false;
+      availabilityCachedAt = 0;
     }
   }
 
@@ -1110,6 +1142,8 @@ function createBlockAutonomy(bot, options = {}) {
   return {
     runCycle,
     chooseDecision,
+    chooseDecisionForBlockName,
+    availability,
     isBusy: () => busy,
     isDigging: () => digging,
     cancelCurrentDig,

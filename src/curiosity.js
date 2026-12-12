@@ -9,6 +9,7 @@ const DEFAULT_PERCEPTION_BLOCK_LIMIT = 128;
 const MAX_VISITED_CELLS = 5000;
 const MAX_SEEN_TYPES = 800;
 const MAX_RECENT_GOALS = 16;
+const QUESTION_RETRY_COOLDOWN_MS = 15000;
 const AIR_NAMES = new Set(["air", "cave_air", "void_air"]);
 
 const DIRECTIONS = [
@@ -30,7 +31,7 @@ function regionKey(position, cellSize = 16) {
 function normalizeState(value) {
   const state = value && typeof value === "object" ? value : {};
   return {
-    version: 1,
+    version: 2,
     visitedRegions: state.visitedRegions && typeof state.visitedRegions === "object"
       ? state.visitedRegions
       : {},
@@ -40,6 +41,8 @@ function normalizeState(value) {
     seenBlocks: Array.isArray(state.seenBlocks) ? state.seenBlocks : [],
     seenEntities: Array.isArray(state.seenEntities) ? state.seenEntities : [],
     seenPatterns: Array.isArray(state.seenPatterns) ? state.seenPatterns : [],
+    seenItems: Array.isArray(state.seenItems) ? state.seenItems : [],
+    questions: Array.isArray(state.questions) ? state.questions.slice(-64) : [],
     recentGoalRegions: Array.isArray(state.recentGoalRegions)
       ? state.recentGoalRegions
       : [],
@@ -56,6 +59,45 @@ function boundedPushUnique(list, value, limit) {
   list.push(value);
   if (list.length > limit) list.splice(0, list.length - limit);
   return true;
+}
+
+function queueQuestion(state, kind, subject, question, priority = 1) {
+  const id = String(kind) + ":" + String(subject);
+  if (state.questions.some(entry => entry && entry.id === id)) return false;
+  state.questions.push({
+    id,
+    kind,
+    subject: String(subject),
+    question,
+    priority,
+    status: "open",
+    attempts: 0,
+    created_at: new Date().toISOString(),
+    last_attempt_at: null,
+    last_result: null
+  });
+  if (state.questions.length > 64) {
+    const removable = state.questions.findIndex(entry => entry.status !== "open");
+    state.questions.splice(removable >= 0 ? removable : 0, 1);
+  }
+  return true;
+}
+
+function openQuestions(state) {
+  const now = Date.now();
+  return state.questions
+    .filter(entry => {
+      if (!entry || entry.status !== "open") return false;
+      if (!entry.last_attempt_at) return true;
+      const attemptedAt = Date.parse(entry.last_attempt_at);
+      return !Number.isFinite(attemptedAt) ||
+        now - attemptedAt >= QUESTION_RETRY_COOLDOWN_MS;
+    })
+    .sort((a, b) => {
+      const scoreA = Number(a.priority || 1) / (1 + Number(a.attempts || 0));
+      const scoreB = Number(b.priority || 1) / (1 + Number(b.attempts || 0));
+      return scoreB - scoreA || String(a.created_at).localeCompare(String(b.created_at));
+    });
 }
 
 function createCuriosity(bot, options = {}) {
@@ -187,6 +229,8 @@ function createCuriosity(bot, options = {}) {
     const entityTypes = nearbyEntityTypes();
     const newBlocks = [];
     const newEntities = [];
+    const newItems = [];
+    let questionsAdded = 0;
 
     for (const name of blockTypes) {
       if (boundedPushUnique(state.seenBlocks, name, MAX_SEEN_TYPES)) {
@@ -199,8 +243,55 @@ function createCuriosity(bot, options = {}) {
       }
     }
 
+    const inventoryItems = bot.inventory && typeof bot.inventory.items === "function"
+      ? bot.inventory.items()
+      : [];
+    for (const item of Array.isArray(inventoryItems) ? inventoryItems : []) {
+      const name = item && typeof item.name === "string" ? item.name : null;
+      if (name && boundedPushUnique(state.seenItems, name, MAX_SEEN_TYPES)) {
+        newItems.push(name);
+      }
+    }
+
+    for (const name of newBlocks) {
+      questionsAdded += Number(queueQuestion(
+        state,
+        "block",
+        name,
+        "What can I do with " + name.replace(/_/g, " ") + ", and what changes when I interact with it?",
+        2.5
+      ));
+    }
+    for (const name of newEntities) {
+      questionsAdded += Number(queueQuestion(
+        state,
+        "entity",
+        name,
+        "What does " + name.replace(/_/g, " ") + " do, and can I interact with it safely?",
+        2.0
+      ));
+    }
+    for (const name of newItems) {
+      questionsAdded += Number(queueQuestion(
+        state,
+        "item",
+        name,
+        "What can I use " + name.replace(/_/g, " ") + " for, and what can it help me create?",
+        2.2
+      ));
+    }
+
     const pattern = blockTypes.join("|") + "::" + entityTypes.join("|");
     const newPattern = boundedPushUnique(state.seenPatterns, pattern, MAX_SEEN_TYPES);
+    if (newPattern && pattern !== "::") {
+      questionsAdded += Number(queueQuestion(
+        state,
+        "environment_pattern",
+        pattern,
+        "Why do these nearby blocks and entities appear together, and what can I learn by exploring this area?",
+        1.0
+      ));
+    }
     state.observations += 1;
 
     const noveltyScore =
@@ -217,8 +308,18 @@ function createCuriosity(bot, options = {}) {
       nearby_entity_types: entityTypes,
       new_block_types: newBlocks,
       new_entity_types: newEntities,
+      new_item_types: newItems,
       new_environment_pattern: newPattern,
       novelty_score: Number(noveltyScore.toFixed(2)),
+      open_question_count: state.questions.filter(entry => entry && entry.status === "open").length,
+      eligible_question_count: openQuestions(state).length,
+      questions: openQuestions(state).slice(0, 8).map(entry => ({
+        id: entry.id,
+        kind: entry.kind,
+        subject: entry.subject,
+        question: entry.question,
+        attempts: entry.attempts
+      })),
       observation_number: state.observations
     };
 
@@ -226,7 +327,9 @@ function createCuriosity(bot, options = {}) {
       region.entered ||
       newBlocks.length > 0 ||
       newEntities.length > 0 ||
-      newPattern
+      newItems.length > 0 ||
+      newPattern ||
+      questionsAdded > 0
     ) {
       saveState();
       recordEvent("curiosity_discovery", latest);
@@ -295,12 +398,44 @@ function createCuriosity(bot, options = {}) {
     return selected;
   }
 
+  function chooseQuestion() {
+    const question = openQuestions(state)[0];
+    return question ? { ...question } : null;
+  }
+
+  function recordQuestionResult(questionId, result = {}) {
+    const question = state.questions.find(entry =>
+      entry && entry.id === questionId && entry.status === "open"
+    );
+    if (!question) return null;
+    question.attempts = Math.max(0, Number(question.attempts) || 0) + 1;
+    question.last_attempt_at = new Date().toISOString();
+    question.last_result = {
+      success: result.success === true,
+      reason: typeof result.reason === "string" ? result.reason : "result_recorded",
+      evidence: result.evidence || null
+    };
+    if (result.success === true) {
+      question.status = "answered";
+      question.answered_at = question.last_attempt_at;
+    } else if (question.attempts >= 3 && result.terminal === true) {
+      question.status = "parked";
+    }
+    saveState();
+    return { ...question };
+  }
+
   function summary() {
     return {
       visited_region_count: Object.keys(state.visitedRegions).length,
       known_block_type_count: state.seenBlocks.length,
       known_entity_type_count: state.seenEntities.length,
+      known_item_type_count: state.seenItems.length,
       known_environment_pattern_count: state.seenPatterns.length,
+      open_question_count: state.questions.filter(entry => entry && entry.status === "open").length,
+      eligible_question_count: openQuestions(state).length,
+      questions: openQuestions(state).slice(0, 8).map(entry => ({ ...entry })),
+      recent_questions: state.questions.slice(-16).reverse().map(entry => ({ ...entry })),
       observations: state.observations,
       latest
     };
@@ -311,6 +446,8 @@ function createCuriosity(bot, options = {}) {
   return {
     observe,
     chooseGoal,
+    chooseQuestion,
+    recordQuestionResult,
     summary,
     get latest() {
       return latest;

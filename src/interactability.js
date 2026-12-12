@@ -44,9 +44,28 @@ const INTERACTION_ACTIONS = Object.freeze([
   "inventory_equip",
   "inventory_unequip",
   "open_interactable",
+  "activate_block",
   "window_click",
   "window_close"
 ]);
+
+function catalogForBlockName(name) {
+  const value = String(name || "").toLowerCase();
+  const exact = INTERACTABLE_BLOCK_CATALOG[value];
+  if (exact) return exact;
+  if (
+    value === "lever" ||
+    value === "note_block" ||
+    value === "bell" ||
+    /_button$/.test(value) ||
+    /_door$/.test(value) ||
+    /_trapdoor$/.test(value) ||
+    /_fence_gate$/.test(value)
+  ) {
+    return { group: "redstone", implemented: true, operation: "activate_block" };
+  }
+  return null;
+}
 
 function finiteNumber(value, fallback = 0) {
   const number = Number(value);
@@ -135,11 +154,7 @@ function findNearbyInteractables(bot, options = {}) {
     : MAX_INTERACTABLES;
 
   const positions = bot.findBlocks({
-    matching: block =>
-      Boolean(block && Object.prototype.hasOwnProperty.call(
-        INTERACTABLE_BLOCK_CATALOG,
-        block.name
-      )),
+    matching: block => Boolean(block && catalogForBlockName(block.name)),
     maxDistance,
     count: 64
   });
@@ -157,7 +172,7 @@ function findNearbyInteractables(bot, options = {}) {
       seen.add(key);
 
       const block = bot.blockAt(normalized);
-      const catalog = block && INTERACTABLE_BLOCK_CATALOG[block.name];
+      const catalog = block && catalogForBlockName(block.name);
       if (!block || !catalog) return null;
 
       const distance = distanceBetween(block.position || normalized, origin);
@@ -282,7 +297,7 @@ function createInteractability(bot, options = {}) {
         }
 
         const block = bot.blockAt(targetPosition);
-        if (!block || !INTERACTABLE_BLOCK_CATALOG[block.name]) {
+        if (!block || !catalogForBlockName(block.name)) {
           return reject(name, "target_not_interactable", {
             position: targetPosition
           });
@@ -318,6 +333,47 @@ function createInteractability(bot, options = {}) {
           window_type: openedWindow && typeof openedWindow.type === "string"
             ? openedWindow.type
             : "unknown"
+        };
+      } else if (name === "activate_block") {
+        const candidate = Number.isInteger(action.target_index)
+          ? latestCandidates.find(entry => entry.index === action.target_index)
+          : null;
+        const targetPosition = normalizePosition(
+          action.position || (candidate && candidate.position)
+        );
+        if (!targetPosition) {
+          return reject(name, "invalid_target_position", {
+            target_index: action.target_index
+          });
+        }
+        if (bot.currentWindow) return reject(name, "window_already_open");
+        const block = bot.blockAt(targetPosition);
+        const catalog = block && catalogForBlockName(block.name);
+        if (!block || !catalog || !catalog.implemented || catalog.operation !== "activate_block") {
+          return reject(name, "block_activation_not_supported", {
+            position: targetPosition,
+            block_name: block && block.name ? block.name : null
+          });
+        }
+        const distance = distanceBetween(block.position || targetPosition, bot.entity.position);
+        if (distance > OPEN_DISTANCE) {
+          return reject(name, "target_too_far", {
+            block_name: block.name,
+            distance: Number(distance.toFixed(2))
+          });
+        }
+        if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) {
+          return reject(name, "target_not_visible", { block_name: block.name });
+        }
+        if (typeof bot.activateBlock !== "function") {
+          return reject(name, "block_activation_unavailable");
+        }
+        await bot.activateBlock(block);
+        details = {
+          block_name: block.name,
+          position: targetPosition,
+          distance: Number(distance.toFixed(2)),
+          operation: "activate_block"
         };
       } else if (name === "window_click") {
         const slot = Number(action.slot);
@@ -403,6 +459,7 @@ module.exports = {
   EQUIPMENT_DESTINATIONS,
   INTERACTABLE_BLOCK_CATALOG,
   INTERACTION_ACTIONS,
+  catalogForBlockName,
   MAX_INTERACTABLES,
   MAX_WINDOW_SLOTS,
   SCAN_DISTANCE,

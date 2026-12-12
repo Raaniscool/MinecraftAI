@@ -341,3 +341,37 @@ test("keeps held cursor item visible when the default player inventory is active
   assert.equal(snapshot.is_open, false);
   assert.equal(snapshot.cursor_item.name, "oak_planks");
 });
+
+
+test("activates a nearby visible button and refuses unsupported blocks", async () => {
+  const bot = makeBot();
+  const button = {
+    name: "stone_button",
+    type: 77,
+    position: { x: 4, y: 64, z: 1 }
+  };
+  bot.blocks.push(button);
+  bot.activateBlock = async block => {
+    bot.activatedBlock = block.name;
+  };
+
+  const interaction = createInteractability(bot);
+  const seen = interaction.observe();
+  const candidate = seen.candidates.find(entry => entry.block_name === "stone_button");
+  assert.ok(candidate);
+  assert.equal(candidate.available_operation, "activate_block");
+
+  const activated = await interaction.execute({
+    name: "activate_block",
+    target_index: candidate.index
+  });
+  assert.equal(activated.success, true);
+  assert.equal(bot.activatedBlock, "stone_button");
+
+  const unsupported = await interaction.execute({
+    name: "activate_block",
+    position: { x: 4, y: 64, z: 0 }
+  });
+  assert.equal(unsupported.success, false);
+  assert.equal(unsupported.reason, "block_activation_not_supported");
+});
