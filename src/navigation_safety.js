@@ -352,7 +352,16 @@ function selectSafetyOverride(actionName, observation) {
     observation.combat.active === true &&
     observation.combat.phase === "engaging"
   );
+  const hostileCount = Number(observation.navigation.hostile_count);
+  const threatDistance = Number(threat && threat.distance);
+  const uncommittedGroupPressure = !combatEngaged &&
+    Number.isFinite(hostileCount) &&
+    hostileCount >= HOSTILE_GROUP_SIZE &&
+    Number.isFinite(threatDistance) &&
+    threatDistance <= 4.5;
+
   if (shouldEmergencyRetreat(observation, threat) ||
+      uncommittedGroupPressure ||
       (shouldEvadeThreat(observation, threat) && !combatEngaged)) {
     return hostileOverride(observation, paths, threat);
   }
