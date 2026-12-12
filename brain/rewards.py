@@ -25,10 +25,27 @@ class ExplorationReward:
     HEALTH_LOSS_COST = 0.10
     HUNGER_LOSS_COST = 0.02
     DEATH_PENALTY = 2.0
+    ACTION_REWARDS = {
+        "gather_resource": 0.45,
+        "craft_item": 0.55,
+        "eat_food": 0.25,
+        "investigate": 0.30,
+        "interact_entity": 0.20,
+        "attack_hostile": 0.10,
+        "activate_block": 0.15,
+        "open_interactable": 0.15,
+        "window_click": 0.08,
+        "window_close": 0.03,
+        "inventory_equip": 0.05,
+        "inventory_unequip": 0.02,
+        "inventory_select_hotbar": 0.02,
+    }
+    MAX_PENDING_TASK_REWARD = 0.8
 
     def __init__(self) -> None:
         self.visited_cells: set[tuple[int, int]] = set()
         self.initialized = False
+        self.pending_task_reward = 0.0
 
     def _cell(self, observation: dict[str, Any]) -> tuple[int, int]:
         position = observation.get("position")
@@ -51,6 +68,25 @@ class ExplorationReward:
             self.visited_cells.add(self._cell(observation))
             self.initialized = True
 
+    def observe_event(self, event: dict[str, Any]) -> None:
+        """Attach verified neural-action outcomes to the next transition only."""
+        if not isinstance(event, dict):
+            return
+        if event.get("event_type") != "neural_action_outcome":
+            return
+        if event.get("source") != "neural_policy":
+            return
+
+        action_name = event.get("action_name")
+        base = self.ACTION_REWARDS.get(action_name)
+        if base is None:
+            return
+        delta = base if event.get("success") is True else -min(0.08, base * 0.25)
+        self.pending_task_reward = max(
+            -0.2,
+            min(self.MAX_PENDING_TASK_REWARD, self.pending_task_reward + delta),
+        )
+
     def step_reward(
         self,
         previous: dict[str, Any],
@@ -63,7 +99,13 @@ class ExplorationReward:
             "discovery": 0.0,
             "health_loss": 0.0,
             "hunger_loss": 0.0,
+            "task_outcome": 0.0,
         }
+
+        task_outcome = self.pending_task_reward
+        self.pending_task_reward = 0.0
+        reward += task_outcome
+        components["task_outcome"] = task_outcome
 
         cell = self._cell(current)
         if cell not in self.visited_cells:
@@ -100,7 +142,15 @@ class ExplorationReward:
         return reward, components
 
     def terminal_reward(self, event_type: str) -> tuple[float, dict[str, float]]:
+        task_outcome = self.pending_task_reward
+        self.pending_task_reward = 0.0
         if event_type == "death":
             penalty = -self.DEATH_PENALTY
-            return penalty, {"death": penalty}
-        return 0.0, {"terminal": 0.0}
+            return penalty + task_outcome, {
+                "death": penalty,
+                "task_outcome": task_outcome,
+            }
+        return task_outcome, {
+            "terminal": 0.0,
+            "task_outcome": task_outcome,
+        }
