@@ -8,6 +8,7 @@ from pathlib import Path
 
 from memory.evaluate import summarize_run
 from memory.store import open_database, record_decision, record_message, record_transition
+from brain.actions import ACTION_NAMES
 
 
 class EvaluationTests(unittest.TestCase):
@@ -59,7 +60,7 @@ class EvaluationTests(unittest.TestCase):
                     "action_name": "forward",
                     "duration_ticks": 8,
                     "value_estimate": 0.0,
-                    "probabilities": [1.0 / 9.0] * 9,
+                    "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
                 }
                 record_decision(
                     connection, "evaluation-agent", "evaluation-run", 2, decision
@@ -75,13 +76,12 @@ class EvaluationTests(unittest.TestCase):
                     next_observation_sequence=3,
                     action_index=1,
                     action_name="forward",
+                    action_parameters={},
                     old_log_probability=-2.0,
                     value_estimate=0.0,
                     reward=0.99,
                     reward_components={"discovery": 1.0, "step_cost": -0.01},
                     done=False,
-                    observation=first,
-                    next_observation=second,
                 )
 
                 run = connection.execute(
