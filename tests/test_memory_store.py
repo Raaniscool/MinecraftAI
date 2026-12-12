@@ -12,6 +12,8 @@ from memory.store import (
     record_message,
     record_training_update,
     record_transition,
+    SCHEMA_VERSION,
+    migrate_compact_transitions,
 )
 
 
