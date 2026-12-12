@@ -186,14 +186,10 @@ function recordEvent(eventType, details = {}) {
       status: updated ? updated.status : "missing",
       reason: details.reason || "exploration_route_failed"
     });
-  } else if (
-    eventType === "navigation_stopped" &&
-    activeCuriosityProbe &&
-    ["death", "shutdown", "user_command_stop", "adapter_disconnected"].includes(details.reason)
-  ) {
+  } else if (eventType === "navigation_stopped" && activeCuriosityProbe) {
     recordEvent("curiosity_experiment_interrupted", {
       question_id: activeCuriosityProbe.question_id,
-      reason: details.reason
+      reason: details.reason || "navigation_stopped"
     });
     activeCuriosityProbe = null;
   }
@@ -938,7 +934,13 @@ async function runCuriosityExperiment(observationSequence, trigger = "neural_pol
       } else {
         const openable = lastObservation.interaction.candidates.find(entry =>
           entry && entry.block_name === question.subject &&
-          entry.available_operation === "open_container" &&
+          [
+            "open_container",
+            "open_block",
+            "open_furnace",
+            "open_anvil",
+            "open_enchantment_table"
+          ].includes(entry.available_operation) &&
           entry.implemented === true
         );
         if (openable) {
