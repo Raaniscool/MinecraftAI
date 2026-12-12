@@ -16,6 +16,37 @@ To stop it, press Ctrl+C. The next normal launch should clear the setting:
 
 The existing \`blocks\` mode remains available. The \`curious\` mode combines bounded resource gathering, novelty-driven navigation, full inventory perception, recipe-aware crafting, and persistent question generation.
 
+## Live command console
+
+When the body agent is started from an interactive PowerShell window, a command prompt appears after MINEBRAIN spawns:
+
+    MINEBRAIN>
+
+The current bounded command vocabulary is:
+
+| Command | Behavior |
+|---|---|
+| `help` | Show recognized commands |
+| `status` | Show health, hunger, position, inventory, off-hand, pause state, and active command |
+| `explore` / `resume` | Return to curiosity-driven exploration |
+| `stop` | Pause policy/world actions, stop navigation, and cancel an active dig |
+| `collect wood [amount]` | Navigate to visible safe logs and gather until the inventory target is reached |
+| `collect stone [amount]` | Gather reachable stone when a compatible pickaxe is available |
+| `collect dirt [amount]` | Gather reachable safe terrain blocks |
+| `craft tools` | Request one bounded recipe-aware crafting cycle |
+| `eat` | Request eating when hunger is low and known food is available |
+| `investigate` | Attempt the next eligible saved curiosity question |
+
+Gather amounts default to eight and are clamped to 1–64. Gathering scans visible resource blocks within a bounded range, uses the existing protected-block/tool checks, and returns to exploration when the requested inventory target is met. The parser intentionally rejects unsupported free-form requests rather than inventing an action.
+
+The console currently reads from the body-agent process's interactive standard input. It is not yet a Dashboard chat box and will not appear when the process is launched without a TTY.
+
+## Survival fallback
+
+A small body-side supervisor checks hunger every four seconds. When hunger is at or below 8/20 and a known food item is in inventory, it requests the existing verified eating action. It pauses while another world action is busy and does not attempt to eat while dead. If no known food is present, it records a throttled `survival_food_unavailable` event instead of pretending it has found food.
+
+This is a fallback, not an autonomous food-foraging system. MINEBRAIN still needs to find, collect, and store food before the supervisor can eat it.
+
 ## General curiosity
 
 Curiosity is not a resource priority list. It has a persistent, bounded memory of:
@@ -34,7 +65,7 @@ This is an engineering approximation of curiosity, not a claim that the current 
 
 The file is local runtime state and is ignored by Git.
 
-The curiosity memory also stores up to 64 questions generated from first-seen block types, entity types, item types, and environment patterns. In `curious` mode, the body schedules a bounded experiment after spawn and then every 15 seconds, while the neural `investigate` action can also select an eligible question. Each question tracks its priority, attempts, latest experiment result, evidence, and whether it has been answered or parked. The \`investigate\` action selects an open question and tries an allowlisted experiment when an appropriate target or controller is available. Questions without a safe test remain unresolved rather than being treated as facts.
+The curiosity memory also stores up to 64 questions generated from first-seen block types, entity types, item types, and environment patterns. In `curious` mode, the body schedules a bounded experiment after spawn and then every 15 seconds, while the neural `investigate` action can also select an eligible question. Each question tracks its priority, attempts, latest result, and up to eight evidence records. A successful action is no longer automatically treated as a correct answer. Environmental-pattern questions can attach to an existing exploration route, record a fresh bounded observation after route arrival, and become `evidence_ready` after three successful evidence samples. That status means evidence was gathered, not that a causal explanation has been proven. Questions without a safe test remain unresolved or are parked after repeated terminal failures.
 
 ## Inventory perception
 
@@ -83,9 +114,9 @@ Version 5 uses separate checkpoint files:
     checkpoints\\minebrain_actor_critic_v5.pt
     checkpoints\\minebrain_ppo_v5.pt
 
-Existing version-3 checkpoints are deliberately left unchanged. The larger observation vector and expanded action/parameter heads are schema-incompatible with v3. The current PPO reward remains focused on spatial exploration, so action availability is not the same as demonstrated skill. A future interaction-learning stage needs explicit task rewards and evaluation scenarios. See [Interactability Layer](INTERACTABILITY.md) for earlier container/inventory boundaries.
+Existing version-3 checkpoints are deliberately left unchanged. The larger observation vector and expanded action/parameter heads are schema-incompatible with v3. The baseline PPO objective still rewards spatial novelty and penalizes health loss, hunger loss, and death. This feature branch also adds small, bounded shaping rewards from neural action outcome events for gathering, crafting, eating, investigation, and selected inventory/world interactions. Only outcomes attributed to the neural policy are used for that shaping reward; user commands and autonomous body-side schedules do not train the policy. These signals are early training scaffolding, not proof that the policy has learned useful skills. Compare trained checkpoints with the frozen baseline over multiple comparable runs. See [Interactability Layer](INTERACTABILITY.md) for workstation support and its limitations.
 
-Likewise, the current resource-break controller remains a bounded hand-authored policy. After a verified break, it now makes one bounded attempt to approach a nearby item-drop entity and confirms collection from the `playerCollect` event or an inventory increase plus entity disappearance. It does not yet plan multi-step gathering trips or seek drops from far away.
+Likewise, the current resource-break controller remains a bounded hand-authored policy. After a verified break, it makes a bounded attempt to approach a nearby item-drop entity and confirms collection from the `playerCollect` event or an inventory increase plus entity disappearance. The pickup scan now extends to 16 blocks for this post-break attempt, with a capped path timeout. The manual `collect` commands can repeat safe gather cycles toward an inventory target, but the symbolic selector still chooses the exact resource block. This is not yet a general long-distance resource expedition planner.
 
 ## Timings
 
@@ -93,6 +124,8 @@ Likewise, the current resource-break controller remains a bounded hand-authored 
 - Curiosity perception: immediately after spawn; then every five seconds.
 - First crafting decision: 12 seconds after spawn; then every 30 seconds.
 - Inventory signature check: once per existing one-second observation cycle.
+- Curiosity experiment scheduler: first attempt after 10 seconds; then every 15 seconds.
+- Survival fallback: checks hunger every four seconds; eats when hunger is at or below 8/20 and known food is available.
 
 ## Tests
 
