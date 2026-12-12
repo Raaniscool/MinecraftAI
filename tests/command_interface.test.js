@@ -28,6 +28,10 @@ test("parses crafting, eating, and investigation commands", () => {
   assert.equal(parseUserInstruction("craft tools").type, "craft");
   assert.equal(parseUserInstruction("eat something").type, "eat");
   assert.equal(parseUserInstruction("investigate that").type, "investigate");
+  assert.deepEqual(parseUserInstruction("find food"), {
+    ok: true, type: "find_food", targetCount: 4
+  });
+  assert.equal(parseUserInstruction("look for berries").type, "find_food");
 });
 
 test("rejects vague or empty instructions without inventing a goal", () => {
