@@ -247,14 +247,14 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
     navigation = observation.get("navigation")
     if not isinstance(navigation, dict):
         navigation = {}
-    nearest_hostile = navigation.get("nearest_hostile")
-    if not isinstance(nearest_hostile, dict):
-        nearest_hostile = {}
-    hostile_distance = nearest_hostile.get("distance")
+    nearest_attackable_hostile = navigation.get("nearest_attackable_hostile")
+    if not isinstance(nearest_attackable_hostile, dict):
+        nearest_attackable_hostile = {}
+    hostile_distance = nearest_attackable_hostile.get("distance")
     action_mask[ACTION_NAMES.index("attack_hostile")] = (
         not is_open
-        and nearest_hostile.get("hostile") is True
-        and isinstance(nearest_hostile.get("entity_id"), int)
+        and nearest_attackable_hostile.get("attackable_hostile") is True
+        and isinstance(nearest_attackable_hostile.get("entity_id"), int)
         and isinstance(hostile_distance, (int, float))
         and 0.0 <= float(hostile_distance) <= 4.5
     )
