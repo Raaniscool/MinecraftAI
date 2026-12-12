@@ -112,6 +112,7 @@ let movementAuthority = null;
 let activeMovementLease = null;
 let pathfinderMovementLease = null;
 let combatEngagement = null;
+let lastMovementStateSignature = null;
 const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
 let curiosityTimer = null;
@@ -1547,6 +1548,20 @@ function observe() {
         });
       }
     }
+  }
+
+  const movementState = {
+    controller: movementAuthority ? movementAuthority.snapshot() : null,
+    pathfinder_active: Boolean(navigator && navigator.isControlling()),
+    navigation_target: navigator ? navigator.target : null,
+    combat: observation.combat,
+    hostile_count: observation.navigation.hostile_count,
+    nearest_hostile: observation.navigation.nearest_hostile
+  };
+  const movementStateSignature = JSON.stringify(movementState);
+  if (movementStateSignature !== lastMovementStateSignature) {
+    lastMovementStateSignature = movementStateSignature;
+    recordEvent("movement_control_state", movementState);
   }
 
   console.log("\n[MINEBRAIN OBSERVATION]");
