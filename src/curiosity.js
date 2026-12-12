@@ -458,6 +458,12 @@ function createCuriosity(bot, options = {}) {
       known_environment_pattern_count: state.seenPatterns.length,
       open_question_count: state.questions.filter(entry => entry && entry.status === "open").length,
       eligible_question_count: openQuestions(state).length,
+      evidence_ready_question_count: state.questions.filter(entry =>
+        entry && entry.status === "evidence_ready"
+      ).length,
+      answered_question_count: state.questions.filter(entry =>
+        entry && entry.status === "answered"
+      ).length,
       questions: openQuestions(state).slice(0, 8).map(entry => ({ ...entry })),
       recent_questions: state.questions.slice(-16).reverse().map(entry => ({ ...entry })),
       observations: state.observations,
