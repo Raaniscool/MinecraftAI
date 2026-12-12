@@ -428,8 +428,8 @@ function createGoalNavigator(bot, options = {}) {
 
     suspended = false;
     captureProgressBaseline();
-    bot.pathfinder.setGoal(activeGoal);
     notifyControl(true, "resumed_after_threat");
+    bot.pathfinder.setGoal(activeGoal);
     recordEvent("navigation_resumed", {
       reason: "hostile_no_longer_nearby",
       target: targetDetails()
@@ -453,9 +453,10 @@ function createGoalNavigator(bot, options = {}) {
       return { checked: true, moved: false, reason: "baseline_created" };
     }
 
+    // GoalNearXZ measures horizontal progress. Vertical bobbing or jumping in
+    // place must not hide a bot that is still wedged against the same wall.
     const distance = Math.hypot(
       current.x - lastProgressPosition.x,
-      current.y - lastProgressPosition.y,
       current.z - lastProgressPosition.z
     );
     if (distance >= MOVEMENT_PROGRESS_EPSILON) {
