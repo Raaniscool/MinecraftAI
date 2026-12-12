@@ -10,6 +10,18 @@ const {
   getWindowSnapshot
 } = require("../src/interactability");
 
+function makeVec3(x, y, z) {
+  return {
+    x, y, z,
+    offset(dx, dy, dz) {
+      return makeVec3(x + dx, y + dy, z + dz);
+    },
+    floored() {
+      return makeVec3(Math.floor(x), Math.floor(y), Math.floor(z));
+    }
+  };
+}
+
 function makeItem(name, type, count = 1) {
   return { name, displayName: name, type, count, metadata: 0 };
 }
@@ -43,7 +55,7 @@ function makeBot() {
 
   const bot = {
     health: 20,
-    entity: { position: { x: 0, y: 64, z: 0 } },
+    entity: { position: makeVec3(0, 64, 0) },
     inventory: { slots },
     currentWindow: null,
     quickBarSlot: 0,
@@ -90,10 +102,16 @@ function makeBot() {
         .map(block => block.position);
     },
     blockAt(position) {
+      assert.equal(
+        typeof position.floored,
+        "function",
+        "Mineflayer blockAt must receive a Vec3-like position"
+      );
+      const floored = position.floored();
       return this.blocks.find(block =>
-        block.position.x === Math.floor(position.x) &&
-        block.position.y === Math.floor(position.y) &&
-        block.position.z === Math.floor(position.z)
+        block.position.x === floored.x &&
+        block.position.y === floored.y &&
+        block.position.z === floored.z
       ) || null;
     },
     canSeeBlock() {
