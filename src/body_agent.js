@@ -275,7 +275,7 @@ async function runCraftingCycle(trigger = "scheduled") {
     }
   }
 }
-async function runAutonomousBlockCycle(trigger = "scheduled") {
+async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = null) {
   if (
     !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown ||
     (Number.isFinite(bot.health) && bot.health <= 0)
@@ -299,7 +299,7 @@ async function runAutonomousBlockCycle(trigger = "scheduled") {
     return result;
   }
 
-  const decision = blockAutonomy.chooseDecision();
+  const decision = plannedDecision || blockAutonomy.chooseDecision();
   if (decision.action === "idle") {
     recordEvent("block_autonomy_cycle_started", { trigger, planned_action: "idle" });
     const result = await blockAutonomy.runCycle(trigger, decision);
@@ -733,6 +733,11 @@ async function runCuriosityExperiment(observationSequence) {
         name: "activate_block",
         activate_target_index: candidate.index
       }, null, observationSequence) || result;
+    } else if (blockAutonomy && typeof blockAutonomy.chooseDecisionForBlockName === "function") {
+      const blockDecision = blockAutonomy.chooseDecisionForBlockName(question.subject);
+      if (blockDecision.action === "break") {
+        result = await runAutonomousBlockCycle("curiosity_experiment", blockDecision);
+      }
     } else {
       const openable = lastObservation.interaction.candidates.find(entry =>
         entry && entry.block_name === question.subject &&
