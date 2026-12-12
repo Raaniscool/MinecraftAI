@@ -90,6 +90,43 @@ test("records evidence for an answered question and preserves its status after r
   }
 });
 
+test("keeps a successful exploration probe open until the hypothesis has evidence", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-curiosity-questions-"));
+  const statePath = path.join(directory, "curiosity.json");
+  try {
+    const curiosity = createCuriosity(makeBot(), { statePath });
+    curiosity.observe();
+    const question = curiosity.summary().recent_questions.find(entry =>
+      entry.kind === "environment_pattern"
+    );
+    assert.ok(question);
+
+    const first = curiosity.recordQuestionResult(question.id, {
+      success: true,
+      answered: false,
+      terminal: false,
+      reason: "exploration_probe_started",
+      evidence: { route_started: true }
+    });
+    assert.equal(first.status, "open");
+    assert.equal(first.last_result.success, true);
+    assert.equal(first.last_result.answered, false);
+    assert.equal(first.evidence.length, 1);
+
+    const second = curiosity.recordQuestionResult(question.id, {
+      success: true,
+      answered: false,
+      terminal: false,
+      reason: "more_observations_needed",
+      evidence: { second_probe: true }
+    });
+    assert.equal(second.status, "open");
+    assert.equal(second.evidence.length, 2);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("retries uncertain questions and eventually parks terminally untestable ones", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-curiosity-questions-"));
   const statePath = path.join(directory, "curiosity.json");
