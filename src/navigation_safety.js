@@ -284,9 +284,10 @@ function hostileOverride(observation, paths, threat) {
 
   if (!Number.isFinite(length) || length < 0.001) {
     return {
-      kind: "stop",
-      action_name: "idle",
-      reason: "hostile_too_close_no_clear_escape",
+      kind: "recovery",
+      action_name: "jump",
+      duration_ticks: 6,
+      reason: "hostile_contact_jump_probe",
       hostile_name: threat.name,
       hostile_distance: threat.distance
     };
@@ -403,10 +404,10 @@ function selectSafetyOverride(actionName, observation) {
   }
 
   return {
-    kind: "stop",
-    action_name: "idle",
-    duration_ticks: 8,
-    reason: "no_safe_route_" + intended
+    kind: "recovery",
+    action_name: "jump",
+    duration_ticks: 6,
+    reason: "no_safe_route_jump_probe_" + intended
   };
 }
 
