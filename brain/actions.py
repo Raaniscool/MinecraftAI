@@ -23,6 +23,7 @@ ACTION_NAMES = (
     "gather_resource",
     "eat_food",
     "investigate",
+    "attack_hostile",
 )
 
 PARAMETER_HEAD_SIZES = {
@@ -241,6 +242,21 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
     )
     action_mask[ACTION_NAMES.index("investigate")] = (
         not is_open and isinstance(eligible_questions, int) and eligible_questions > 0
+    )
+
+    navigation = observation.get("navigation")
+    if not isinstance(navigation, dict):
+        navigation = {}
+    nearest_hostile = navigation.get("nearest_hostile")
+    if not isinstance(nearest_hostile, dict):
+        nearest_hostile = {}
+    hostile_distance = nearest_hostile.get("distance")
+    action_mask[ACTION_NAMES.index("attack_hostile")] = (
+        not is_open
+        and nearest_hostile.get("hostile") is True
+        and isinstance(nearest_hostile.get("entity_id"), int)
+        and isinstance(hostile_distance, (int, float))
+        and 0.0 <= float(hostile_distance) <= 4.5
     )
 
     return {
