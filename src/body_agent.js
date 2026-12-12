@@ -13,6 +13,7 @@ const {
   isSafeInteractableEntity,
   activateSafeEntity
 } = require("./entity_interaction");
+const { createHostileCombat } = require("./hostile_combat");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const {
@@ -83,6 +84,7 @@ let blockAutonomy = null;
 let curiosity = null;
 let craftingAutonomy = null;
 let interactability = null;
+let hostileCombat = null;
 const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
 let curiosityTimer = null;
@@ -548,6 +550,73 @@ async function runInteractionAction(action, policy, observationSequence) {
   }
 }
 
+async function runHostileDefenseAction(observationSequence) {
+  if (
+    !bot || !bot.entity || !hostileCombat ||
+    worldActionBusy || shuttingDown ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) {
+    return { success: false, reason: "hostile_defense_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+
+  const threat = lastObservation && lastObservation.navigation
+    ? lastObservation.navigation.nearest_hostile
+    : null;
+  if (!threat || threat.hostile !== true || !Number.isInteger(threat.entity_id)) {
+    return { success: false, reason: "no_hostile_target_observed" };
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_hostile_defense");
+  recordEvent("hostile_defense_started", {
+    target_id: threat.entity_id,
+    target_name: threat.name || "unknown",
+    distance: threat.distance,
+    observation_sequence: observationSequence
+  });
+
+  try {
+    const result = await hostileCombat.attackTarget(threat.entity_id);
+    recordEvent(result.success ? "hostile_defense_completed" : "hostile_defense_rejected", {
+      ...result,
+      observation_sequence: observationSequence
+    });
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      reason: "hostile_defense_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("hostile_defense_failed", {
+      ...result,
+      observation_sequence: observationSequence
+    });
+    return result;
+  } finally {
+    worldActionBusy = false;
+    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+      try {
+        navigator.start("neural_hostile_defense_finished");
+        const currentThreat = lastObservation && lastObservation.navigation
+          ? lastObservation.navigation.nearest_hostile
+          : null;
+        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
+          navigator.suspendForThreat(currentThreat);
+        }
+      } catch (error) {
+        console.warn("[MINEBRAIN PLANNER] Could not resume after hostile defense:", error.message);
+      }
+    }
+  }
+}
+
 async function runEntityInteraction(entityIndex, observationSequence) {
   if (
     !bot || !bot.entity || !lastObservation ||
@@ -845,7 +914,8 @@ function applyAction(action, policy, observationSequence) {
     gather_resource: () => runAutonomousBlockCycle("neural_policy"),
     eat_food: () => runEatFoodAction(observationSequence),
     interact_entity: () => runEntityInteraction(action.entity_index, observationSequence),
-    investigate: () => runCuriosityExperiment(observationSequence)
+    investigate: () => runCuriosityExperiment(observationSequence),
+    attack_hostile: () => runHostileDefenseAction(observationSequence)
   };
   if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
     if (windowOpen || worldActionBusy) {
@@ -1209,6 +1279,9 @@ function startBody() {
     }
     if (!interactability) {
       interactability = createInteractability(bot, { recordEvent });
+    }
+    if (!hostileCombat) {
+      hostileCombat = createHostileCombat(bot, { recordEvent });
     }
     lastInventorySignature = null;
 
