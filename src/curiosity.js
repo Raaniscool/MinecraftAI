@@ -74,7 +74,8 @@ function queueQuestion(state, kind, subject, question, priority = 1) {
     attempts: 0,
     created_at: new Date().toISOString(),
     last_attempt_at: null,
-    last_result: null
+    last_result: null,
+    evidence: []
   });
   if (state.questions.length > 64) {
     const removable = state.questions.findIndex(entry => entry.status !== "open");
@@ -412,10 +413,23 @@ function createCuriosity(bot, options = {}) {
     question.last_attempt_at = new Date().toISOString();
     question.last_result = {
       success: result.success === true,
+      answered: result.answered === true,
       reason: typeof result.reason === "string" ? result.reason : "result_recorded",
       evidence: result.evidence || null
     };
-    if (result.success === true) {
+    if (!Array.isArray(question.evidence)) question.evidence = [];
+    if (result.evidence) {
+      question.evidence.push({
+        timestamp: question.last_attempt_at,
+        success: result.success === true,
+        reason: question.last_result.reason,
+        details: result.evidence
+      });
+      if (question.evidence.length > 8) {
+        question.evidence = question.evidence.slice(-8);
+      }
+    }
+    if (result.answered === true || (result.answered !== false && result.success === true)) {
       question.status = "answered";
       question.answered_at = question.last_attempt_at;
     } else if (question.attempts >= 3 && result.terminal === true) {
