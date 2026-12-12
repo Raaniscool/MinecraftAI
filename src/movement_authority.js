@@ -3,10 +3,7 @@
 const DEFAULT_PRIORITIES = Object.freeze({
   neural_policy: 40,
   pathfinder: 60,
-  world_action: 80,
-  safety_override: 90,
-  emergency_recovery: 100,
-  user_pause: 110
+  safety_override: 90
 });
 
 function createMovementAuthority(options = {}) {
