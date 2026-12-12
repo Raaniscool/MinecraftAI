@@ -33,6 +33,10 @@ def make_observation(*, window_open: bool = True) -> dict:
         "slot": 5,
         "item": {"name": "leather_helmet", "type": 298, "count": 1},
     }
+    inventory_slots[37] = {
+        "slot": 37,
+        "item": {"name": "bread", "type": 297, "count": 2},
+    }
 
     candidates = [
         {
@@ -79,7 +83,7 @@ def make_observation(*, window_open: bool = True) -> dict:
 
     return {
         "health": 20,
-        "hunger": 19,
+        "hunger": 10,
         "orientation": {"yaw": 0.2},
         "position": {"x": 1.0, "y": 64.0, "z": 1.0},
         "velocity": {"x": 0.01, "y": 0.0, "z": -0.02},
@@ -159,6 +163,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("craft_item")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("gather_resource")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("investigate")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
 
     def test_closed_window_exposes_player_inventory_slots_only(self) -> None:
         masks = build_action_masks(make_observation(window_open=False))
@@ -175,6 +180,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(masks["action"][ACTION_NAMES.index("craft_item")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("gather_resource")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("investigate")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
 
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
