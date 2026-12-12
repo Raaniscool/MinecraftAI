@@ -21,7 +21,6 @@ const INTERACTABLE_ENTITY_NAMES = new Set([
   "sniffer",
   "villager",
   "wandering_trader",
-  "wolf"
 ]);
 
 const MAX_INTERACTION_DISTANCE = 4.5;
