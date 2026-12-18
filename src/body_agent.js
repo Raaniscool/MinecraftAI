@@ -308,10 +308,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     return { success: false, action: "craft", reason: "interaction_window_open" };
   }
 
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  
+
   const decision = plannedDecision || (trigger === "neural_policy" ? null : craftingAutonomy.chooseDecision());
   if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
   if (decision.action === "idle") {
@@ -424,60 +421,6 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     }
   }
 }
-async function runBlockBreakTrial(trigger = "configured_task") {
-  if (
-    !bot ||
-    !bot.entity ||
-    !blockInteraction ||
-    worldActionBusy ||
-    userPaused ||
-    shuttingDown ||
-    !isBotAlive(bot.health)
-  ) return;
-
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  
-  worldActionBusy = true;
-  if (actionTimer) clearTimeout(actionTimer);
-  actionTimer = null;
-  clearControls();
-  if (navigator) navigator.stop("block_interaction");
-
-  recordEvent("block_task_started", {
-    task: "break_one_nearby_ground_block",
-    trigger,
-    max_distance: 4
-  });
-
-  try {
-    const result = await blockInteraction.breakNearestSafeBlock({ maxDistance: 4 });
-    recordEvent("block_task_result", {
-      task: "break_one_nearby_ground_block",
-      ...result
-    });
-  } catch (error) {
-    recordEvent("block_task_failed", {
-      task: "break_one_nearby_ground_block",
-      message: error && error.message ? error.message : String(error)
-    });
-  } finally {
-    worldActionBusy = false;
-    if (canResumeNavigation()) {
-      try {
-        
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after block interaction:", error.message);
-      }
-    }
-  }
-}
-
 async function runInteractionAction(action, policy, observationSequence) {
   if (!interactability || !bot || !bot.entity || shuttingDown) {
     const rejected = { success: false, reason: "interactability_not_ready" };
@@ -664,8 +607,7 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     recordEvent("entity_interaction_rejected", { entity_index: entityIndex, ...result });
     return result;
   }
-  const threat = lastObservation.navigation && lastObservation.navigation.nearest_hostile;
-  
+
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
@@ -734,7 +676,6 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
   }
 
   const previousFood = Number(bot.food);
-  const previousHeld = bot.heldItem || null;
   const itemName = food.name;
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
@@ -770,24 +711,7 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
     recordEvent("eating_failed", result);
     return result;
   } finally {
-    try {
-      if (previousHeld) {
-        const restore = (typeof bot.inventory.items === "function" ? bot.inventory.items() : [])
-          .find(item => item && item.slot === previousHeld.slot && item.type === previousHeld.type);
-        if (restore) await bot.equip(restore, "hand");
-      } else if (bot.heldItem && typeof bot.unequip === "function") {
-        await bot.unequip("hand");
-      }
-    } catch (error) {
-      recordEvent("held_item_restore_failed", {
-        reason: "after_eating",
-        message: error && error.message ? error.message : String(error)
-      });
-    }
     worldActionBusy = false;
-    if (canResumeNavigation()) {
-      try {  } catch {}
-    }
   }
 }
 
