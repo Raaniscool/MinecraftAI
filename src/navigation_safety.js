@@ -323,7 +323,23 @@ function hostileOverride(observation, paths, threat) {
     };
   }
 
-  const direction = choices[0].direction;
+  // A traversable route is not automatically an escape route. If every
+  // available direction points toward (or directly alongside) the hostile,
+  // do not choose the least-bad route and move closer. Use a short recovery
+  // probe, then reassess from a fresh observation.
+  const bestChoice = choices[0];
+  if (!bestChoice || bestChoice.score <= 0.05) {
+    return {
+      kind: "recovery",
+      action_name: "jump",
+      duration_ticks: 6,
+      reason: "hostile_no_away_route_jump_probe",
+      hostile_name: threat.name,
+      hostile_distance: threat.distance
+    };
+  }
+
+  const direction = bestChoice.direction;
   const path = paths[direction];
   return {
     kind: "evade",
