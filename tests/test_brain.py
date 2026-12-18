@@ -11,6 +11,7 @@ import torch
 from brain.agent import BrainAgent
 from brain.actions import build_action_masks
 from brain.encoder import (
+    CANDIDATE_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
     MEMORY_SUMMARY_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
@@ -80,7 +81,7 @@ class BrainTests(unittest.TestCase):
     def test_encoder_returns_fixed_finite_vector(self) -> None:
         encoded = encode_observation(SAMPLE_OBSERVATION)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 6)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 7)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
         self.assertNotEqual(encoded[4], 0.0)
         self.assertNotEqual(encoded[5], 0.0)
@@ -213,10 +214,10 @@ class BrainTests(unittest.TestCase):
     def test_v5_checkpoint_migrates_without_changing_old_input_weights(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            old_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT
+            old_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
             old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v5.pt"
-            new_path = root / "minebrain_actor_critic_v6.pt"
+            new_path = root / "minebrain_actor_critic_v7.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
             torch.save(
                 {
@@ -233,7 +234,7 @@ class BrainTests(unittest.TestCase):
             migrated = BrainAgent(
                 seed=17,
                 checkpoint_path=new_path,
-                trained_checkpoint_path=root / "minebrain_ppo_v6.pt",
+                trained_checkpoint_path=root / "minebrain_ppo_v7.pt",
             )
             self.assertEqual(migrated.checkpoint_status, "migrated_v5_baseline")
             self.assertTrue(new_path.exists())
