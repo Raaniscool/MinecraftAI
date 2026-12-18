@@ -14,6 +14,7 @@ from .actions import ACTION_NAMES
 from .agent import BrainAgent, DEFAULT_TRAINED_CHECKPOINT_PATH
 from .encoder import OBSERVATION_SIZE
 from .rewards import ExplorationReward
+from memory.cognitive import CognitiveMemory
 from memory.store import (
     DEFAULT_DB_PATH,
     open_database,
@@ -74,6 +75,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         reward: float,
         reward_components: dict[str, float],
         done: bool,
+        cognitive: CognitiveMemory,
     ) -> None:
         record_transition(
             connection,
@@ -90,6 +92,27 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             reward_components=reward_components,
             done=done,
         )
+        memory_update = cognitive.learn_transition(
+            pending["observation"],
+            next_observation,
+            reward=reward,
+            reward_components=reward_components,
+            done=done,
+            observation_sequence=pending["observation_sequence"],
+        )
+        if memory_update["episode_stored"]:
+            logging.info(
+                "Memory consolidated | reason=%s | salience=%.3f | surprise=%.3f",
+                memory_update["reason_code"],
+                memory_update["salience"],
+                memory_update["surprise"],
+            )
+
+        if next_observation_sequence is not None:
+            next_observation["memory_context"] = cognitive.observe(
+                next_observation, next_observation_sequence
+            )
+
         metrics = None
         if pending.get("policy_trainable", True):
             metrics = self.server.agent.add_transition(
@@ -124,6 +147,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         connection = open_database(self.server.database_path)
         reward_tracker = ExplorationReward()
         pending_holder: list[dict[str, Any] | None] = [None]
+        cognitive_holder: list[CognitiveMemory | None] = [None]
 
         try:
             while True:
@@ -149,6 +173,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                             message,
                             reward_tracker,
                             pending_holder=pending_holder,
+                            cognitive_holder=cognitive_holder,
                         )
                 except (
                     UnicodeDecodeError,
@@ -172,6 +197,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         message: dict[str, Any],
         reward_tracker: ExplorationReward,
         pending_holder: list[dict[str, Any] | None],
+        cognitive_holder: list[CognitiveMemory | None],
     ) -> None:
         pending = pending_holder[0]
         record_id = record_message(connection, message)
@@ -179,6 +205,15 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         agent_id = message["agent_id"]
         run_id = message["run_id"]
         sequence = message["sequence"]
+
+        if cognitive_holder[0] is None:
+            cognitive_holder[0] = CognitiveMemory(connection, agent_id, run_id)
+        elif (
+            cognitive_holder[0].agent_id != agent_id
+            or cognitive_holder[0].run_id != run_id
+        ):
+            raise ValueError("A brain connection cannot switch agent or run identity.")
+        cognitive = cognitive_holder[0]
 
         response: dict[str, Any] = {
             "ok": True,
@@ -220,6 +255,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     reward=reward,
                     reward_components=components,
                     done=True,
+                    cognitive=cognitive,
                 )
                 pending = None
                 pending_holder[0] = None
@@ -254,9 +290,11 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 reward=reward,
                 reward_components=components,
                 done=False,
+                cognitive=cognitive,
             )
         else:
             reward_tracker.observe_initial(observation)
+            observation["memory_context"] = cognitive.observe(observation, sequence)
 
         decision = self.server.agent.choose_action(observation)
         decision_id = record_decision(
@@ -291,9 +329,15 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             **decision["action_parameters"],
             "duration_ticks": decision["duration_ticks"],
         }
+        memory_context = observation.get("memory_context", {})
         response["policy"] = {
             "value_estimate": decision["value_estimate"],
             "probabilities": decision["probabilities"],
+            "memory": {
+                "features": memory_context.get("features", []),
+                "salient_entities": memory_context.get("salient_entities", []),
+                "recent_harm_rate": memory_context.get("recent_harm_rate", 0.0),
+            },
         }
         self._reply(response)
 
