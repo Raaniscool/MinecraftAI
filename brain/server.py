@@ -336,6 +336,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             "memory": {
                 "features": memory_context.get("features", []),
                 "salient_entities": memory_context.get("salient_entities", []),
+                "recalled_episode_count": memory_context.get("recalled_episode_count", 0),
                 "recent_harm_rate": memory_context.get("recent_harm_rate", 0.0),
             },
         }
