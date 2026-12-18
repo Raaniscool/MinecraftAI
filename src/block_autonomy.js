@@ -860,9 +860,6 @@ function createBlockAutonomy(bot, options = {}) {
       };
     }
 
-    const tool = findCompatibleTool(bot, latest);
-
-    const previousHeldItem = bot.heldItem || null;
     recordEvent("block_break_started", {
       intent: decision.intent,
       reason: decision.reason,
@@ -898,14 +895,9 @@ function createBlockAutonomy(bot, options = {}) {
         result
       );
 
-      if (verified) {
-        result.pickup = await collectNearestItemDrop(
-          bot,
-          target.position,
-          recordEvent,
-          { maxDistance: 16 }
-        );
-      }
+      // Item drops remain part of the world observation. The neural policy
+      // decides whether to approach them; the block adapter does not pathfind
+      // to a selected drop on its own.
       return result;
     } catch (error) {
       const result = {
@@ -1134,7 +1126,10 @@ function createBlockAutonomy(bot, options = {}) {
       return { success: false, action: "idle", reason: "action_limit_reached" };
     }
 
-    const decision = plannedDecision || chooseDecision();
+    const decision = plannedDecision || (trigger === "neural_policy" ? null : chooseDecision());
+    if (!decision) {
+      return { success: false, action: "idle", reason: "neural_resource_target_required" };
+    }
     recordEvent("block_autonomy_decision", {
       trigger,
       action: decision.action,
