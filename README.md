@@ -107,7 +107,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 
 The first integrated prototype is being built as a vertical slice rather than waiting for every phase to finish in strict order. The current implementation adds a CPU ActorCritic policy, a local two-way Node/Python bridge, allowlisted primitive movement, SQLite decision recording, and a separate initial model checkpoint. See [Fast-track prototype instructions](docs/FAST_TRACK_PROTOTYPE.md) for setup and tests.
 
-The first version now includes a PPO learning path. The original v1 untrained checkpoint is preserved, a new schema-v2 baseline is stored separately, and PPO writes trained weights/optimizer state to its own checkpoint. The objective rewards new 4×4 horizontal world cells, with small step and damage costs. This tests a narrow exploration behavior; it does not establish general Minecraft competence.
+The first version now includes a PPO learning path. The original v1 untrained checkpoint is preserved, a new schema-v2 baseline is stored separately, and PPO writes trained weights/optimizer state to its own checkpoint. The objective rewards new 4×4 horizontal world cells and includes bounded costs for health loss, hunger loss, remaining in low-health/critical-hunger states, and death. These are learning signals rather than hard-coded action priorities. This tests early exploration and survival shaping; it does not establish general Minecraft competence.
 
 ## Current status
 

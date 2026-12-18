@@ -200,6 +200,34 @@ class CognitiveMemoryTests(unittest.TestCase):
         }
         self.assertNotIn("payload_json", columns)
 
+    def test_player_entities_are_excluded_from_mob_harm_associations(self) -> None:
+        previous = {
+            "health": 20.0,
+            "hunger": 20,
+            "nearby_entities": [{
+                "entity_type_id": 128,
+                "name": "player",
+                "type": "player",
+                "username": "another-player",
+                "distance": 2.0,
+            }],
+        }
+        current = {**previous, "health": 18.0}
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+
+        result = self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.21,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+        )
+
+        self.assertEqual(result["entity_types_updated"], 0)
+        self.assertEqual(self.memory.summary()["learned_entity_associations"], 0)
+
     def test_working_memory_is_bounded(self) -> None:
         for sequence in range(40):
             self.memory.observe(

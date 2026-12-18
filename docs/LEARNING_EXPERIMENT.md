@@ -10,11 +10,12 @@ Each completed action transition receives:
 
 - +1.00 the first time the agent enters a new 4×4 horizontal X/Z cell during that run.
 - -0.01 per decision step, so remaining still forever is not neutral.
-- -0.10 per point of health lost.
-- -0.02 per point of hunger lost.
-- -2.00 when a death event closes the current episode.
+- -0.10 per point of health lost and -0.02 per point of hunger lost.
+- Up to -0.10 per decision while health remains below 10.
+- Up to -0.06 per decision while hunger remains below 6.
+- -8.00 when a death event closes the current episode.
 
-The starting cell receives no discovery reward. A cell can only award discovery once per run. This objective rewards spatial novelty; it does not reward crafting, combat, or surviving for a fixed duration.
+The starting cell receives no discovery reward. A cell can only award discovery once per run. Low-state penalties continue while health or hunger remains in a dangerous range, so feedback is not limited to the transition where the value first dropped. These are learning signals, not hard-coded action priorities; the neural policy still selects actions. The primary experiment remains spatial exploration, not general Minecraft competence.
 
 ## Learning algorithm
 

@@ -33,6 +33,7 @@ const {
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
+const { canResumeNavigationAfterAction } = require("./navigation_lifecycle");
 const {
   NAVIGATION_AVOID_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
@@ -222,6 +223,16 @@ function recordEvent(eventType, details = {}) {
   });
 }
 
+function canResumeNavigation(windowOpen = false) {
+  return canResumeNavigationAfterAction({
+    userPaused,
+    shuttingDown,
+    botReady: Boolean(bot && bot.entity),
+    health: bot && bot.health,
+    windowOpen
+  }) && Boolean(navigator);
+}
+
 function clearControls() {
   if (bot) {
     try {
@@ -392,7 +403,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     return result;
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation()) {
       try {
         navigator.start("autonomous_crafting_finished");
         const currentThreat = lastObservation && lastObservation.navigation
@@ -468,7 +479,7 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     return result;
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation()) {
       try {
         navigator.start("autonomous_block_action_finished");
         const currentThreat = lastObservation && lastObservation.navigation
@@ -548,7 +559,7 @@ async function runBlockBreakTrial(trigger = "configured_task") {
     });
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation()) {
       try {
         navigator.start("block_task_finished");
         const currentThreat = lastObservation && lastObservation.navigation
@@ -657,14 +668,7 @@ async function runInteractionAction(action, policy, observationSequence) {
     const windowOpen = Boolean(
       interactionState && interactionState.window && interactionState.window.is_open
     );
-    if (
-      !windowOpen &&
-      !shuttingDown &&
-      bot &&
-      bot.entity &&
-      Number(bot.health) > 0 &&
-      navigator
-    ) {
+    if (canResumeNavigation(windowOpen)) {
       try {
         navigator.start("neural_interaction_finished");
         const currentThreat = lastObservation && lastObservation.navigation
@@ -746,7 +750,7 @@ async function runHostileDefenseAction(observationSequence) {
     return result;
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation()) {
       try {
         navigator.start("neural_hostile_defense_finished");
         const currentThreat = lastObservation && lastObservation.navigation
@@ -818,7 +822,7 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     worldActionBusy = false;
     const interactionState = interactability ? interactability.observe() : null;
     const windowOpen = Boolean(interactionState && interactionState.window && interactionState.window.is_open);
-    if (!windowOpen && !shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation(windowOpen)) {
       try {
         navigator.start("neural_entity_interaction_finished");
       } catch (error) {
@@ -906,7 +910,7 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy") 
       });
     }
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation()) {
       try { navigator.start("neural_eat_food_finished"); } catch {}
     }
   }
@@ -1792,7 +1796,7 @@ async function runManualFoodSearchStep() {
     });
   } finally {
     worldActionBusy = false;
-    if (!userPaused && !shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
+    if (canResumeNavigation()) {
       try { navigator.start("user_food_harvest_finished"); } catch {}
     }
   }

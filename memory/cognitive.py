@@ -49,6 +49,10 @@ def _entity_groups(observation: dict[str, Any]) -> dict[int, dict[str, float]]:
     for entity in nearby:
         if not isinstance(entity, dict):
             continue
+        # Player entities are not mob threat evidence. Excluding them avoids
+        # contaminating learned mob/outcome associations in multiplayer runs.
+        if entity.get("type") == "player" or entity.get("username"):
+            continue
         raw_id = entity.get("entity_type_id")
         if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
             continue

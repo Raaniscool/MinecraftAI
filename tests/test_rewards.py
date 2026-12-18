@@ -60,7 +60,8 @@ class ExplorationRewardTests(unittest.TestCase):
             "source": "neural_policy",
             "action_name": "craft_item",
             "success": True,
-        })
+            "observation_sequence": 7,
+        }, expected_observation_sequence=7)
         value, components = self.reward.step_reward(start, self.observation(1, 1))
         self.assertAlmostEqual(value, 0.54)
         self.assertAlmostEqual(components["task_outcome"], 0.55)
@@ -71,13 +72,15 @@ class ExplorationRewardTests(unittest.TestCase):
             "source": "user_command",
             "action_name": "craft_item",
             "success": True,
-        })
+            "observation_sequence": 7,
+        }, expected_observation_sequence=7)
         self.reward.observe_event({
             "event_type": "neural_action_outcome",
             "source": "neural_policy",
             "action_name": "unsupported_action",
             "success": True,
-        })
+            "observation_sequence": 7,
+        }, expected_observation_sequence=7)
         start = self.observation(0, 0)
         value, components = self.reward.step_reward(start, self.observation(1, 1))
         self.assertAlmostEqual(value, -0.01)
@@ -89,16 +92,44 @@ class ExplorationRewardTests(unittest.TestCase):
             "source": "neural_policy",
             "action_name": "gather_resource",
             "success": False,
-        })
+            "observation_sequence": 7,
+        }, expected_observation_sequence=7)
         start = self.observation(0, 0)
         value, components = self.reward.step_reward(start, self.observation(1, 1))
         self.assertAlmostEqual(value, -0.09)
         self.assertAlmostEqual(components["task_outcome"], -0.08)
 
+    def test_stale_action_outcome_is_not_attached_to_a_later_decision(self) -> None:
+        self.reward.observe_event({
+            "event_type": "neural_action_outcome",
+            "source": "neural_policy",
+            "action_name": "craft_item",
+            "success": True,
+            "observation_sequence": 10,
+        }, expected_observation_sequence=11)
+        start = self.observation(0, 0)
+        value, components = self.reward.step_reward(start, self.observation(0, 0))
+        self.assertAlmostEqual(value, -0.01)
+        self.assertEqual(components["task_outcome"], 0.0)
+
+    def test_low_health_and_hunger_are_penalized_even_without_further_loss(self) -> None:
+        low_state = self.observation(0, 0, health=5, hunger=3)
+        value, components = self.reward.step_reward(low_state, low_state)
+        self.assertAlmostEqual(components["low_health_state"], -0.05)
+        self.assertAlmostEqual(components["low_hunger_state"], -0.03)
+        self.assertAlmostEqual(value, -0.09)
+
+    def test_healthy_state_does_not_receive_low_state_penalties(self) -> None:
+        healthy = self.observation(0, 0, health=20, hunger=20)
+        value, components = self.reward.step_reward(healthy, healthy)
+        self.assertAlmostEqual(value, -0.01)
+        self.assertEqual(components["low_health_state"], 0.0)
+        self.assertEqual(components["low_hunger_state"], 0.0)
+
     def test_death_has_terminal_penalty(self) -> None:
         value, components = self.reward.terminal_reward("death")
-        self.assertEqual(value, -2.0)
-        self.assertEqual(components["death"], -2.0)
+        self.assertEqual(value, -8.0)
+        self.assertEqual(components["death"], -8.0)
 
 
 if __name__ == "__main__":
