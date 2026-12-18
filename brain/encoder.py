@@ -8,7 +8,13 @@ BASE_OBSERVATION_SIZE = 12
 NEARBY_ENTITY_COUNT = 8
 ENTITY_FEATURES_PER_TARGET = 6
 CURIOSITY_FEATURE_COUNT = 5
-MEMORY_FEATURE_COUNT = 8
+MEMORY_SUMMARY_FEATURE_COUNT = 8
+MEMORY_ENTITY_TARGET_COUNT = 8
+MEMORY_ENTITY_FEATURES_PER_TARGET = 2
+MEMORY_FEATURE_COUNT = (
+    MEMORY_SUMMARY_FEATURE_COUNT
+    + MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET
+)
 MEMORY_FEATURE_NAMES = (
     "max_salience",
     "max_harm_probability",
@@ -263,8 +269,20 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
     memory_features = memory_context.get("features")
     if not isinstance(memory_features, list):
         memory_features = []
-    for index in range(MEMORY_FEATURE_COUNT):
+    for index in range(MEMORY_SUMMARY_FEATURE_COUNT):
         value = memory_features[index] if index < len(memory_features) else 0.0
+        features.append(_clamp(_number(value), 0.0, 1.0))
+
+    entity_memory_features = memory_context.get("entity_features")
+    if not isinstance(entity_memory_features, list):
+        entity_memory_features = []
+    for index in range(
+        MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET
+    ):
+        value = (
+            entity_memory_features[index]
+            if index < len(entity_memory_features) else 0.0
+        )
         features.append(_clamp(_number(value), 0.0, 1.0))
 
     if len(features) != OBSERVATION_SIZE:
