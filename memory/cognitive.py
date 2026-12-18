@@ -14,7 +14,7 @@ from typing import Any
 
 MEMORY_SUMMARY_FEATURE_COUNT = 10
 MEMORY_ENTITY_TARGET_COUNT = 8
-MEMORY_ENTITY_FEATURES_PER_TARGET = 2
+MEMORY_ENTITY_FEATURES_PER_TARGET = 4
 MEMORY_FEATURE_COUNT = (
     MEMORY_SUMMARY_FEATURE_COUNT
     + MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET
@@ -118,6 +118,7 @@ class CognitiveMemory:
         damage_ratios: list[float] = []
         episode_counts: list[int] = []
         episode_saliences: list[float] = []
+        entity_memory_by_id: dict[int, dict[str, float]] = {}
         unknown_count = 0
         working_ids = [
             set(entry.get("entity_type_ids", ())) for entry in self.working
@@ -162,6 +163,14 @@ class CognitiveMemory:
             episode_count = int(episode_row["episode_count"])
             episode_salience = _unit(float(episode_row["episode_salience"]))
 
+            entity_memory_by_id[entity_type_id] = {
+                "harm_probability": _unit(harm_probability),
+                "confidence": _unit(confidence),
+                "episode_salience": episode_salience,
+                "episode_frequency": _unit(
+                    episode_count / (episode_count + 3.0)
+                ),
+            }
             candidates.append({
                 "entity_type_id": entity_type_id,
                 "entity_count": int(details["count"]),
@@ -218,8 +227,9 @@ class CognitiveMemory:
             ),
         ]
 
-        # Keep learned association signals aligned with the encoder's nearest-entity
-        # slots. Each pair is (estimated harm probability, confidence).
+        # Keep learned semantic and episodic signals aligned with the encoder's
+        # nearest-entity slots. Each quadruple is (harm probability, confidence,
+        # recalled episode salience, recalled episode frequency).
         nearby = observation.get("nearby_entities")
         if not isinstance(nearby, list):
             nearby = []
@@ -236,15 +246,15 @@ class CognitiveMemory:
             ):
                 entity_features.extend([0.0] * MEMORY_ENTITY_FEATURES_PER_TARGET)
                 continue
-            stats = self._association(entity_type_id)
-            exposures = stats["observations"]
-            harm_probability = (
-                stats["harm_count"] + PRIOR_ALPHA
-            ) / (exposures + PRIOR_ALPHA + PRIOR_BETA)
-            confidence = exposures / (exposures + CONFIDENCE_SCALE)
+            learned = entity_memory_by_id.get(entity_type_id)
+            if learned is None:
+                entity_features.extend([0.0] * MEMORY_ENTITY_FEATURES_PER_TARGET)
+                continue
             entity_features.extend([
-                _unit(harm_probability),
-                _unit(confidence),
+                learned["harm_probability"],
+                learned["confidence"],
+                learned["episode_salience"],
+                learned["episode_frequency"],
             ])
         while len(entity_features) < (
             MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET
