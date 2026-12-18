@@ -8,6 +8,17 @@ BASE_OBSERVATION_SIZE = 12
 NEARBY_ENTITY_COUNT = 8
 ENTITY_FEATURES_PER_TARGET = 6
 CURIOSITY_FEATURE_COUNT = 5
+MEMORY_FEATURE_COUNT = 8
+MEMORY_FEATURE_NAMES = (
+    "max_salience",
+    "max_harm_probability",
+    "mean_harm_probability",
+    "max_confidence",
+    "unknown_entity_fraction",
+    "mean_damage_ratio",
+    "recent_harm_rate",
+    "working_memory_recurrence",
+)
 HOSTILE_FEATURE_COUNT = 6
 PLAYER_INVENTORY_SLOT_COUNT = 46
 INTERACTABLE_COUNT = 8
@@ -25,8 +36,9 @@ OBSERVATION_SIZE = (
     + WINDOW_META_FEATURES
     + HOSTILE_FEATURE_COUNT
     + CURIOSITY_FEATURE_COUNT
+    + MEMORY_FEATURE_COUNT
 )
-OBSERVATION_SCHEMA_VERSION = 5
+OBSERVATION_SCHEMA_VERSION = 6
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -244,6 +256,16 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         _clamp(len(new_entities) / 8.0, 0.0, 1.0) if isinstance(new_entities, list) else 0.0,
         _clamp(len(new_items) / 8.0, 0.0, 1.0) if isinstance(new_items, list) else 0.0,
     ])
+
+    memory_context = observation.get("memory_context")
+    if not isinstance(memory_context, dict):
+        memory_context = {}
+    memory_features = memory_context.get("features")
+    if not isinstance(memory_features, list):
+        memory_features = []
+    for index in range(MEMORY_FEATURE_COUNT):
+        value = memory_features[index] if index < len(memory_features) else 0.0
+        features.append(_clamp(_number(value), 0.0, 1.0))
 
     if len(features) != OBSERVATION_SIZE:
         raise RuntimeError(
