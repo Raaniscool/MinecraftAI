@@ -311,18 +311,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    const result = {
-      success: false,
-      action: "craft",
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      hostile_distance: Number(threat.distance)
-    };
-    recordEvent("crafting_paused", result);
-    return result;
-  }
-
+  
   const decision = plannedDecision || (trigger === "neural_policy" ? null : craftingAutonomy.chooseDecision());
   if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
   if (decision.action === "idle") {
@@ -360,13 +349,11 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     worldActionBusy = false;
     if (canResumeNavigation()) {
       try {
-        navigator.start("autonomous_crafting_finished");
+        
         const currentThreat = lastObservation && lastObservation.navigation
           ? lastObservation.navigation.nearest_hostile
           : null;
-        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
-          navigator.suspendForThreat(currentThreat);
-        }
+        
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after crafting:", error.message);
       }
@@ -385,18 +372,7 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    const result = {
-      success: false,
-      action: "idle",
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      hostile_distance: Number(threat.distance)
-    };
-    recordEvent("block_autonomy_paused", result);
-    return result;
-  }
-
+  
   const decision = plannedDecision || (trigger === "neural_policy" ? null : blockAutonomy.chooseDecision());
   if (!decision) return { success: false, action: "idle", reason: "neural_resource_target_required" };
   if (trigger === "neural_policy" && decision.action !== "break") {
@@ -437,13 +413,11 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     worldActionBusy = false;
     if (canResumeNavigation()) {
       try {
-        navigator.start("autonomous_block_action_finished");
+        
         const currentThreat = lastObservation && lastObservation.navigation
           ? lastObservation.navigation.nearest_hostile
           : null;
-        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
-          navigator.suspendForThreat(currentThreat);
-        }
+        
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after autonomous block action:", error.message);
       }
@@ -464,15 +438,7 @@ async function runBlockBreakTrial(trigger = "configured_task") {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    recordEvent("block_task_skipped", {
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      hostile_distance: Number(threat.distance)
-    });
-    return;
-  }
-
+  
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
@@ -500,16 +466,11 @@ async function runBlockBreakTrial(trigger = "configured_task") {
     worldActionBusy = false;
     if (canResumeNavigation()) {
       try {
-        navigator.start("block_task_finished");
+        
         const currentThreat = lastObservation && lastObservation.navigation
           ? lastObservation.navigation.nearest_hostile
           : null;
-        if (
-          currentThreat &&
-          Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE
-        ) {
-          navigator.suspendForThreat(currentThreat);
-        }
+        
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after block interaction:", error.message);
       }
@@ -538,20 +499,7 @@ async function runInteractionAction(action, policy, observationSequence) {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    const rejected = {
-      success: false,
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      hostile_distance: Number(threat.distance)
-    };
-    recordEvent("interaction_action_rejected", {
-      action_name: action.name,
-      ...rejected
-    });
-    return rejected;
-  }
-
+  
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
@@ -609,13 +557,11 @@ async function runInteractionAction(action, policy, observationSequence) {
     );
     if (canResumeNavigation(windowOpen)) {
       try {
-        navigator.start("neural_interaction_finished");
+        
         const currentThreat = lastObservation && lastObservation.navigation
           ? lastObservation.navigation.nearest_hostile
           : null;
-        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
-          navigator.suspendForThreat(currentThreat);
-        }
+        
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after interaction:", error.message);
       }
@@ -691,13 +637,11 @@ async function runHostileDefenseAction(observationSequence, entityIndex) {
     worldActionBusy = false;
     if (canResumeNavigation()) {
       try {
-        navigator.start("neural_hostile_defense_finished");
+        
         const currentThreat = lastObservation && lastObservation.navigation
           ? lastObservation.navigation.nearest_hostile
           : null;
-        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
-          navigator.suspendForThreat(currentThreat);
-        }
+        
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after hostile defense:", error.message);
       }
@@ -721,16 +665,7 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     return result;
   }
   const threat = lastObservation.navigation && lastObservation.navigation.nearest_hostile;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    const result = { success: false, reason: "hostile_nearby" };
-    recordEvent("entity_interaction_rejected", {
-      entity_index: entityIndex,
-      entity_name: target.name,
-      ...result
-    });
-    return result;
-  }
-
+  
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
@@ -763,7 +698,7 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     const windowOpen = Boolean(interactionState && interactionState.window && interactionState.window.is_open);
     if (canResumeNavigation(windowOpen)) {
       try {
-        navigator.start("neural_entity_interaction_finished");
+        
       } catch (error) {
         console.warn("[MINEBRAIN PLANNER] Could not resume after entity interaction:", error.message);
       }
@@ -781,10 +716,7 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    return { success: false, reason: "hostile_nearby" };
-  }
-
+  
   const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
   const availableFoods = (Array.isArray(items) ? items : [])
     .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
@@ -854,7 +786,7 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
     }
     worldActionBusy = false;
     if (canResumeNavigation()) {
-      try { navigator.start("neural_eat_food_finished"); } catch {}
+      try {  } catch {}
     }
   }
 }
@@ -1298,6 +1230,10 @@ function getObservation() {
 }
 
 function observe() {
+  if (curiosity && Date.now() - lastCuriosityObservationAt >= CURIOSITY_INTERVAL_MS) {
+    lastCuriosityObservationAt = Date.now();
+    runCuriosityObservation("sensor_cycle");
+  }
   // Continue sensing while a bounded action runs so threats can interrupt digging.
   // Only policy requests are suppressed until the action outcome is recorded.
   const observation = getObservation();
@@ -1335,28 +1271,6 @@ function observe() {
   }
 
   if (navigator) {
-    const threat = observation.navigation.nearest_hostile;
-    const shouldYieldNavigation = Boolean(
-      threat && (
-        shouldEvadeThreat(observation, threat) ||
-        (combatEngagement && combatEngagement.phase === "engaging")
-      )
-    );
-    if (shouldYieldNavigation) {
-      if (worldActionBusy && blockAutonomy && blockAutonomy.isDigging()) {
-        blockAutonomy.cancelCurrentDig("hostile_nearby");
-      } else if (worldActionBusy && blockInteraction && blockInteraction.isBusy()) {
-        blockInteraction.cancelCurrentDig("hostile_nearby");
-      } else if (!worldActionBusy) {
-        navigator.suspendForThreat(threat);
-      }
-    } else if (navigator.isSuspended() && !worldActionBusy) {
-      if (actionTimer) clearTimeout(actionTimer);
-      actionTimer = null;
-      clearControls();
-      navigator.resumeAfterThreat();
-    }
-
     if (typeof navigator.checkProgress === "function") {
       const progress = navigator.checkProgress(Date.now());
       if (progress && progress.exhausted) {
@@ -1519,15 +1433,7 @@ async function runManualFoodSearchStep() {
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
     : null;
-  if (shouldEvadeThreat(lastObservation, threat)) {
-    recordEvent("food_search_paused", {
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      distance: threat.distance
-    });
-    return;
-  }
-
+  
   const source = findNearestRipeBerryBush();
   if (!source) {
     command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
