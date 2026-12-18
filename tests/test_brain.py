@@ -45,7 +45,10 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(plain[-MEMORY_FEATURE_COUNT:], [0.0] * MEMORY_FEATURE_COUNT)
 
         enriched = dict(SAMPLE_OBSERVATION)
-        expected = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+        expected = [
+            0.1, 0.2, 0.3, 0.4, 0.5,
+            0.6, 0.7, 0.8, 0.15, 0.25,
+        ]
         entity_expected = [0.9, 0.6] * 8
         enriched["memory_context"] = {
             "features": expected,
