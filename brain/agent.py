@@ -12,6 +12,7 @@ from torch.distributions import Categorical
 
 from .actions import ACTION_NAMES, ACTION_PARAMETER_HEADS, build_action_masks
 from .encoder import (
+    CANDIDATE_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
@@ -20,12 +21,14 @@ from .encoder import (
 from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 6
-LEGACY_MODEL_VERSION = 5
-LEGACY_OBSERVATION_SCHEMA_VERSION = 5
+MODEL_VERSION = 7
+LEGACY_V5_MODEL_VERSION = 5
+LEGACY_V6_MODEL_VERSION = 6
+LEGACY_V5_OBSERVATION_SCHEMA_VERSION = 5
+LEGACY_V6_OBSERVATION_SCHEMA_VERSION = 6
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v6.pt"
-DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v6.pt"
+DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v7.pt"
+DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v7.pt"
 
 
 def _masked_distribution(
@@ -101,29 +104,39 @@ class BrainAgent:
         if not isinstance(checkpoint.get("model_state_dict"), dict):
             raise RuntimeError(f"{label} is missing model weights.")
 
-        # Automatic migration is limited to the known v5 -> v6 observation change.
-        # New memory inputs are zeroed so old policy behavior is preserved initially.
-        legacy_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT
-        if (
-            checkpoint.get("model_version") == LEGACY_MODEL_VERSION
-            and checkpoint.get("observation_size") == legacy_size
-            and checkpoint.get("observation_schema_version")
-                == LEGACY_OBSERVATION_SCHEMA_VERSION
-        ):
+        # Migrate v5/v6 observation layouts into v7. Candidate features are
+        # inserted before the memory tail, so v6 memory weights move to the new tail.
+        old_base_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
+        legacy_version = checkpoint.get("model_version")
+        legacy_observation_size = checkpoint.get("observation_size")
+        legacy_schema = checkpoint.get("observation_schema_version")
+        is_v5 = (
+            legacy_version == LEGACY_V5_MODEL_VERSION
+            and legacy_observation_size == old_base_size
+            and legacy_schema == LEGACY_V5_OBSERVATION_SCHEMA_VERSION
+        )
+        is_v6 = (
+            legacy_version == LEGACY_V6_MODEL_VERSION
+            and legacy_observation_size == old_base_size + MEMORY_FEATURE_COUNT
+            and legacy_schema == LEGACY_V6_OBSERVATION_SCHEMA_VERSION
+        )
+        if is_v5 or is_v6:
             state = dict(checkpoint["model_state_dict"])
             first_layer = state.get("trunk.0.weight")
             if (
                 not isinstance(first_layer, torch.Tensor)
                 or first_layer.ndim != 2
-                or first_layer.shape[1] != legacy_size
+                or first_layer.shape[1] != legacy_observation_size
             ):
-                raise RuntimeError(f"{label} has incompatible v5 input weights.")
+                raise RuntimeError(f"{label} has incompatible legacy input weights.")
             widened = torch.zeros(
                 (first_layer.shape[0], OBSERVATION_SIZE),
                 dtype=first_layer.dtype,
                 device=first_layer.device,
             )
-            widened[:, :legacy_size] = first_layer
+            widened[:, :old_base_size] = first_layer[:, :old_base_size]
+            if is_v6:
+                widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_base_size:]
             state["trunk.0.weight"] = widened
 
             migrated = dict(checkpoint)
@@ -131,10 +144,8 @@ class BrainAgent:
             migrated["observation_size"] = OBSERVATION_SIZE
             migrated["observation_schema_version"] = OBSERVATION_SCHEMA_VERSION
             migrated["model_state_dict"] = state
-            # Old optimizer moments have the old first-layer shape; preserve weights,
-            # but start a fresh optimizer for the expanded network.
             migrated.pop("training_state", None)
-            migrated["_migrated_memory_schema"] = True
+            migrated["_migrated_candidate_schema"] = True
             return migrated
 
         if checkpoint.get("model_version") != MODEL_VERSION:
@@ -159,28 +170,30 @@ class BrainAgent:
         }
 
     def _load_or_create_baseline(self) -> str:
-        legacy_path = self.checkpoint_path.with_name(
-            self.checkpoint_path.name.replace("_v6.pt", "_v5.pt")
+        legacy_v6_path = self.checkpoint_path.with_name(
+            self.checkpoint_path.name.replace("_v7.pt", "_v6.pt")
         )
-        source_path = (
-            self.checkpoint_path
-            if self.checkpoint_path.exists()
-            else legacy_path
-            if legacy_path != self.checkpoint_path and legacy_path.exists()
-            else None
+        legacy_v5_path = self.checkpoint_path.with_name(
+            self.checkpoint_path.name.replace("_v7.pt", "_v5.pt")
         )
+        source_path = next((
+            candidate for candidate in (
+                self.checkpoint_path, legacy_v6_path, legacy_v5_path
+            )
+            if candidate.exists()
+        ), None)
         if source_path is not None:
             checkpoint = torch.load(
                 source_path, map_location="cpu", weights_only=True
             )
             checkpoint = self._validate_checkpoint(checkpoint, "Baseline checkpoint")
-            migrated = bool(checkpoint.get("_migrated_memory_schema"))
+            migrated = bool(checkpoint.get("_migrated_candidate_schema"))
             self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
             if migrated:
                 self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
                 logging.info(
-                    "Imported v5 baseline weights into v6; new memory inputs start at zero."
+                    "Imported legacy baseline weights into v7; new candidate inputs start at zero."
                 )
                 return "migrated_v5_baseline"
             return "loaded_untrained_baseline"
