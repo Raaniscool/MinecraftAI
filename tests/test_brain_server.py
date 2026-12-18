@@ -304,35 +304,49 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertEqual(len(agent.trainer.rollout), 1)
                         self.assertFalse(agent.trainer.rollout[0]["trajectory_end"])
 
-                        # Exact decision sequence: both rejected action types are excluded.
-                        action_rejection = send_message(
+                        control_override = send_message(
                             5,
                             "event",
                             {
-                                "event_type": "action_rejected",
-                                "action_name": "eat_food",
+                                "event_type": "control_override",
+                                "controller": "goal_pathfinder",
+                                "policy_action": "forward",
                                 "observation_sequence": 4,
-                                "reason": "world_action_busy",
+                                "reason": "goal_navigation",
                             },
                         )
-                        self.assertTrue(action_rejection["ok"])
+                        self.assertTrue(control_override["ok"])
                         self.assertTrue(send_message(6, "observation", observation)["ok"])
                         self.assertEqual(len(agent.trainer.rollout), 1)
                         self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
 
-                        movement_rejection = send_message(
+                        action_rejection = send_message(
                             7,
+                            "event",
+                            {
+                                "event_type": "action_rejected",
+                                "action_name": "eat_food",
+                                "observation_sequence": 6,
+                                "reason": "world_action_busy",
+                            },
+                        )
+                        self.assertTrue(action_rejection["ok"])
+                        self.assertTrue(send_message(8, "observation", observation)["ok"])
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+
+                        movement_rejection = send_message(
+                            9,
                             "event",
                             {
                                 "event_type": "movement_action_rejected",
                                 "policy_action": "strafe_left",
-                                "observation_sequence": 6,
+                                "observation_sequence": 8,
                                 "reason": "movement_control_not_granted",
                             },
                         )
                         self.assertTrue(movement_rejection["ok"])
                         self.assertTrue(
-                            send_message(8, "event", {"event_type": "run_ended"})["ok"]
+                            send_message(10, "event", {"event_type": "run_ended"})["ok"]
                         )
                         self.assertEqual(len(agent.trainer.rollout), 1)
             finally:
@@ -346,7 +360,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 transition_count = connection.execute(
                     "SELECT COUNT(*) FROM transitions"
                 ).fetchone()[0]
-                self.assertEqual(transition_count, 3)
+                self.assertEqual(transition_count, 4)
             finally:
                 connection.close()
 
