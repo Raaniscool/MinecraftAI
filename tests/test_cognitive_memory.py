@@ -5,7 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory.cognitive import CognitiveMemory, MEMORY_FEATURE_COUNT
+from memory.cognitive import (
+    CognitiveMemory,
+    MEMORY_ENTITY_TARGET_COUNT,
+    MEMORY_FEATURE_COUNT,
+    MEMORY_SUMMARY_FEATURE_COUNT,
+)
 from memory.store import open_database, record_message
 
 
@@ -82,8 +87,17 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(result["entity_types_updated"], 1)
 
         context = self.memory.observe(current, sequence=2)
-        self.assertEqual(len(context["features"]), MEMORY_FEATURE_COUNT)
+        self.assertEqual(len(context["features"]), MEMORY_SUMMARY_FEATURE_COUNT)
         self.assertGreater(context["features"][1], 0.5)
+        self.assertEqual(
+            len(context["entity_features"]),
+            MEMORY_FEATURE_COUNT - MEMORY_SUMMARY_FEATURE_COUNT,
+        )
+        self.assertEqual(
+            context["entity_features"][:2],
+            context["entity_features"][0:2],
+        )
+        self.assertGreater(context["entity_features"][1], 0.0)
         self.assertEqual(context["salient_entities"][0]["entity_type_id"], 731)
 
     def test_repeated_safe_exposure_reduces_learned_harm_estimate(self) -> None:
