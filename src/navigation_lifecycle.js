@@ -20,4 +20,8 @@ function canResumeNavigationAfterAction({
   );
 }
 
-module.exports = { canResumeNavigationAfterAction };
+function isBotAlive(health) {
+  return !(Number.isFinite(health) && health <= 0);
+}
+
+module.exports = { canResumeNavigationAfterAction, isBotAlive };

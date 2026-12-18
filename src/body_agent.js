@@ -33,7 +33,7 @@ const {
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
-const { canResumeNavigationAfterAction } = require("./navigation_lifecycle");
+const { canResumeNavigationAfterAction, isBotAlive } = require("./navigation_lifecycle");
 const {
   NAVIGATION_AVOID_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
@@ -1145,12 +1145,16 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
 }
 
 function applyAction(action, policy, observationSequence) {
-  if (
-    !bot ||
-    !bot.entity ||
-    shuttingDown ||
-    (Number.isFinite(bot.health) && bot.health <= 0)
-  ) return;
+  if (!bot || !bot.entity || shuttingDown) return;
+
+  if (!isBotAlive(bot.health)) {
+    recordEvent("control_override", {
+      controller: "death",
+      policy_action: action && typeof action.name === "string" ? action.name : null,
+      reason: "agent_dead"
+    });
+    return;
+  }
 
   if (!action || typeof action.name !== "string") {
     console.warn("[BODY] Rejected malformed action from Python.");
@@ -1358,7 +1362,7 @@ function applyAction(action, policy, observationSequence) {
 }
 
 function getObservation() {
-  if (!bot || !bot.entity || !bot.entity.position) return null;
+  if (!bot || !bot.entity || !bot.entity.position || !isBotAlive(bot.health)) return null;
 
   const position = bot.entity.position;
   const blockBelow = bot.blockAt(position.offset(0, -1, 0));

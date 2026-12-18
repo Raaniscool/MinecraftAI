@@ -239,7 +239,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
             self.assertTrue(Path(root / "trained.pt").exists())
 
 
-    def test_goal_navigation_control_override_excludes_policy_action_from_ppo(self) -> None:
+    def test_rejected_policy_actions_are_excluded_from_ppo(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             database_path = root / "memory.sqlite3"
@@ -261,7 +261,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             message = {
                                 "protocol_version": 1,
                                 "agent_id": "test-agent",
-                                "run_id": "goal-navigation-test-run",
+                                "run_id": "rejected-actions-test-run",
                                 "sequence": sequence,
                                 "sent_at_ms": 1_798_000_000_000 + sequence * 1000,
                                 "message_type": message_type,
@@ -286,24 +286,48 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             send_message(1, "event", {"event_type": "run_started"})["ok"]
                         )
                         self.assertTrue(send_message(2, "observation", observation)["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
 
-                        override = send_message(
+                        movement_rejection = send_message(
                             3,
                             "event",
                             {
-                                "event_type": "control_override",
-                                "controller": "goal_pathfinder",
+                                "event_type": "movement_action_rejected",
                                 "policy_action": "forward",
-                                "reason": "goal_navigation",
+                                "reason": "movement_control_not_granted",
                             },
                         )
-                        self.assertTrue(override["ok"])
+                        self.assertTrue(movement_rejection["ok"])
+                        self.assertTrue(send_message(4, "observation", observation)["ok"])
+                        self.assertEqual(len(agent.trainer.rollout), 0)
+
+                        action_rejection = send_message(
+                            5,
+                            "event",
+                            {
+                                "event_type": "action_rejected",
+                                "action_name": "eat_food",
+                                "reason": "world_action_busy",
+                            },
+                        )
+                        self.assertTrue(action_rejection["ok"])
+                        self.assertTrue(send_message(6, "observation", observation)["ok"])
                         self.assertEqual(len(agent.trainer.rollout), 0)
 
                         self.assertTrue(
-                            send_message(4, "event", {"event_type": "run_ended"})["ok"]
+                            send_message(
+                                7,
+                                "event",
+                                {
+                                    "event_type": "movement_action_rejected",
+                                    "policy_action": "strafe_left",
+                                    "reason": "movement_control_not_granted",
+                                },
+                            )["ok"]
                         )
+                        self.assertTrue(
+                            send_message(8, "event", {"event_type": "run_ended"})["ok"]
+                        )
+                        self.assertEqual(len(agent.trainer.rollout), 0)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -315,12 +339,13 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 transition_count = connection.execute(
                     "SELECT COUNT(*) FROM transitions"
                 ).fetchone()[0]
-                self.assertEqual(transition_count, 1)
+                self.assertEqual(transition_count, 3)
             finally:
                 connection.close()
 
             self.assertEqual(agent.trainer.update_count, 0)
             self.assertEqual(agent.trainer.total_timesteps, 0)
+
 
 
 if __name__ == "__main__":

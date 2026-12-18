@@ -3,8 +3,17 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
-  canResumeNavigationAfterAction
+  canResumeNavigationAfterAction,
+  isBotAlive
 } = require("../src/navigation_lifecycle");
+
+test("dead health values are never treated as an alive player", () => {
+  assert.equal(isBotAlive(20), true);
+  assert.equal(isBotAlive(0), false);
+  assert.equal(isBotAlive(-1), false);
+  assert.equal(isBotAlive(NaN), true);
+  assert.equal(isBotAlive(undefined), true);
+});
 
 test("navigation resumes only for a ready, living, unpaused bot", () => {
   assert.equal(canResumeNavigationAfterAction({

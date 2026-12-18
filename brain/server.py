@@ -234,18 +234,25 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     ),
                 )
 
-            if event_name in ("safety_override", "control_override") and pending is not None:
+            non_executed_action_events = {
+                "safety_override",
+                "control_override",
+                "action_rejected",
+                "movement_action_rejected",
+            }
+            if event_name in non_executed_action_events and pending is not None:
                 pending["policy_trainable"] = False
                 boundary_marked = self.server.agent.mark_rollout_boundary()
-                override_label = (
-                    "Safety override"
-                    if event_name == "safety_override"
-                    else "Goal-navigation control override"
-                )
+                exclusion_label = {
+                    "safety_override": "Safety override",
+                    "control_override": "Control override",
+                    "action_rejected": "Rejected policy action",
+                    "movement_action_rejected": "Rejected movement action",
+                }[event_name]
                 logging.info(
-                    "%s detected; excluded overridden policy action %s from PPO. "
+                    "%s detected; excluded unexecuted policy action %s from PPO. "
                     "Earlier valid rollout samples were preserved%s.",
-                    override_label,
+                    exclusion_label,
                     pending["action_name"],
                     " and a GAE boundary was recorded" if boundary_marked else "",
                 )
