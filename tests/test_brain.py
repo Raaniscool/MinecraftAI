@@ -79,7 +79,10 @@ class BrainTests(unittest.TestCase):
             decision = agent.choose_action(SAMPLE_OBSERVATION)
             self.assertIn(decision["action_name"], ACTION_NAMES)
             self.assertIn(decision["action_index"], range(len(ACTION_NAMES)))
-            self.assertEqual(decision["duration_ticks"], 8)
+            self.assertEqual(
+                decision["duration_ticks"],
+                8 if decision["action_index"] < 9 else 1,
+            )
             self.assertTrue(math.isfinite(decision["log_probability"]))
             self.assertTrue(math.isfinite(decision["value_estimate"]))
             self.assertAlmostEqual(sum(decision["probabilities"]), 1.0, places=5)
