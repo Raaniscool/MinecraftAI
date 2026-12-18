@@ -11,6 +11,7 @@ import torch
 from brain.agent import BrainAgent
 from brain.encoder import (
     MEMORY_FEATURE_COUNT,
+    MEMORY_SUMMARY_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
     encode_observation,
@@ -45,9 +46,17 @@ class BrainTests(unittest.TestCase):
 
         enriched = dict(SAMPLE_OBSERVATION)
         expected = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
-        enriched["memory_context"] = {"features": expected}
+        entity_expected = [0.9, 0.6] * 8
+        enriched["memory_context"] = {
+            "features": expected,
+            "entity_features": entity_expected,
+        }
         encoded = encode_observation(enriched)
-        self.assertEqual(encoded[-MEMORY_FEATURE_COUNT:], expected)
+        self.assertEqual(
+            encoded[-MEMORY_FEATURE_COUNT:],
+            expected + entity_expected,
+        )
+        self.assertEqual(MEMORY_SUMMARY_FEATURE_COUNT, len(expected))
 
     def test_model_output_shapes(self) -> None:
         model = ActorCritic()
