@@ -521,7 +521,15 @@ function startBlockAutonomyLoop(trigger = "spawn") {
 }
 
 async function runBlockBreakTrial(trigger = "configured_task") {
-  if (!bot || !bot.entity || !blockInteraction || worldActionBusy || shuttingDown) return;
+  if (
+    !bot ||
+    !bot.entity ||
+    !blockInteraction ||
+    worldActionBusy ||
+    userPaused ||
+    shuttingDown ||
+    !isBotAlive(bot.health)
+  ) return;
 
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
@@ -1999,6 +2007,9 @@ function handleUserInstruction(input) {
     if (blockAutonomy && blockAutonomy.isDigging()) {
       blockAutonomy.cancelCurrentDig("user_pause");
     }
+    if (blockInteraction && blockInteraction.isBusy()) {
+      blockInteraction.cancelCurrentDig("user_pause");
+    }
     clearControls();
     recordEvent("user_command_paused");
     console.log("[MINEBRAIN COMMAND] Paused. Type resume to continue.");
@@ -2296,6 +2307,9 @@ function startBody() {
     survivalTimer = null;
     if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
+    if (blockInteraction && blockInteraction.isBusy()) {
+      blockInteraction.cancelCurrentDig("death");
+    }
     if (blockTaskTimer) clearTimeout(blockTaskTimer);
     blockTaskTimer = null;
     if (actionTimer) clearTimeout(actionTimer);
@@ -2353,6 +2367,9 @@ function startBody() {
     commandTimer = null;
     if (commandInterface) commandInterface.close();
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("adapter_disconnected");
+    if (blockInteraction && blockInteraction.isBusy()) {
+      blockInteraction.cancelCurrentDig("adapter_disconnected");
+    }
     if (blockTaskTimer) clearTimeout(blockTaskTimer);
     blockTaskTimer = null;
     if (observationTimer) clearInterval(observationTimer);
@@ -2382,6 +2399,9 @@ process.once("SIGINT", () => {
   commandTimer = null;
   if (commandInterface) commandInterface.close();
   if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("shutdown");
+  if (blockInteraction && blockInteraction.isBusy()) {
+    blockInteraction.cancelCurrentDig("shutdown");
+  }
   if (blockTaskTimer) clearTimeout(blockTaskTimer);
   blockTaskTimer = null;
   if (observationTimer) clearInterval(observationTimer);
