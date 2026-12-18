@@ -43,7 +43,7 @@ The cognitive memory module retrieves associations only for entity types in the 
 9. Highest salience among recalled episodes linked to currently visible entities.
 10. Mean recurrence of entity-linked episodic memories for the visible entity types.
 
-It also appends two features for each of the nearest eight visible entities: that entity type's learned harmful-outcome probability and confidence. These are aligned with the same nearest-entity slots used by the ordinary observation encoder. This lets the neural policy distinguish the learned history of one visible entity type from another instead of receiving only a blended risk score.
+It also appends four features for each of the nearest eight visible entities: that entity type's learned harmful-outcome probability, confidence, highest recalled-episode salience, and recalled-episode frequency. These are aligned with the same nearest-entity slots used by the ordinary observation encoder. This lets the neural policy distinguish the learned history of one visible entity type from another instead of receiving only a blended risk score.
 
 The policy can also receive episode counts, salience, and surprise for each visible entity in the compact memory context. It can learn whether these signals matter and how they interact with health, hunger, equipment, movement, and the rest of its observation. The memory layer does not select fight, flee, eat, or explore.
 
@@ -61,7 +61,7 @@ This gives MINEBRAIN a compact long-term summary while preserving original evide
 
 ## Checkpoint compatibility
 
-The expanded memory input creates observation schema 6 and model version 6. Existing v5 model weights are migrated automatically: old input weights are copied unchanged and all 26 new input columns are initialized to zero. This preserves the old policy's initial behavior while allowing PPO to learn how to use memory. Old optimizer moments are not reused because their first-layer tensor shape is incompatible. Original v5 checkpoint files are left untouched.
+The expanded memory input creates observation schema 6 and model version 6. Existing v5 model weights are migrated automatically: old input weights are copied unchanged and all 42 new input columns are initialized to zero. This preserves the old policy's initial behavior while allowing PPO to learn how to use memory. Old optimizer moments are not reused because their first-layer tensor shape is incompatible. Original v5 checkpoint files are left untouched.
 
 ## Agency boundary: survival fallback
 
