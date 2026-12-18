@@ -222,11 +222,7 @@ function createCraftingAutonomy(bot, options = {}) {
 
     const entries = Object.values(bot.registry.itemsByName)
       .filter(item => item && Number.isInteger(item.id) && isSafeCraftOutput(item.name))
-      .sort((a, b) => {
-        const aPriority = BASIC_PRIORITY.has(a.name) ? BASIC_PRIORITY.get(a.name) : 100;
-        const bPriority = BASIC_PRIORITY.has(b.name) ? BASIC_PRIORITY.get(b.name) : 100;
-        return aPriority - bPriority || String(a.name).localeCompare(String(b.name));
-      })
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)))
       .slice(0, MAX_RECIPE_TARGETS_TO_CHECK);
 
     const candidates = [];
@@ -260,6 +256,39 @@ function createCraftingAutonomy(bot, options = {}) {
     }
 
     return candidates;
+  }
+
+  function candidates() {
+    const table = nearestCraftingTable();
+    return recipeCandidates(table).slice(0, 8).map(candidate => ({
+      output: candidate.output,
+      output_id: candidate.output_id,
+      current_count: candidate.current_count,
+      already_known: candidate.already_known,
+      requires_table: Boolean(candidate.recipe && candidate.recipe.requiresTable),
+      ingredient_count: Array.isArray(candidate.recipe && candidate.recipe.ingredients)
+        ? candidate.recipe.ingredients.length
+        : 0,
+      craftable: true
+    }));
+  }
+
+  function decisionForCandidate(candidate) {
+    if (!candidate || typeof candidate.output !== "string") {
+      return { action: "idle", reason: "invalid_policy_recipe_target" };
+    }
+    const table = nearestCraftingTable();
+    const selected = recipeCandidates(table).find(entry =>
+      entry.output === candidate.output &&
+      entry.output_id === candidate.output_id
+    );
+    if (!selected) return { action: "idle", reason: "policy_recipe_no_longer_available" };
+    return {
+      action: "craft",
+      reason: "policy_selected_recipe",
+      ...selected,
+      table
+    };
   }
 
   function chooseDecision() {
@@ -356,12 +385,13 @@ function createCraftingAutonomy(bot, options = {}) {
 
   function availability() {
     if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
-    const decision = chooseDecision();
+    const visibleCandidates = candidates();
     availabilityCache = {
-      available: decision.action !== "idle",
-      action: decision.action,
-      output: decision.output || null,
-      reason: decision.reason || null
+      available: visibleCandidates.length > 0,
+      candidate_count: visibleCandidates.length,
+      action: visibleCandidates.length > 0 ? "craft" : "idle",
+      output: null,
+      reason: visibleCandidates.length > 0 ? "craftable_recipe_candidates_visible" : "no_craftable_recipe_candidates"
     };
     availabilityCachedAt = Date.now();
     return { ...availabilityCache };
@@ -369,7 +399,8 @@ function createCraftingAutonomy(bot, options = {}) {
 
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) return { success: false, action: "idle", reason: "crafting_busy" };
-    const decision = plannedDecision || chooseDecision();
+    const decision = plannedDecision || (trigger === "neural_policy" ? null : chooseDecision());
+    if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
     recordEvent("crafting_decision", {
       trigger,
       action: decision.action,
@@ -475,6 +506,8 @@ function createCraftingAutonomy(bot, options = {}) {
 
   return {
     chooseDecision,
+    candidates,
+    decisionForCandidate,
     chooseDecisionForInputItem,
     availability,
     runCycle,
