@@ -10,6 +10,7 @@ import torch
 
 from brain.agent import BrainAgent
 from brain.encoder import (
+    MEMORY_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
     encode_observation,
@@ -33,10 +34,20 @@ class BrainTests(unittest.TestCase):
     def test_encoder_returns_fixed_finite_vector(self) -> None:
         encoded = encode_observation(SAMPLE_OBSERVATION)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 5)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 6)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
         self.assertNotEqual(encoded[4], 0.0)
         self.assertNotEqual(encoded[5], 0.0)
+
+    def test_memory_features_are_appended_and_default_to_zero(self) -> None:
+        plain = encode_observation(SAMPLE_OBSERVATION)
+        self.assertEqual(plain[-MEMORY_FEATURE_COUNT:], [0.0] * MEMORY_FEATURE_COUNT)
+
+        enriched = dict(SAMPLE_OBSERVATION)
+        expected = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+        enriched["memory_context"] = {"features": expected}
+        encoded = encode_observation(enriched)
+        self.assertEqual(encoded[-MEMORY_FEATURE_COUNT:], expected)
 
     def test_model_output_shapes(self) -> None:
         model = ActorCritic()
@@ -138,6 +149,40 @@ class BrainTests(unittest.TestCase):
             self.assertEqual(resumed.checkpoint_status, "loaded_trained")
             self.assertEqual(resumed.trainer.update_count, 1)
 
+
+    def test_v5_checkpoint_migrates_without_changing_old_input_weights(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT
+            old_model = ActorCritic(observation_size=old_size)
+            old_path = root / "minebrain_actor_critic_v5.pt"
+            new_path = root / "minebrain_actor_critic_v6.pt"
+            old_weight = old_model.trunk[0].weight.detach().clone()
+            torch.save(
+                {
+                    "model_version": 5,
+                    "observation_size": old_size,
+                    "observation_schema_version": 5,
+                    "action_names": ACTION_NAMES,
+                    "trained": False,
+                    "model_state_dict": old_model.state_dict(),
+                },
+                old_path,
+            )
+
+            migrated = BrainAgent(
+                seed=17,
+                checkpoint_path=new_path,
+                trained_checkpoint_path=root / "minebrain_ppo_v6.pt",
+            )
+            self.assertEqual(migrated.checkpoint_status, "migrated_v5_baseline")
+            self.assertTrue(new_path.exists())
+            new_weight = migrated.model.trunk[0].weight.detach()
+            self.assertTrue(torch.equal(new_weight[:, :old_size], old_weight))
+            self.assertTrue(torch.equal(
+                new_weight[:, old_size:],
+                torch.zeros_like(new_weight[:, old_size:]),
+            ))
 
     def test_trained_checkpoint_can_be_loaded_frozen_for_evaluation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
