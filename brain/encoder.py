@@ -34,6 +34,17 @@ WINDOW_SLOT_COUNT = 90
 ITEM_FEATURES_PER_SLOT = 3
 INTERACTABLE_FEATURES_PER_TARGET = 5
 WINDOW_META_FEATURES = 5
+RESOURCE_TARGET_COUNT = 8
+RESOURCE_FEATURES_PER_TARGET = 7
+RECIPE_TARGET_COUNT = 8
+RECIPE_FEATURES_PER_TARGET = 6
+QUESTION_TARGET_COUNT = 8
+QUESTION_FEATURES_PER_TARGET = 5
+CANDIDATE_FEATURE_COUNT = (
+    RESOURCE_TARGET_COUNT * RESOURCE_FEATURES_PER_TARGET
+    + RECIPE_TARGET_COUNT * RECIPE_FEATURES_PER_TARGET
+    + QUESTION_TARGET_COUNT * QUESTION_FEATURES_PER_TARGET
+)
 
 OBSERVATION_SIZE = (
     BASE_OBSERVATION_SIZE
@@ -44,9 +55,10 @@ OBSERVATION_SIZE = (
     + WINDOW_META_FEATURES
     + HOSTILE_FEATURE_COUNT
     + CURIOSITY_FEATURE_COUNT
+    + CANDIDATE_FEATURE_COUNT
     + MEMORY_FEATURE_COUNT
 )
-OBSERVATION_SCHEMA_VERSION = 6
+OBSERVATION_SCHEMA_VERSION = 7
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -264,6 +276,69 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         _clamp(len(new_entities) / 8.0, 0.0, 1.0) if isinstance(new_entities, list) else 0.0,
         _clamp(len(new_items) / 8.0, 0.0, 1.0) if isinstance(new_items, list) else 0.0,
     ])
+
+    block_autonomy = observation.get("block_autonomy")
+    if not isinstance(block_autonomy, dict):
+        block_autonomy = {}
+    resource_candidates = block_autonomy.get("candidates")
+    if not isinstance(resource_candidates, list):
+        resource_candidates = []
+    category_codes = {"wood_raw": 0.25, "stone_raw": 0.5, "terrain": 0.75}
+    for index in range(RESOURCE_TARGET_COUNT):
+        candidate = resource_candidates[index] if index < len(resource_candidates) else None
+        if not isinstance(candidate, dict):
+            features.extend([0.0] * RESOURCE_FEATURES_PER_TARGET)
+            continue
+        target_position = candidate.get("position")
+        if not isinstance(target_position, dict):
+            target_position = {}
+        features.extend([
+            _clamp(_number(candidate.get("block_type")) / 4096.0, 0.0, 1.0),
+            category_codes.get(str(candidate.get("category")), 0.0),
+            _clamp((_number(target_position.get("x")) - _number(position.get("x"))) / 12.0, -1.0, 1.0),
+            _clamp((_number(target_position.get("y")) - _number(position.get("y"))) / 12.0, -1.0, 1.0),
+            _clamp((_number(target_position.get("z")) - _number(position.get("z"))) / 12.0, -1.0, 1.0),
+            _clamp(_number(candidate.get("distance"), 12.0) / 12.0, 0.0, 1.0),
+            1.0 if candidate.get("has_compatible_tool") is True else 0.0,
+        ])
+
+    crafting = observation.get("crafting")
+    if not isinstance(crafting, dict):
+        crafting = {}
+    recipe_candidates = crafting.get("candidates")
+    if not isinstance(recipe_candidates, list):
+        recipe_candidates = []
+    for index in range(RECIPE_TARGET_COUNT):
+        candidate = recipe_candidates[index] if index < len(recipe_candidates) else None
+        if not isinstance(candidate, dict):
+            features.extend([0.0] * RECIPE_FEATURES_PER_TARGET)
+            continue
+        features.extend([
+            _clamp(_number(candidate.get("output_id")) / 4096.0, 0.0, 1.0),
+            _clamp(_number(candidate.get("current_count")) / 64.0, 0.0, 1.0),
+            1.0 if candidate.get("already_known") is True else 0.0,
+            1.0 if candidate.get("requires_table") is True else 0.0,
+            _clamp(_number(candidate.get("ingredient_count")) / 16.0, 0.0, 1.0),
+            1.0 if candidate.get("craftable") is True else 0.0,
+        ])
+
+    questions = curiosity.get("questions")
+    if not isinstance(questions, list):
+        questions = []
+    question_kind_codes = {"block": 0.25, "entity": 0.5, "item": 0.75, "environment_pattern": 1.0}
+    for index in range(QUESTION_TARGET_COUNT):
+        question = questions[index] if index < len(questions) else None
+        if not isinstance(question, dict):
+            features.extend([0.0] * QUESTION_FEATURES_PER_TARGET)
+            continue
+        evidence = question.get("evidence")
+        features.extend([
+            question_kind_codes.get(str(question.get("kind")), 0.0),
+            _clamp(_number(question.get("subject_type_id")) / 2048.0, 0.0, 1.0),
+            _clamp(_number(question.get("attempts")) / 10.0, 0.0, 1.0),
+            _clamp(len(evidence) / 8.0, 0.0, 1.0) if isinstance(evidence, list) else 0.0,
+            1.0 if question.get("status") == "open" else 0.0,
+        ])
 
     memory_context = observation.get("memory_context")
     if not isinstance(memory_context, dict):
