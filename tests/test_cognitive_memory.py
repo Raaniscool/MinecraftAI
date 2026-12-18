@@ -138,7 +138,7 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(context["working_memory_size"], 0)
 
     def test_death_is_preserved_as_a_compact_episode_reference(self) -> None:
-        previous = self.observation(0, health=1.0)
+        previous = self.observation(731, health=1.0)
         self.record_observation(1, previous)
         result = self.memory.learn_transition(
             previous,
@@ -162,6 +162,29 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(episode["reason_code"], "terminal_death")
         self.assertGreaterEqual(episode["salience"], 0.9)
         self.assertTrue(result["episode_stored"])
+
+        linked = self.connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM episode_entity_links
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 731),
+        ).fetchone()[0]
+        self.assertEqual(linked, 1)
+
+        recalled = self.memory.build_context(previous)
+        self.assertEqual(recalled["recalled_episode_count"], 1)
+        self.assertGreaterEqual(recalled["features"][8], 0.9)
+        self.assertGreater(recalled["features"][9], 0.0)
+        self.assertEqual(recalled["salient_entities"][0]["episode_count"], 1)
+
+        restarted_memory = CognitiveMemory(
+            self.connection, "minebrain-test", "run-after-death"
+        )
+        after_restart = restarted_memory.build_context(previous)
+        self.assertEqual(after_restart["recalled_episode_count"], 1)
+        self.assertEqual(after_restart["working_memory_size"], 0)
 
         columns = {
             row["name"]
