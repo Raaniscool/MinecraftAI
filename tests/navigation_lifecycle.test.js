@@ -4,8 +4,14 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   canResumeNavigationAfterAction,
-  isBotAlive
+  isBotAlive,
+  shouldSendPolicyObservation
 } = require("../src/navigation_lifecycle");
+
+test("world sensing may continue while policy observations are suppressed", () => {
+  assert.equal(shouldSendPolicyObservation(false), true);
+  assert.equal(shouldSendPolicyObservation(true), false);
+});
 
 test("dead health values are never treated as an alive player", () => {
   assert.equal(isBotAlive(20), true);

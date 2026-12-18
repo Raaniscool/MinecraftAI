@@ -33,7 +33,7 @@ const {
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
-const { canResumeNavigationAfterAction, isBotAlive } = require("./navigation_lifecycle");
+const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const {
   NAVIGATION_AVOID_ENTITY_NAMES,
   HOSTILE_EVADE_DISTANCE,
@@ -1506,9 +1506,8 @@ function getObservation() {
 }
 
 function observe() {
-  // Do not ask the policy for a second action while a bounded world action is still executing.
-  // This keeps each action's verified outcome aligned with its pending PPO transition.
-  if (worldActionBusy) return;
+  // Continue sensing while a bounded action runs so threats can interrupt digging.
+  // Only policy requests are suppressed until the action outcome is recorded.
   const observation = getObservation();
   if (!observation) return;
 
@@ -1612,7 +1611,9 @@ function observe() {
   }
 
   previousNearbyEntityIds = currentNearbyIds;
-  memory.send("observation", observation);
+  if (shouldSendPolicyObservation(worldActionBusy)) {
+    memory.send("observation", observation);
+  }
 }
 
 

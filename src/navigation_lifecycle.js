@@ -20,8 +20,12 @@ function canResumeNavigationAfterAction({
   );
 }
 
+function shouldSendPolicyObservation(worldActionBusy) {
+  return worldActionBusy !== true;
+}
+
 function isBotAlive(health) {
   return !(Number.isFinite(health) && health <= 0);
 }
 
-module.exports = { canResumeNavigationAfterAction, isBotAlive };
+module.exports = { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation };
