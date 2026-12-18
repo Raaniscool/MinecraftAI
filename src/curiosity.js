@@ -403,12 +403,6 @@ function createCuriosity(bot, options = {}) {
     return question ? { ...question } : null;
   }
 
-  function questionAt(index) {
-    if (!Number.isInteger(index) || index < 0 || index >= 8) return null;
-    const question = openQuestions(state)[index];
-    return question ? { ...question } : null;
-  }
-
   function subjectTypeId(question) {
     if (!bot || !bot.registry || !question) return 0;
     const registry = question.kind === "block"
@@ -498,7 +492,6 @@ function createCuriosity(bot, options = {}) {
     observe,
     chooseGoal,
     chooseQuestion,
-    questionAt,
     recordQuestionResult,
     summary,
     get latest() {
