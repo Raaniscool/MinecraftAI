@@ -30,7 +30,7 @@ The neural policy weights and optimizer checkpoint represent learned action beha
 
 ## From memory to the policy
 
-The cognitive memory module retrieves associations only for entity types in the current observation. It appends eight normalized features to the policy input:
+The cognitive memory module retrieves associations only for entity types in the current observation. It appends eight normalized summary features to the policy input:
 
 1. Highest learned memory salience among visible entity types.
 2. Highest learned harmful-outcome probability.
@@ -40,6 +40,8 @@ The cognitive memory module retrieves associations only for entity types in the 
 6. Mean observed health loss per exposure, normalized.
 7. Recent harmful-outcome rate in the working window.
 8. Recurrence of currently visible entity types in working memory.
+
+It also appends two features for each of the nearest eight visible entities: that entity type's learned harmful-outcome probability and confidence. These are aligned with the same nearest-entity slots used by the ordinary observation encoder. This lets the neural policy distinguish the learned history of one visible entity type from another instead of receiving only a blended risk score.
 
 The policy can learn whether these signals matter and how they interact with health, hunger, equipment, movement, and the rest of its observation. The memory layer does not select fight, flee, eat, or explore.
 
