@@ -1283,56 +1283,13 @@ function applyAction(action, policy, observationSequence) {
     });
   }
 
-  let executedActionName = action.name;
-  let controlList = [...policyControls];
-  let durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
-  let safetyOverride = null;
+  const executedActionName = action.name;
+  const controlList = [...policyControls];
+  const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
 
-  if (lastObservation) {
-    safetyOverride = selectSafetyOverride(action.name, lastObservation);
-  }
-
-  if (safetyOverride) {
-    executedActionName = safetyOverride.action_name;
-    const overrideControls = ACTION_CONTROLS[executedActionName];
-    if (!overrideControls) {
-      console.warn("[BODY] Safety layer returned an invalid action; stopping.");
-      executedActionName = "idle";
-      controlList = [];
-    } else {
-      controlList = [...overrideControls];
-    }
-
-    if (Number.isFinite(safetyOverride.heading)) {
-      bot.look(safetyOverride.heading, bot.entity.pitch, true).catch(error => {
-        console.warn("[BODY] Safety turn failed:", error.message);
-      });
-    }
-
-    if (safetyOverride.sprint && Number(bot.food) > 6) {
-      controlList.push("sprint");
-    }
-
-    const requestedDuration = Number(safetyOverride.duration_ticks);
-    if (Number.isFinite(requestedDuration)) {
-      durationTicks = Math.max(1, Math.min(20, Math.floor(requestedDuration)));
-    }
-
-    recordEvent("safety_override", {
-      policy_action: action.name,
-      executed_action: executedActionName,
-      reason: safetyOverride.reason,
-      direction: safetyOverride.direction || null,
-      hostile_name: safetyOverride.hostile_name || null,
-      observation_sequence: observationSequence,
-      hostile_distance: Number.isFinite(Number(safetyOverride.hostile_distance))
-        ? Number(Number(safetyOverride.hostile_distance).toFixed(2))
-        : null
-    });
-  } else if (action.name === "look_left" || action.name === "look_right") {
+  if (action.name === "look_left" || action.name === "look_right") {
     const direction = action.name === "look_left" ? -1 : 1;
     const nextYaw = bot.entity.yaw + direction * 0.35;
-
     bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
       console.warn("[BODY] Look action failed:", error.message);
     });
@@ -1341,7 +1298,7 @@ function applyAction(action, policy, observationSequence) {
   if (actionTimer) clearTimeout(actionTimer);
   clearControls();
 
-  const movementOwner = safetyOverride ? "safety_override" : "neural_policy";
+  const movementOwner = "neural_policy";
   const movementLease = movementAuthority
     ? movementAuthority.acquire(movementOwner, {
         policy_action: action.name,
@@ -1378,7 +1335,7 @@ function applyAction(action, policy, observationSequence) {
   console.log(
     "[MINEBRAIN ACTION]",
     executedActionName,
-    safetyOverride ? "(safety override from " + action.name + ")" : "",
+    "",
     "|",
     durationTicks,
     "ticks",
@@ -1391,7 +1348,7 @@ function applyAction(action, policy, observationSequence) {
   recordEvent("action_applied", {
     action_name: executedActionName,
     policy_action_name: action.name,
-    safety_overridden: Boolean(safetyOverride),
+    safety_overridden: false,
     duration_ticks: durationTicks,
     observation_sequence: observationSequence
   });
