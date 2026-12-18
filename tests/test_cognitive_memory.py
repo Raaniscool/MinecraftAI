@@ -7,6 +7,7 @@ from pathlib import Path
 
 from memory.cognitive import (
     CognitiveMemory,
+    MEMORY_ENTITY_FEATURES_PER_TARGET,
     MEMORY_ENTITY_TARGET_COUNT,
     MEMORY_FEATURE_COUNT,
     MEMORY_SUMMARY_FEATURE_COUNT,
@@ -91,10 +92,12 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertGreater(context["features"][1], 0.5)
         self.assertEqual(
             len(context["entity_features"]),
-            MEMORY_ENTITY_TARGET_COUNT * 2,
+            MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET,
         )
         self.assertAlmostEqual(context["entity_features"][0], 0.75)
         self.assertAlmostEqual(context["entity_features"][1], 1.0 / 9.0)
+        self.assertEqual(context["entity_features"][2], 0.0)
+        self.assertEqual(context["entity_features"][3], 0.0)
         self.assertEqual(context["salient_entities"][0]["entity_type_id"], 731)
 
     def test_repeated_safe_exposure_reduces_learned_harm_estimate(self) -> None:
@@ -178,6 +181,9 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertGreaterEqual(recalled["features"][8], 0.9)
         self.assertGreater(recalled["features"][9], 0.0)
         self.assertEqual(recalled["salient_entities"][0]["episode_count"], 1)
+        observed_recall = self.memory.observe(previous, sequence=2)
+        self.assertGreaterEqual(observed_recall["entity_features"][2], 0.9)
+        self.assertGreater(observed_recall["entity_features"][3], 0.0)
 
         restarted_memory = CognitiveMemory(
             self.connection, "minebrain-test", "run-after-death"
