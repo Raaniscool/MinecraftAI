@@ -12,7 +12,13 @@ import math
 import sqlite3
 from typing import Any
 
-MEMORY_FEATURE_COUNT = 8
+MEMORY_SUMMARY_FEATURE_COUNT = 8
+MEMORY_ENTITY_TARGET_COUNT = 8
+MEMORY_ENTITY_FEATURES_PER_TARGET = 2
+MEMORY_FEATURE_COUNT = (
+    MEMORY_SUMMARY_FEATURE_COUNT
+    + MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET
+)
 WORKING_MEMORY_CAPACITY = 16
 RECENT_OUTCOME_CAPACITY = 16
 IMPORTANT_EPISODE_LIMIT = 512
@@ -182,8 +188,43 @@ class CognitiveMemory:
             _unit(recent_harm_rate),
             _unit(recurrence),
         ]
+
+        # Keep learned association signals aligned with the encoder's nearest-entity
+        # slots. Each pair is (estimated harm probability, confidence).
+        nearby = observation.get("nearby_entities")
+        if not isinstance(nearby, list):
+            nearby = []
+        entity_features: list[float] = []
+        for entity in nearby[:MEMORY_ENTITY_TARGET_COUNT]:
+            if not isinstance(entity, dict):
+                entity_features.extend([0.0] * MEMORY_ENTITY_FEATURES_PER_TARGET)
+                continue
+            entity_type_id = entity.get("entity_type_id")
+            if (
+                isinstance(entity_type_id, bool)
+                or not isinstance(entity_type_id, int)
+                or entity_type_id <= 0
+            ):
+                entity_features.extend([0.0] * MEMORY_ENTITY_FEATURES_PER_TARGET)
+                continue
+            stats = self._association(entity_type_id)
+            exposures = stats["observations"]
+            harm_probability = (
+                stats["harm_count"] + PRIOR_ALPHA
+            ) / (exposures + PRIOR_ALPHA + PRIOR_BETA)
+            confidence = exposures / (exposures + CONFIDENCE_SCALE)
+            entity_features.extend([
+                _unit(harm_probability),
+                _unit(confidence),
+            ])
+        while len(entity_features) < (
+            MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET
+        ):
+            entity_features.extend([0.0] * MEMORY_ENTITY_FEATURES_PER_TARGET)
+
         return {
             "features": [_unit(value) for value in features],
+            "entity_features": entity_features,
             "salient_entities": candidates[:5],
             "known_entity_types": len(groups) - unknown_count,
             "unknown_entity_types": unknown_count,
