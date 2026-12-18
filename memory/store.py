@@ -198,6 +198,20 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_important_episodes_rank
                 ON important_episodes(agent_id, salience DESC, memory_id DESC);
+
+            CREATE TABLE IF NOT EXISTS episode_entity_links (
+                memory_id INTEGER NOT NULL,
+                agent_id TEXT NOT NULL,
+                entity_type_id INTEGER NOT NULL CHECK (entity_type_id > 0),
+                PRIMARY KEY (memory_id, entity_type_id),
+                FOREIGN KEY (memory_id) REFERENCES important_episodes(memory_id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY (agent_id, entity_type_id)
+                    REFERENCES entity_associations(agent_id, entity_type_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_episode_entity_links_lookup
+                ON episode_entity_links(agent_id, entity_type_id, memory_id);
             """
         )
         # Migrate v3 databases in place without touching observations or weights.
