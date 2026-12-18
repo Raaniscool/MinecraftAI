@@ -5,7 +5,8 @@ function canResumeNavigationAfterAction({
   shuttingDown = false,
   botReady = false,
   health,
-  windowOpen = false
+  windowOpen = false,
+  manualCommandActive = false
 } = {}) {
   const currentHealth = Number(health);
   return (
@@ -14,7 +15,8 @@ function canResumeNavigationAfterAction({
     botReady === true &&
     Number.isFinite(currentHealth) &&
     currentHealth > 0 &&
-    windowOpen !== true
+    windowOpen !== true &&
+    manualCommandActive !== true
   );
 }
 

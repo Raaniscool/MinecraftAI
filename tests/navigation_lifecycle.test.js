@@ -21,6 +21,14 @@ test("an in-flight action cannot restart navigation after user pause", () => {
   }), false);
 });
 
+test("action cleanup does not override an active manual gather or food command", () => {
+  assert.equal(canResumeNavigationAfterAction({
+    botReady: true,
+    health: 20,
+    manualCommandActive: true
+  }), false);
+});
+
 test("navigation does not resume during shutdown, after death, or with a window open", () => {
   const base = { botReady: true, health: 20 };
   assert.equal(canResumeNavigationAfterAction({ ...base, shuttingDown: true }), false);

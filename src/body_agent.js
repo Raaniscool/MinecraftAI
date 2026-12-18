@@ -229,7 +229,8 @@ function canResumeNavigation(windowOpen = false) {
     shuttingDown,
     botReady: Boolean(bot && bot.entity),
     health: bot && bot.health,
-    windowOpen
+    windowOpen,
+    manualCommandActive: activeUserCommand !== null
   }) && Boolean(navigator);
 }
 
@@ -1986,9 +1987,15 @@ function handleUserInstruction(input) {
 
   if (command.type === "resume" || command.type === "explore") {
     activeUserCommand = null;
+    clearControls();
     try {
-      navigator.start(command.type === "resume" ? "user_resume" : "user_explore");
-      console.log("[MINEBRAIN COMMAND] Exploration resumed.");
+      if (worldActionBusy) {
+        recordEvent("navigation_resume_deferred", { command: command.type });
+        console.log("[MINEBRAIN COMMAND] Exploration will resume after the active action finishes.");
+      } else {
+        navigator.start(command.type === "resume" ? "user_resume" : "user_explore");
+        console.log("[MINEBRAIN COMMAND] Exploration resumed.");
+      }
     } catch (error) {
       console.warn("[MINEBRAIN COMMAND] Could not resume navigation:", error.message);
     }
@@ -1997,6 +2004,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "gather") {
     activeUserCommand = { ...command, searchAttempts: 0 };
+    clearControls();
     if (blockAutonomy && typeof blockAutonomy.resetManualCommandBudget === "function") {
       blockAutonomy.resetManualCommandBudget();
     }
@@ -2009,6 +2017,8 @@ function handleUserInstruction(input) {
 
   if (command.type === "find_food") {
     activeUserCommand = { ...command, searchAttempts: 0 };
+    clearControls();
+    if (navigator) navigator.stop("user_food_search_command");
     console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
     void runManualFoodSearchStep();
     return;
