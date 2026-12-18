@@ -623,7 +623,7 @@ async function runInteractionAction(action, policy, observationSequence) {
   }
 }
 
-async function runHostileDefenseAction(observationSequence) {
+async function runHostileDefenseAction(observationSequence, entityIndex) {
   if (
     !bot || !bot.entity || !hostileCombat ||
     worldActionBusy || shuttingDown ||
@@ -635,11 +635,11 @@ async function runHostileDefenseAction(observationSequence) {
     return { success: false, reason: "interaction_window_open" };
   }
 
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_attackable_hostile
+  const threat = lastObservation && Array.isArray(lastObservation.nearby_entities)
+    ? lastObservation.nearby_entities[entityIndex]
     : null;
   if (!threat || threat.attackable_hostile !== true || !Number.isInteger(threat.entity_id)) {
-    return { success: false, reason: "no_attackable_hostile_target_observed" };
+    return { success: false, reason: "policy_selected_hostile_target_unavailable" };
   }
 
   worldActionBusy = true;
@@ -859,191 +859,56 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
   }
 }
 
-async function runCuriosityExperiment(observationSequence, trigger = "neural_policy") {
-  if (
-    !curiosity || !bot || !bot.entity || worldActionBusy || userPaused ||
-    curiosityExperimentBusy || shuttingDown
-  ) {
+async function runCuriosityExperiment(
+  observationSequence,
+  trigger = "neural_policy",
+  questionIndex = null
+) {
+  if (!curiosity || !bot || !bot.entity || worldActionBusy || userPaused ||
+      curiosityExperimentBusy || shuttingDown) {
     return { success: false, reason: "curiosity_unavailable" };
   }
   if (interactability && interactability.observe().window.is_open) {
     return { success: false, reason: "interaction_window_open" };
   }
-  const question = curiosity.chooseQuestion();
-  if (!question) {
-    return { success: false, reason: "no_open_question" };
-  }
+  const question = Number.isInteger(questionIndex)
+    ? curiosity.questionAt(questionIndex)
+    : trigger === "user_command"
+      ? curiosity.chooseQuestion()
+      : null;
+  if (!question) return { success: false, reason: "policy_question_target_required" };
 
   curiosityExperimentBusy = true;
-  recordEvent("curiosity_question_selected", {
-    trigger,
-    question_id: question.id,
-    kind: question.kind,
-    subject: question.subject,
-    question: question.question
-  });
-  recordEvent("curiosity_experiment_started", {
-    trigger,
-    question_id: question.id,
-    experiment: question.kind,
-    observation_sequence: observationSequence
-  });
-
-  let result = { success: false, reason: "no_safe_experiment_available" };
   try {
-    if (question.kind === "entity" && lastObservation) {
-      const index = lastObservation.nearby_entities.findIndex(entity =>
-        entity && entity.interactable === true && entity.name === question.subject
-      );
-      if (index >= 0) result = await runEntityInteraction(index, observationSequence);
-    } else if (question.kind === "block" && lastObservation) {
-      const candidate = lastObservation.interaction.candidates.find(entry =>
-        entry && entry.block_name === question.subject &&
-        entry.available_operation === "activate_block" &&
-        entry.implemented === true
-      );
-      if (candidate) {
-        result = await runInteractionAction({
-          name: "activate_block",
-          activate_target_index: candidate.index
-        }, null, observationSequence) || result;
-      } else {
-        const openable = lastObservation.interaction.candidates.find(entry =>
-          entry && entry.block_name === question.subject &&
-          [
-            "open_container",
-            "open_block",
-            "open_furnace",
-            "open_anvil",
-            "open_enchantment_table"
-          ].includes(entry.available_operation) &&
-          entry.implemented === true
-        );
-        if (openable) {
-          const opened = await runInteractionAction({
-            name: "open_interactable",
-            target_index: openable.index
-          }, null, observationSequence) || result;
-
-          const openWindow = interactability ? interactability.observe().window : null;
-          if (opened.success && openWindow && openWindow.is_open) {
-            const visibleItems = (Array.isArray(openWindow.slots) ? openWindow.slots : [])
-              .filter(slot => slot && slot.item && typeof slot.item.name === "string")
-              .slice(0, 12)
-              .map(slot => ({
-                slot: slot.slot,
-                name: slot.item.name,
-                count: Number(slot.item.count) || 0
-              }));
-            const closeResult = await runInteractionAction({
-              name: "window_close"
-            }, null, observationSequence);
-            result = {
-              success: Boolean(closeResult && closeResult.success),
-              answered: false,
-              terminal: !(closeResult && closeResult.success),
-              reason: closeResult && closeResult.success
-                ? "workstation_opened_inspected_and_closed"
-                : "workstation_window_close_failed",
-              evidence: {
-                block_name: question.subject,
-                window_type: openWindow.window_type || null,
-                slot_count: openWindow.slot_count || 0,
-                visible_items: visibleItems,
-                closed_successfully: Boolean(closeResult && closeResult.success)
-              }
-            };
-          } else {
-            result = opened;
-          }
-        } else if (blockAutonomy && typeof blockAutonomy.chooseDecisionForBlockName === "function") {
-          const blockDecision = blockAutonomy.chooseDecisionForBlockName(question.subject);
-          if (blockDecision.action === "break") {
-            result = await runAutonomousBlockCycle("curiosity_experiment", blockDecision);
-          }
-        }
-      }
-    } else if (question.kind === "item") {
-      const decision = craftingAutonomy
-        ? craftingAutonomy.chooseDecisionForInputItem(question.subject)
-        : { action: "idle", reason: "crafting_unavailable" };
-      if (decision.action === "craft") {
-        result = await runCraftingCycle("curiosity_experiment", decision);
-      } else {
-        result = { success: false, reason: decision.reason || "no_related_recipe_available" };
-      }
-    } else if (question.kind === "environment_pattern") {
-      if (activeCuriosityProbe) {
-        result = {
-          success: false,
-          answered: false,
-          terminal: false,
-          reason: "another_experiment_probe_is_active"
-        };
-      } else {
-        const previousTarget = navigator ? navigator.target : null;
-        const alreadyNavigating = Boolean(navigator && navigator.isControlling());
-        const selected = alreadyNavigating
-          ? true
-          : Boolean(navigator && navigator.start("curiosity_environment_pattern"));
-        if (selected) {
-          activeCuriosityProbe = {
-            question_id: question.id,
-            subject: question.subject,
-            target: navigator ? navigator.target : null
-          };
-        }
-        result = {
-          success: Boolean(selected),
-          answered: false,
-          terminal: !selected,
-          reason: selected
-            ? alreadyNavigating
-              ? "existing_exploration_route_attached_as_probe"
-              : "exploration_probe_started_evidence_pending"
-            : "navigator_unavailable",
-          evidence: {
-            previous_target: previousTarget,
-            selected_target: navigator ? navigator.target : null,
-            already_navigating: alreadyNavigating,
-            interpretation: "A route and its arrival observations gather evidence; they do not prove a causal explanation."
-          }
-        };
-      }
-    }
-  } catch (error) {
-    result = {
-      success: false,
-      reason: "curiosity_experiment_failed",
-      message: error && error.message ? error.message : String(error)
-    };
-  }
-
-  try {
-    const recorded = curiosity.recordQuestionResult(question.id, {
-      success: result.success === true,
-      answered: result.answered === true,
-      terminal: result.terminal !== false,
-      reason: result.reason || "experiment_finished",
-      evidence: {
-        action_success: result.success === true,
-        output: result.output || null,
-        entity_name: result.entity_name || null,
-        block_name: result.block_name || null,
-        details: result.evidence || null
-      }
-    });
-    recordEvent("curiosity_experiment_result", {
+    recordEvent("curiosity_question_selected", {
       trigger,
       question_id: question.id,
-      success: result.success === true,
-      answered: result.answered === true,
-      reason: result.reason || "experiment_finished",
-      evidence: result.evidence || null,
-      attempts: recorded ? recorded.attempts : null,
-      question_status: recorded ? recorded.status : "missing"
+      kind: question.kind,
+      subject: question.subject,
+      question: question.question,
+      observation_sequence: observationSequence
     });
-    return result;
+    recordEvent("curiosity_hypothesis_attended", {
+      question_id: question.id,
+      kind: question.kind,
+      subject: question.subject,
+      reason: "selected_by_neural_policy"
+    });
+    // Selecting a question does not trigger a scripted experiment. The policy
+    // must choose the follow-up world action from the next observation.
+    const recorded = curiosity.recordQuestionResult(question.id, {
+      success: true,
+      answered: false,
+      terminal: false,
+      reason: "question_selected_for_policy_followup"
+    });
+    return {
+      success: true,
+      answered: false,
+      reason: "question_selected_for_policy_followup",
+      question_id: question.id,
+      attempts: recorded ? recorded.attempts : null
+    };
   } finally {
     curiosityExperimentBusy = false;
   }
@@ -1140,12 +1005,26 @@ function applyAction(action, policy, observationSequence) {
 
   const windowOpen = interactability && interactability.observe().window.is_open;
   const policyWorldActions = {
-    craft_item: () => runCraftingCycle("neural_policy"),
-    gather_resource: () => runAutonomousBlockCycle("neural_policy"),
-    eat_food: () => runEatFoodAction(observationSequence),
+    craft_item: () => {
+      const candidate = lastObservation && lastObservation.crafting &&
+        Array.isArray(lastObservation.crafting.candidates)
+        ? lastObservation.crafting.candidates[action.target_index]
+        : null;
+      const decision = craftingAutonomy && craftingAutonomy.decisionForCandidate(candidate);
+      return runCraftingCycle("neural_policy", decision);
+    },
+    gather_resource: () => {
+      const candidate = lastObservation && lastObservation.block_autonomy &&
+        Array.isArray(lastObservation.block_autonomy.candidates)
+        ? lastObservation.block_autonomy.candidates[action.target_index]
+        : null;
+      const decision = blockAutonomy && blockAutonomy.decisionForCandidate(candidate);
+      return runAutonomousBlockCycle("neural_policy", decision);
+    },
+    eat_food: () => runEatFoodAction(observationSequence, "neural_policy", action.inventory_slot),
     interact_entity: () => runEntityInteraction(action.entity_index, observationSequence),
-    investigate: () => runCuriosityExperiment(observationSequence),
-    attack_hostile: () => runHostileDefenseAction(observationSequence)
+    investigate: () => runCuriosityExperiment(observationSequence, "neural_policy", action.target_index),
+    attack_hostile: () => runHostileDefenseAction(observationSequence, action.entity_index)
   };
   if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
     if (windowOpen || worldActionBusy) {
@@ -1407,8 +1286,12 @@ function getObservation() {
     curiosity: curiosity
       ? { ...curiosity.summary(), ...(curiosity.latest || {}) }
       : null,
-    crafting: craftingAutonomy ? craftingAutonomy.availability() : { available: false },
-    block_autonomy: blockAutonomy ? blockAutonomy.availability() : { available: false },
+    crafting: craftingAutonomy
+      ? { available: true, candidates: craftingAutonomy.candidates() }
+      : { available: false, candidates: [] },
+    block_autonomy: blockAutonomy
+      ? { available: true, candidates: blockAutonomy.candidates() }
+      : { available: false, candidates: [] },
     navigation,
     nearby_entities: nearbyEntities
   };
