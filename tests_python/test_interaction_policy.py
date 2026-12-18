@@ -10,6 +10,7 @@ import torch
 from brain.actions import ACTION_NAMES, build_action_masks
 from brain.agent import BrainAgent
 from brain.encoder import (
+    CANDIDATE_FEATURE_COUNT,
     CURIOSITY_FEATURE_COUNT,
     ENTITY_FEATURES_PER_TARGET,
     HOSTILE_FEATURE_COUNT,
@@ -112,11 +113,35 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "position": {"x": 2.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
                 "interactable": True,
+                "attackable_hostile": False,
+            },
+            {
+                "entity_id": 99,
+                "entity_type_id": 54,
+                "name": "zombie",
+                "position": {"x": 3.0, "y": 64.0, "z": 1.0},
+                "distance": 2.0,
+                "interactable": False,
+                "attackable_hostile": True,
             }
         ],
         "environment": {"block_below": "grass_block"},
-        "crafting": {"available": True},
-        "block_autonomy": {"available": True},
+        "crafting": {
+            "available": True,
+            "candidates": [{
+                "output": "oak_planks", "output_id": 5, "current_count": 8,
+                "already_known": False, "requires_table": False,
+                "ingredient_count": 1, "craftable": True,
+            }],
+        },
+        "block_autonomy": {
+            "available": True,
+            "candidates": [{
+                "block_name": "oak_log", "block_type": 17, "category": "wood_raw",
+                "position": {"x": 3.0, "y": 64.0, "z": 1.0},
+                "distance": 2.0, "has_compatible_tool": True,
+            }],
+        },
         "navigation": {
             "attackable_hostile_count": 1,
             "nearest_attackable_hostile": {
@@ -134,6 +159,11 @@ def make_observation(*, window_open: bool = True) -> dict:
             "new_block_types": ["stone"],
             "new_entity_types": ["villager"],
             "new_item_types": ["oak_log"],
+            "questions": [{
+                "id": "block:stone", "kind": "block", "subject": "stone",
+                "question": "What can I learn?", "attempts": 0,
+                "evidence": [], "status": "open", "subject_type_id": 1,
+            }],
         },
         "inventory": {
             "selected_hotbar_slot": 0,
@@ -162,20 +192,22 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v6_encodes_hostiles_entities_inventory_and_open_window(self) -> None:
+    def test_schema_v7_encodes_candidates_hostiles_entities_inventory_and_open_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 6)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 7)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
-            len(encoded) - MEMORY_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
+            len(encoded) - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
         )
         hostile_features_start = window_metadata_start + WINDOW_META_FEATURES
         self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
         self.assertGreater(encoded[window_metadata_start], 0.0)
         self.assertGreater(encoded[hostile_features_start], 0.0)
+        candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
+        self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:-MEMORY_FEATURE_COUNT]))
         self.assertTrue(all(math.isfinite(value) for value in encoded))
 
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
@@ -230,14 +262,38 @@ class InteractionPolicyTests(unittest.TestCase):
 
     def test_hostile_attack_is_not_available_for_non_hostile_targets(self) -> None:
         observation = make_observation(window_open=False)
-        observation["navigation"]["nearest_attackable_hostile"]["attackable_hostile"] = False
+        observation["nearby_entities"][1]["attackable_hostile"] = False
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
 
-        observation["navigation"]["nearest_attackable_hostile"]["attackable_hostile"] = True
-        observation["navigation"]["nearest_attackable_hostile"]["distance"] = 6.0
+        observation["nearby_entities"][1]["attackable_hostile"] = True
+        observation["nearby_entities"][1]["distance"] = 6.0
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
+
+    def test_policy_parameter_masks_expose_exact_targets_for_strategy_actions(self) -> None:
+        observation = make_observation(window_open=False)
+
+        craft = build_action_masks(observation, action_name="craft_item")
+        gather = build_action_masks(observation, action_name="gather_resource")
+        investigate = build_action_masks(observation, action_name="investigate")
+        eat = build_action_masks(observation, action_name="eat_food")
+        attack = build_action_masks(observation, action_name="attack_hostile")
+
+        self.assertTrue(craft["target_index"][0])
+        self.assertTrue(gather["target_index"][0])
+        self.assertTrue(investigate["target_index"][0])
+        self.assertTrue(eat["inventory_slot"][37])
+        self.assertFalse(eat["inventory_slot"][36])
+        self.assertTrue(attack["entity_index"][1])
+        self.assertFalse(attack["entity_index"][0])
+
+    def test_food_action_availability_is_not_hardcoded_to_a_hunger_threshold(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["hunger"] = 20
+
+        masks = build_action_masks(observation)
+        self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
 
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
