@@ -263,10 +263,11 @@ class BrainAgent:
         action_name = ACTION_NAMES[action_index]
         action_parameters: dict[str, int] = {}
 
+        parameter_masks = build_action_masks(observation, action_name=action_name)
         for head_name in ACTION_PARAMETER_HEADS.get(action_name, ()):
             parameter_distribution = _masked_distribution(
                 parameter_logits[head_name].squeeze(0),
-                masks[head_name],
+                parameter_masks[head_name],
                 self.temperature,
             )
             parameter_tensor = parameter_distribution.sample()

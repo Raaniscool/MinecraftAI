@@ -110,7 +110,10 @@ class PPOTrainer:
                 f"{list(expected_heads)}."
             )
 
-        masks = build_action_masks(transition["observation"])
+        masks = build_action_masks(
+            transition["observation"],
+            action_name=ACTION_NAMES[action_index],
+        )
         if not masks["action"][action_index]:
             raise ValueError("Transition contains an unavailable action.")
         for head_name in expected_heads:
@@ -166,7 +169,10 @@ class PPOTrainer:
             self.model.forward_with_parameters(states)
         )
         observation_masks = [
-            build_action_masks(item["observation"])
+            build_action_masks(
+                item["observation"],
+                action_name=ACTION_NAMES[item["action_index"]],
+            )
             for item in batch
         ]
         masked_action_logits = _masked_logits(

@@ -1,6 +1,8 @@
 """Shared action vocabulary and dynamic affordance masks for MINEBRAIN."""
 from __future__ import annotations
 
+import math
+
 ACTION_NAMES = (
     "idle",
     "forward",
@@ -65,6 +67,16 @@ def _is_item(value: object) -> bool:
     return isinstance(value, dict) and isinstance(value.get("name"), str)
 
 
+def _has_positive_count(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        count = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(count) and count > 0
+
+
 FOOD_ITEM_NAMES = {
     "apple", "baked_potato", "beetroot", "beetroot_soup", "bread",
     "carrot", "chorus_fruit", "cooked_beef", "cooked_chicken",
@@ -75,7 +87,11 @@ FOOD_ITEM_NAMES = {
 }
 
 
-def build_action_masks(observation: dict) -> dict[str, list[bool]]:
+def build_action_masks(
+    observation: dict,
+    *,
+    action_name: str | None = None,
+) -> dict[str, list[bool]]:
     """Build bounded action/parameter masks only from observed affordances.
 
     These masks prevent invalid target indices, out-of-range clicks, and
@@ -207,6 +223,12 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
     )
     equipment_mask = [value is not None for value in equipped_values]
     action_mask[ACTION_NAMES.index("inventory_unequip")] = any(equipment_mask)
+    # Equip may target any destination; unequip must target an occupied one.
+    equipment_destination_mask = (
+        equipment_mask
+        if action_name == "inventory_unequip"
+        else [True] * PARAMETER_HEAD_SIZES["equipment_destination"]
+    )
 
     hotbar_mask = [True] * PARAMETER_HEAD_SIZES["hotbar_slot"]
     mouse_button_mask = [True] * PARAMETER_HEAD_SIZES["mouse_button"]
@@ -233,7 +255,7 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
         isinstance(entry, dict)
         and isinstance(entry.get("item"), dict)
         and entry["item"].get("name") in FOOD_ITEM_NAMES
-        and int(entry["item"].get("count", 0) or 0) > 0
+        and _has_positive_count(entry["item"].get("count", 0))
         for entry in inventory_slots
     )
     action_mask[ACTION_NAMES.index("eat_food")] = (
@@ -273,6 +295,6 @@ def build_action_masks(observation: dict) -> dict[str, list[bool]]:
         "window_slot": window_slot_mask,
         "mouse_button": mouse_button_mask,
         "inventory_slot": inventory_slot_mask,
-        "equipment_destination": [True] * PARAMETER_HEAD_SIZES["equipment_destination"],
+        "equipment_destination": equipment_destination_mask,
         "hotbar_slot": hotbar_mask,
     }

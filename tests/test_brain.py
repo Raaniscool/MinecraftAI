@@ -9,6 +9,7 @@ from pathlib import Path
 import torch
 
 from brain.agent import BrainAgent
+from brain.actions import build_action_masks
 from brain.encoder import (
     MEMORY_FEATURE_COUNT,
     MEMORY_SUMMARY_FEATURE_COUNT,
@@ -32,6 +33,50 @@ SAMPLE_OBSERVATION = {
 
 
 class BrainTests(unittest.TestCase):
+    def test_unequip_parameter_mask_only_allows_occupied_slots(self) -> None:
+        observation = {
+            "inventory": {
+                "slots": [],
+                "equipment": {
+                    "main_hand": {"name": "iron_sword"},
+                    "helmet": None,
+                    "chestplate": None,
+                    "leggings": None,
+                    "boots": {"name": "iron_boots"},
+                    "offhand": None,
+                },
+            }
+        }
+        action_index = ACTION_NAMES.index("inventory_unequip")
+        general_masks = build_action_masks(observation)
+        unequip_masks = build_action_masks(
+            observation, action_name="inventory_unequip"
+        )
+
+        self.assertTrue(general_masks["action"][action_index])
+        self.assertEqual(
+            unequip_masks["equipment_destination"],
+            [True, False, False, False, True, False],
+        )
+
+    def test_unequip_is_unavailable_when_all_equipment_slots_are_empty(self) -> None:
+        observation = {
+            "inventory": {
+                "slots": [],
+                "equipment": {
+                    "main_hand": None,
+                    "helmet": None,
+                    "chestplate": None,
+                    "leggings": None,
+                    "boots": None,
+                    "offhand": None,
+                },
+            }
+        }
+        masks = build_action_masks(observation, action_name="inventory_unequip")
+        self.assertFalse(masks["action"][ACTION_NAMES.index("inventory_unequip")])
+        self.assertFalse(any(masks["equipment_destination"]))
+
     def test_encoder_returns_fixed_finite_vector(self) -> None:
         encoded = encode_observation(SAMPLE_OBSERVATION)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
