@@ -245,6 +245,45 @@ class BrainTests(unittest.TestCase):
                 torch.zeros_like(new_weight[:, old_size:]),
             ))
 
+    def test_v6_checkpoint_migrates_memory_weights_to_new_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_size = OBSERVATION_SIZE - CANDIDATE_FEATURE_COUNT
+            old_model = ActorCritic(observation_size=old_size)
+            old_path = root / "minebrain_actor_critic_v6.pt"
+            new_path = root / "minebrain_actor_critic_v7.pt"
+            old_weight = old_model.trunk[0].weight.detach().clone()
+            base_size = old_size - MEMORY_FEATURE_COUNT
+            torch.save(
+                {
+                    "model_version": 6,
+                    "observation_size": old_size,
+                    "observation_schema_version": 6,
+                    "action_names": ACTION_NAMES,
+                    "trained": False,
+                    "model_state_dict": old_model.state_dict(),
+                },
+                old_path,
+            )
+
+            migrated = BrainAgent(
+                seed=21,
+                checkpoint_path=new_path,
+                trained_checkpoint_path=root / "minebrain_ppo_v7.pt",
+            )
+            self.assertEqual(migrated.checkpoint_status, "migrated_v5_baseline")
+            self.assertTrue(new_path.exists())
+            new_weight = migrated.model.trunk[0].weight.detach()
+            self.assertTrue(torch.equal(new_weight[:, :base_size], old_weight[:, :base_size]))
+            self.assertTrue(torch.equal(
+                new_weight[:, base_size:base_size + CANDIDATE_FEATURE_COUNT],
+                torch.zeros_like(new_weight[:, base_size:base_size + CANDIDATE_FEATURE_COUNT]),
+            ))
+            self.assertTrue(torch.equal(
+                new_weight[:, -MEMORY_FEATURE_COUNT:],
+                old_weight[:, base_size:],
+            ))
+
     def test_trained_checkpoint_can_be_loaded_frozen_for_evaluation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
