@@ -94,11 +94,7 @@ function openQuestions(state) {
       return !Number.isFinite(attemptedAt) ||
         now - attemptedAt >= QUESTION_RETRY_COOLDOWN_MS;
     })
-    .sort((a, b) => {
-      const scoreA = Number(a.priority || 1) / (1 + Number(a.attempts || 0));
-      const scoreB = Number(b.priority || 1) / (1 + Number(b.attempts || 0));
-      return scoreB - scoreA || String(a.created_at).localeCompare(String(b.created_at));
-    });
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
 }
 
 function createCuriosity(bot, options = {}) {
@@ -319,7 +315,10 @@ function createCuriosity(bot, options = {}) {
         kind: entry.kind,
         subject: entry.subject,
         question: entry.question,
-        attempts: entry.attempts
+        attempts: entry.attempts,
+        evidence: Array.isArray(entry.evidence) ? entry.evidence : [],
+        status: entry.status,
+        subject_type_id: subjectTypeId(entry)
       })),
       observation_number: state.observations
     };
@@ -404,6 +403,25 @@ function createCuriosity(bot, options = {}) {
     return question ? { ...question } : null;
   }
 
+  function questionAt(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= 8) return null;
+    const question = openQuestions(state)[index];
+    return question ? { ...question } : null;
+  }
+
+  function subjectTypeId(question) {
+    if (!bot || !bot.registry || !question) return 0;
+    const registry = question.kind === "block"
+      ? bot.registry.blocksByName
+      : question.kind === "entity"
+        ? bot.registry.entitiesByName
+        : question.kind === "item"
+          ? bot.registry.itemsByName
+          : null;
+    const entry = registry && registry[question.subject];
+    return entry && Number.isInteger(entry.id) ? entry.id : 0;
+  }
+
   function recordQuestionResult(questionId, result = {}) {
     const question = state.questions.find(entry =>
       entry && entry.id === questionId && entry.status === "open"
@@ -464,7 +482,10 @@ function createCuriosity(bot, options = {}) {
       answered_question_count: state.questions.filter(entry =>
         entry && entry.status === "answered"
       ).length,
-      questions: openQuestions(state).slice(0, 8).map(entry => ({ ...entry })),
+      questions: openQuestions(state).slice(0, 8).map(entry => ({
+        ...entry,
+        subject_type_id: subjectTypeId(entry)
+      })),
       recent_questions: state.questions.slice(-16).reverse().map(entry => ({ ...entry })),
       observations: state.observations,
       latest
@@ -477,6 +498,7 @@ function createCuriosity(bot, options = {}) {
     observe,
     chooseGoal,
     chooseQuestion,
+    questionAt,
     recordQuestionResult,
     summary,
     get latest() {
