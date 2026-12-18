@@ -344,17 +344,6 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     return result;
   } finally {
     worldActionBusy = false;
-    if (canResumeNavigation()) {
-      try {
-        
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after crafting:", error.message);
-      }
-    }
   }
 }
 async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = null) {
@@ -366,10 +355,6 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     return { success: false, action: "idle", reason: "interaction_window_open" };
   }
 
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  
   const decision = plannedDecision || (trigger === "neural_policy" ? null : blockAutonomy.chooseDecision());
   if (!decision) return { success: false, action: "idle", reason: "neural_resource_target_required" };
   if (trigger === "neural_policy" && decision.action !== "break") {
@@ -408,17 +393,6 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     return result;
   } finally {
     worldActionBusy = false;
-    if (canResumeNavigation()) {
-      try {
-        
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after autonomous block action:", error.message);
-      }
-    }
   }
 }
 async function runInteractionAction(action, policy, observationSequence) {
@@ -439,10 +413,7 @@ async function runInteractionAction(action, policy, observationSequence) {
     return rejected;
   }
 
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  
+
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
@@ -498,17 +469,6 @@ async function runInteractionAction(action, policy, observationSequence) {
     const windowOpen = Boolean(
       interactionState && interactionState.window && interactionState.window.is_open
     );
-    if (canResumeNavigation(windowOpen)) {
-      try {
-        
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after interaction:", error.message);
-      }
-    }
   }
 }
 
@@ -578,17 +538,6 @@ async function runHostileDefenseAction(observationSequence, entityIndex) {
     return result;
   } finally {
     worldActionBusy = false;
-    if (canResumeNavigation()) {
-      try {
-        
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after hostile defense:", error.message);
-      }
-    }
   }
 }
 
@@ -638,13 +587,6 @@ async function runEntityInteraction(entityIndex, observationSequence) {
     worldActionBusy = false;
     const interactionState = interactability ? interactability.observe() : null;
     const windowOpen = Boolean(interactionState && interactionState.window && interactionState.window.is_open);
-    if (canResumeNavigation(windowOpen)) {
-      try {
-        
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after entity interaction:", error.message);
-      }
-    }
   }
 }
 
