@@ -7,21 +7,6 @@ const {
 
 const MAX_ATTACK_DISTANCE = 4.5;
 const ATTACK_COOLDOWN_MS = 900;
-const WEAPON_PRIORITY = [
-  "netherite_sword",
-  "diamond_sword",
-  "iron_sword",
-  "stone_sword",
-  "golden_sword",
-  "wooden_sword",
-  "netherite_axe",
-  "diamond_axe",
-  "iron_axe",
-  "stone_axe",
-  "golden_axe",
-  "wooden_axe"
-];
-
 function isAttackableHostileEntity(entity, botEntity = null) {
   return isHostileEntity(entity, botEntity);
 }
@@ -39,17 +24,6 @@ function entityDistance(bot, entity) {
   const dz = Number(entity.position.z) - Number(bot.entity.position.z);
   const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
   return Number.isFinite(distance) ? distance : Infinity;
-}
-
-function findBestCombatItem(bot) {
-  if (!bot || !bot.inventory || typeof bot.inventory.items !== "function") return null;
-  const items = bot.inventory.items();
-  if (!Array.isArray(items)) return null;
-  for (const name of WEAPON_PRIORITY) {
-    const found = items.find(item => item && item.name === name && Number(item.count) > 0);
-    if (found) return found;
-  }
-  return null;
 }
 
 function findNearestHostile(bot, options = {}) {
@@ -134,34 +108,8 @@ function createHostileCombat(bot, options = {}) {
     }
 
     busy = true;
-    let combatItem = findBestCombatItem(bot);
-    if (
-      combatItem &&
-      (!bot.heldItem ||
-        bot.heldItem.slot !== combatItem.slot ||
-        bot.heldItem.type !== combatItem.type) &&
-      typeof bot.equip === "function"
-    ) {
-      try {
-        await bot.equip(combatItem, "hand");
-        recordEvent("combat_item_equipped", {
-          item_name: combatItem.name,
-          target_id: target.id,
-          target_name: target.name
-        });
-      } catch (error) {
-        recordEvent("combat_item_equip_failed", {
-          item_name: combatItem.name,
-          message: error && error.message ? error.message : String(error)
-        });
-        combatItem = bot.heldItem || null;
-      }
-    }
-
     try {
-      // Keep the selected weapon equipped for the ongoing encounter. Restoring
-      // a mining tool after each strike caused the next combat decision to
-      // start from a contradictory equipment state.
+      // Weapon choice and equipping belong to the neural policy.
       await bot.attack(target);
       if (typeof bot.waitForTicks === "function") await bot.waitForTicks(2);
       lastAttackAt = Number(clock());
@@ -173,9 +121,7 @@ function createHostileCombat(bot, options = {}) {
         distance: Number(distance.toFixed(2)),
         held_item: bot.heldItem && bot.heldItem.name
           ? bot.heldItem.name
-          : combatItem && combatItem.name
-            ? combatItem.name
-            : "unarmed",
+          : "unarmed",
         damage_confirmed: false
       };
       recordEvent("hostile_attack_issued", result);
@@ -211,10 +157,8 @@ module.exports = {
   ATTACK_COOLDOWN_MS,
   CONDITIONALLY_NEUTRAL_HOSTILE_NAMES,
   MAX_ATTACK_DISTANCE,
-  WEAPON_PRIORITY,
   createHostileCombat,
   entityDistance,
-  findBestCombatItem,
   findNearestHostile,
   isAttackableHostileEntity
 };
