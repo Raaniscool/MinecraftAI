@@ -40,7 +40,6 @@ const {
   isEntityAggressive,
   isHostileEntity,
   scanNavigation,
-  selectSafetyOverride,
   shouldEvadeThreat
 } = require("./navigation_safety");
 
@@ -2188,7 +2187,7 @@ function startBody() {
       });
     }
     try {
-      navigator.start("spawn");
+      // No automatic navigation goal: the neural policy chooses movement.
     } catch (error) {
       console.error("[MINEBRAIN PLANNER] Could not start goal navigation:", error.message);
       recordEvent("navigation_start_failed", { message: error.message });
