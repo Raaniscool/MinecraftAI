@@ -91,6 +91,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
 - `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — single-owner locomotion, combat continuity, and stuck-path recovery.
+- `docs/HIERARCHICAL_MEMORY.md` — working, episodic, semantic, and procedural memory, compact consolidation, and v5-to-v6 migration.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
 - `docs/CURIOSITY_AND_CRAFTING.md` — experimental symbolic exploration/crafting systems and their limitations.
@@ -114,11 +115,13 @@ The first version now includes a PPO learning path. The original v1 untrained ch
 
 **Body and sensors:** The Mineflayer player successfully connected, spawned, died, respawned, and produced structured observations. Position, health, hunger, block-below, and nearby-entity detection were smoke-tested. Nearby player detection and disappearance were both observed.
 
-**Persistent memory:** The Python/SQLite recorder saves observations, events, decisions, transitions, and training updates. The current branch advances the database schema to version 4, adding action-parameter records while migrating earlier databases in place.
+**Persistent memory:** The Python/SQLite recorder saves observations, events, decisions, transitions, and training updates. The current branch uses database schema version 6, adding compact semantic entity associations and important-episode references while preserving existing detailed records.
 
-**Neural interaction policy:** The current feature branch uses observation schema v5 (524 features) and a 22-action ActorCritic with conditional parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and separate v5 checkpoints. It exposes inventory/container operations, block activation, peaceful entity interaction, defensive mob response, crafting, gathering, eating, and investigation. These are bounded available actions, not skills the policy has already mastered. Live Minecraft 1.21.11 testing is still required for the expanded interaction layer.
+**Neural interaction policy:** The current feature branch uses observation schema v6 (548 features) and a 22-action ActorCritic with conditional parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and separate v6 checkpoints. It exposes inventory/container operations, block activation, peaceful entity interaction, defensive mob response, crafting, gathering, eating, and investigation. These are bounded available actions, not skills the policy has already mastered. Live Minecraft 1.21.11 testing is still required for the expanded interaction layer.
 
 **Learning experiment:** Added spatial novelty rewards, PPO/GAE, a preserved untrained baseline, a separate trained checkpoint with optimizer state, training metrics, frozen evaluation modes, and per-run metrics. The feature branch adds bounded rewards from neural-policy action outcomes for selected gathering, crafting, eating, investigation, and interaction actions. User-command and symbolic-scheduler outcomes are excluded from neural training. This is early reward shaping, not proof of learned survival or tool use; the trained policy still needs repeated comparison against the frozen baseline.
+
+**Hierarchical memory v0.4:** Added a bounded 16-observation working set, a compact index of salient episodic references, persistent per-entity semantic associations, and 24 additional policy inputs: eight summary signals plus harm-probability/confidence pairs aligned with the eight nearest visible entities. MINEBRAIN learns these associations from experience rather than using a hardcoded entity-danger list. Existing v5 checkpoints are preserved and migrated into v6 with the new input weights initialized to zero. See [hierarchical memory](docs/HIERARCHICAL_MEMORY.md).
 
 **Autonomous block actions:** Added an opt-in Node-side block catalog and bounded controller. It chooses nearby common resources based on inventory categories, checks tool requirements, protects utility/structural blocks, verifies breaks/placements, and attempts nearby drop pickup. The new live command console can repeat safe gather cycles toward a user-specified inventory amount. Exact target selection remains symbolic rather than learned. See [autonomous block actions](docs/AUTONOMOUS_BLOCK_ACTIONS.md).
 
