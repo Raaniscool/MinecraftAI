@@ -12,7 +12,7 @@ from brain.actions import ACTION_NAMES, ACTION_PARAMETER_HEADS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 ALLOWED_ACTIONS = set(ACTION_NAMES)
 
@@ -163,6 +163,41 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_training_updates_run
                 ON training_updates(agent_id, run_id, update_count);
+
+            CREATE TABLE IF NOT EXISTS entity_associations (
+                agent_id TEXT NOT NULL,
+                entity_type_id INTEGER NOT NULL CHECK (entity_type_id > 0),
+                observations INTEGER NOT NULL DEFAULT 0 CHECK (observations >= 0),
+                harm_count INTEGER NOT NULL DEFAULT 0 CHECK (harm_count >= 0),
+                health_loss_total REAL NOT NULL DEFAULT 0.0
+                    CHECK (health_loss_total >= 0.0),
+                death_count INTEGER NOT NULL DEFAULT 0 CHECK (death_count >= 0),
+                last_seen_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (agent_id, entity_type_id),
+                FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_entity_associations_agent
+                ON entity_associations(agent_id, observations DESC);
+
+            CREATE TABLE IF NOT EXISTS important_episodes (
+                memory_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                salience REAL NOT NULL CHECK (salience >= 0.0 AND salience <= 1.0),
+                surprise REAL NOT NULL CHECK (surprise >= 0.0 AND surprise <= 1.0),
+                reason_code TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, sequence),
+                FOREIGN KEY (agent_id, run_id)
+                    REFERENCES runs(agent_id, run_id),
+                FOREIGN KEY (agent_id, run_id, sequence)
+                    REFERENCES records(agent_id, run_id, sequence)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_important_episodes_rank
+                ON important_episodes(agent_id, salience DESC, memory_id DESC);
             """
         )
         # Migrate v3 databases in place without touching observations or weights.
@@ -208,7 +243,9 @@ def migrate_compact_transitions(connection: sqlite3.Connection) -> None:
     }
     duplicated_columns = {"observation_json", "next_observation_json"}
     if not duplicated_columns.issubset(columns):
-        if current_version == SCHEMA_VERSION:
+        # Schema 5 already uses sequence references instead of duplicated
+        # observation JSON. The schema initializer adds new auxiliary tables.
+        if current_version >= 5:
             return
         raise RuntimeError(
             "The transitions table does not match the expected legacy schema; "
