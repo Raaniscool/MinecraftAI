@@ -861,15 +861,6 @@ function createBlockAutonomy(bot, options = {}) {
     }
 
     const tool = findCompatibleTool(bot, latest);
-    if (tool.required && !tool.item) {
-      return {
-        success: false,
-        action: "break",
-        reason: "required_tool_missing",
-        target: position,
-        block_name: target.name
-      };
-    }
 
     const previousHeldItem = bot.heldItem || null;
     recordEvent("block_break_started", {
@@ -877,14 +868,10 @@ function createBlockAutonomy(bot, options = {}) {
       reason: decision.reason,
       target: position,
       block_name: latest.name,
-      tool_name: tool.item ? tool.item.name : null
+      tool_name: bot.heldItem && bot.heldItem.name ? bot.heldItem.name : null
     });
 
     try {
-      if (tool.item && (!bot.heldItem || bot.heldItem.slot !== tool.item.slot)) {
-        await bot.equip(tool.item, "hand");
-      }
-
       digging = true;
       currentDigReason = null;
       await bot.dig(latest, true);
@@ -937,7 +924,7 @@ function createBlockAutonomy(bot, options = {}) {
     } finally {
       digging = false;
       currentDigReason = null;
-      await restoreHeldItem(previousHeldItem);
+      // The policy owns equipment selection; the adapter does not swap tools.
     }
   }
 
@@ -994,6 +981,67 @@ function createBlockAutonomy(bot, options = {}) {
     } finally {
       await restoreHeldItem(previousHeldItem);
     }
+  }
+
+  function candidates() {
+    const categories = ["wood_raw", "stone_raw", "terrain"].filter(category =>
+      [...catalog.values()].some(definition => definition && definition.category === category)
+    );
+    return findNearbyBlocks(bot, catalog, categories, {
+      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE,
+      count: 64
+    }).slice(0, 8).map(block => {
+      const definition = catalog.get(block.name);
+      const tool = findCompatibleTool(bot, block);
+      return {
+        block_name: block.name,
+        block_type: Number(block.type) || 0,
+        category: definition ? definition.category : "unknown",
+        position: {
+          x: Number(block.position.x),
+          y: Number(block.position.y),
+          z: Number(block.position.z)
+        },
+        distance: Number(blockDistance(block.position, bot.entity.position).toFixed(2)),
+        has_compatible_tool: Boolean(tool.item)
+      };
+    });
+  }
+
+  function decisionForCandidate(candidate) {
+    if (!candidate || !candidate.position || typeof candidate.block_name !== "string") {
+      return { action: "idle", reason: "invalid_policy_resource_target" };
+    }
+    const position = new Vec3(
+      Number(candidate.position.x),
+      Number(candidate.position.y),
+      Number(candidate.position.z)
+    );
+    const block = bot && typeof bot.blockAt === "function" ? bot.blockAt(position) : null;
+    if (!block || block.name !== candidate.block_name) {
+      return { action: "idle", reason: "policy_resource_target_changed" };
+    }
+    const definition = catalog.get(block.name);
+    if (!definition || !isSafeCommonBlock(bot, block, catalog)) {
+      return { action: "idle", reason: "policy_resource_target_not_safe_or_supported" };
+    }
+    const validated = findNearbyBlocks(bot, catalog, [definition.category], {
+      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE,
+      count: 64
+    }).find(entry =>
+      entry && entry.name === block.name &&
+      entry.position.x === block.position.x &&
+      entry.position.y === block.position.y &&
+      entry.position.z === block.position.z
+    );
+    if (!validated) return { action: "idle", reason: "policy_resource_target_not_available" };
+    return {
+      action: "break",
+      intent: "neural_policy_selected_resource",
+      reason: "policy_selected_candidate",
+      target: validated,
+      tool: null
+    };
   }
 
   function chooseDecisionForBlockName(blockName) {
@@ -1055,12 +1103,13 @@ function createBlockAutonomy(bot, options = {}) {
 
   function availability() {
     if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
-    const decision = chooseDecision();
+    const visibleCandidates = candidates();
     availabilityCache = {
-      available: decision.action === "break",
-      action: decision.action,
-      intent: decision.intent || null,
-      reason: decision.reason || null
+      available: visibleCandidates.length > 0,
+      candidate_count: visibleCandidates.length,
+      action: visibleCandidates.length > 0 ? "break" : "idle",
+      intent: null,
+      reason: visibleCandidates.length > 0 ? "safe_resource_candidates_visible" : "no_safe_resource_candidates"
     };
     availabilityCachedAt = Date.now();
     return { ...availabilityCache };
@@ -1158,6 +1207,8 @@ function createBlockAutonomy(bot, options = {}) {
   return {
     runCycle,
     chooseDecision,
+    candidates,
+    decisionForCandidate,
     chooseDecisionForBlockName,
     availability,
     isBusy: () => busy,
