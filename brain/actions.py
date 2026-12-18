@@ -47,6 +47,11 @@ ACTION_PARAMETER_HEADS = {
     "inventory_select_hotbar": ("hotbar_slot",),
     "activate_block": ("activate_target_index",),
     "interact_entity": ("entity_index",),
+    "attack_hostile": ("entity_index",),
+    "eat_food": ("inventory_slot",),
+    "craft_item": ("target_index",),
+    "gather_resource": ("target_index",),
+    "investigate": ("target_index",),
 }
 
 EQUIPMENT_DESTINATIONS = (
@@ -165,8 +170,13 @@ def build_action_masks(
             continue
         distance = entity.get("distance")
         entity_id = entity.get("entity_id")
+        valid_entity_target = (
+            entity.get("attackable_hostile") is True
+            if action_name == "attack_hostile"
+            else entity.get("interactable") is True
+        )
         if (
-            entity.get("interactable") is True
+            valid_entity_target
             and isinstance(entity_id, int)
             and isinstance(distance, (int, float))
             and 0.0 <= float(distance) <= 4.5
@@ -196,19 +206,26 @@ def build_action_masks(
     action_mask[ACTION_NAMES.index("window_close")] = is_open
 
     inventory_slot_mask = [False] * PARAMETER_HEAD_SIZES["inventory_slot"]
+    food_slot_mask = [False] * PARAMETER_HEAD_SIZES["inventory_slot"]
     for entry in inventory_slots:
         if not isinstance(entry, dict):
             continue
         slot = entry.get("slot")
         item = entry.get("item")
-        if (
-            isinstance(slot, int)
-            and 9 <= slot <= 44
-            and _is_item(item)
-            and 0 <= slot < len(inventory_slot_mask)
-        ):
+        if not isinstance(slot, int) or not 0 <= slot < len(inventory_slot_mask):
+            continue
+        if 9 <= slot <= 44 and _is_item(item):
             inventory_slot_mask[slot] = True
+        if (
+            0 <= slot <= 44
+            and _is_item(item)
+            and item.get("name") in FOOD_ITEM_NAMES
+            and _has_positive_count(item.get("count", 0))
+        ):
+            food_slot_mask[slot] = True
     action_mask[ACTION_NAMES.index("inventory_equip")] = any(inventory_slot_mask)
+    if action_name == "eat_food":
+        inventory_slot_mask = food_slot_mask
 
     equipment = inventory.get("equipment")
     if not isinstance(equipment, dict):
@@ -243,48 +260,42 @@ def build_action_masks(
     if not isinstance(curiosity, dict):
         curiosity = {}
 
+    recipe_candidates = _as_list(crafting.get("candidates"))
+    resource_candidates = _as_list(block_autonomy.get("candidates"))
+    questions = _as_list(curiosity.get("questions"))
+
     action_mask[ACTION_NAMES.index("craft_item")] = (
-        not is_open and crafting.get("available") is True
+        not is_open and any(isinstance(candidate, dict) for candidate in recipe_candidates[:8])
     )
     action_mask[ACTION_NAMES.index("gather_resource")] = (
-        not is_open and block_autonomy.get("available") is True
+        not is_open and any(isinstance(candidate, dict) for candidate in resource_candidates[:8])
     )
 
-    hunger = observation.get("hunger")
-    has_food = any(
-        isinstance(entry, dict)
-        and isinstance(entry.get("item"), dict)
-        and entry["item"].get("name") in FOOD_ITEM_NAMES
-        and _has_positive_count(entry["item"].get("count", 0))
-        for entry in inventory_slots
-    )
-    action_mask[ACTION_NAMES.index("eat_food")] = (
-        not is_open
-        and isinstance(hunger, (int, float))
-        and 0 <= float(hunger) <= 15
-        and has_food
-    )
-    eligible_questions = curiosity.get(
-        "eligible_question_count",
-        curiosity.get("open_question_count", 0),
-    )
+    action_mask[ACTION_NAMES.index("eat_food")] = not is_open and any(food_slot_mask)
     action_mask[ACTION_NAMES.index("investigate")] = (
-        not is_open and isinstance(eligible_questions, int) and eligible_questions > 0
+        not is_open and any(isinstance(question, dict) for question in questions[:8])
     )
 
-    navigation = observation.get("navigation")
-    if not isinstance(navigation, dict):
-        navigation = {}
-    nearest_attackable_hostile = navigation.get("nearest_attackable_hostile")
-    if not isinstance(nearest_attackable_hostile, dict):
-        nearest_attackable_hostile = {}
-    hostile_distance = nearest_attackable_hostile.get("distance")
+    if action_name == "craft_item":
+        target_mask = [index < min(8, len(recipe_candidates)) and isinstance(recipe_candidates[index], dict)
+                       for index in range(PARAMETER_HEAD_SIZES["target_index"])]
+    elif action_name == "gather_resource":
+        target_mask = [index < min(8, len(resource_candidates)) and isinstance(resource_candidates[index], dict)
+                       for index in range(PARAMETER_HEAD_SIZES["target_index"])]
+    elif action_name == "investigate":
+        target_mask = [index < min(8, len(questions)) and isinstance(questions[index], dict)
+                       for index in range(PARAMETER_HEAD_SIZES["target_index"])]
+
     action_mask[ACTION_NAMES.index("attack_hostile")] = (
-        not is_open
-        and nearest_attackable_hostile.get("attackable_hostile") is True
-        and isinstance(nearest_attackable_hostile.get("entity_id"), int)
-        and isinstance(hostile_distance, (int, float))
-        and 0.0 <= float(hostile_distance) <= 4.5
+        not is_open and any(entity_mask) if action_name == "attack_hostile"
+        else not is_open and any(
+            isinstance(entity, dict)
+            and entity.get("attackable_hostile") is True
+            and isinstance(entity.get("entity_id"), int)
+            and isinstance(entity.get("distance"), (int, float))
+            and 0.0 <= float(entity["distance"]) <= 4.5
+            for entity in nearby_entities[:8]
+        )
     )
 
     return {
