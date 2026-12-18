@@ -49,7 +49,7 @@ class BrainTests(unittest.TestCase):
             0.1, 0.2, 0.3, 0.4, 0.5,
             0.6, 0.7, 0.8, 0.15, 0.25,
         ]
-        entity_expected = [0.9, 0.6] * 8
+        entity_expected = [0.9, 0.6, 0.4, 0.2] * 8
         enriched["memory_context"] = {
             "features": expected,
             "entity_features": entity_expected,
