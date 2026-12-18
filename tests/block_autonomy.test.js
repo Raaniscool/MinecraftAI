@@ -253,6 +253,26 @@ test("does not select the block directly supporting the player", () => {
   assert.equal(isSafeCommonBlock(bot, nearby, catalog), true);
 });
 
+test("policy must select a resource candidate before the block capability executes", async () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const { bot } = makeBot([log]);
+  const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
+
+  const noSelection = await autonomy.runCycle("neural_policy");
+  assert.equal(noSelection.reason, "neural_resource_target_required");
+  assert.equal(bot.blockAt(log.position).name, "oak_log");
+
+  const candidates = autonomy.candidates();
+  const selected = candidates.find(candidate => candidate.block_name === "oak_log");
+  assert.ok(selected);
+  const decision = autonomy.decisionForCandidate(selected);
+  assert.equal(decision.action, "break");
+  assert.equal(decision.target.name, "oak_log");
+  const result = await autonomy.runCycle("neural_policy", decision);
+  assert.equal(result.success, true);
+  assert.equal(result.block_name, "oak_log");
+});
+
 test("autonomous controller breaks and verifies one common resource block", async () => {
   const log = makeBlock("oak_log", 11, 63, -6);
   const { bot } = makeBot([log]);
