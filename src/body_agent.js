@@ -1185,6 +1185,16 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
 
+  if (activeUserCommand !== null) {
+    recordEvent("control_override", {
+      controller: "manual_user_command",
+      policy_action: action.name,
+      observation_sequence: observationSequence,
+      reason: "manual_command_active"
+    });
+    return;
+  }
+
   if (INTERACTION_ACTION_SET.has(action.name)) {
     dispatchWorldAction(
       action.name,
@@ -1619,7 +1629,7 @@ function observe() {
   }
 
   previousNearbyEntityIds = currentNearbyIds;
-  if (shouldSendPolicyObservation(worldActionBusy)) {
+  if (shouldSendPolicyObservation(worldActionBusy, userPaused, activeUserCommand !== null)) {
     memory.send("observation", observation);
   }
 }

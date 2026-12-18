@@ -8,9 +8,11 @@ const {
   shouldSendPolicyObservation
 } = require("../src/navigation_lifecycle");
 
-test("world sensing may continue while policy observations are suppressed", () => {
+test("world sensing may continue while policy observations pause for busy, paused, or manual states", () => {
   assert.equal(shouldSendPolicyObservation(false), true);
   assert.equal(shouldSendPolicyObservation(true), false);
+  assert.equal(shouldSendPolicyObservation(false, true), false);
+  assert.equal(shouldSendPolicyObservation(false, false, true), false);
 });
 
 test("dead health values are never treated as an alive player", () => {

@@ -20,8 +20,16 @@ function canResumeNavigationAfterAction({
   );
 }
 
-function shouldSendPolicyObservation(worldActionBusy) {
-  return worldActionBusy !== true;
+function shouldSendPolicyObservation(
+  worldActionBusy,
+  userPaused = false,
+  manualCommandActive = false
+) {
+  return (
+    worldActionBusy !== true &&
+    userPaused !== true &&
+    manualCommandActive !== true
+  );
 }
 
 function isBotAlive(health) {
