@@ -5,6 +5,7 @@ const readline = require("node:readline");
 const { parseUserInstruction, COMMAND_HELP } = require("./command_interface");
 const { findNearestRipeSweetBerryBush } = require("./food_foraging");
 const { createMemoryBridge } = require("./memory_bridge");
+const { isSurvivalFallbackEnabled } = require("./survival_config");
 const { createBlockInteraction } = require("./block_interaction");
 const {
   createBlockAutonomy,
@@ -69,6 +70,7 @@ const ACTION_CONTROLS = {
 const ACTION_INTERVAL_MS = 1000;
 const BLOCK_TASK = String(process.env.MINEBRAIN_TASK || "").trim().toLowerCase();
 const BLOCK_AUTONOMY_MODE = String(process.env.MINEBRAIN_AUTONOMY || "").trim().toLowerCase();
+const SURVIVAL_FALLBACK_ENABLED = isSurvivalFallbackEnabled();
 const BLOCK_AUTONOMY_INTERVAL_MS = 20000;
 const CURIOSITY_ENABLED = BLOCK_AUTONOMY_MODE === "curious";
 const CURIOSITY_INTERVAL_MS = 5000;
@@ -134,6 +136,7 @@ let activeUserCommand = null;
 let commandInterface = null;
 let commandTimer = null;
 let survivalTimer = null;
+let survivalFallbackNoticeLogged = false;
 let lastSurvivalWarningAt = 0;
 let lastSurvivalEatAt = 0;
 let lastFoodSearchEmptyEventAt = 0;
@@ -2042,6 +2045,17 @@ function startCommandInterface() {
 
 function startSurvivalSupervisor() {
   if (survivalTimer || shuttingDown) return;
+  if (!SURVIVAL_FALLBACK_ENABLED) {
+    if (!survivalFallbackNoticeLogged) {
+      survivalFallbackNoticeLogged = true;
+      console.log(
+        "[MINEBRAIN SURVIVAL] Automatic eating fallback is disabled; " +
+        "the neural policy owns eating decisions. Set " +
+        "MINEBRAIN_SURVIVAL_FALLBACK=true to opt into the legacy fallback."
+      );
+    }
+    return;
+  }
   survivalTimer = setInterval(() => {
     if (
       !bot || !bot.entity || worldActionBusy || userPaused ||

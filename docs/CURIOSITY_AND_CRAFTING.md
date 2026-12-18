@@ -46,7 +46,7 @@ The console currently reads from the body-agent process's interactive standard i
 
 ## Survival fallback
 
-A small body-side supervisor checks hunger every four seconds. When hunger is at or below 8/20 and a known food item is in inventory, it requests the existing verified eating action. It pauses while another world action is busy and does not attempt to eat while dead. If no known food is present, it records a throttled `survival_food_unavailable` event instead of pretending it has found food.
+The legacy body-side automatic-eating supervisor is disabled by default so the neural policy owns the decision to eat. Hunger and available food remain visible to the policy, and `eat_food` remains an available learned action when the inventory contains known food. For a controlled comparison with the old behavior, explicitly set `MINEBRAIN_SURVIVAL_FALLBACK=true`; when enabled, the supervisor checks hunger every four seconds and may automatically eat at or below 8/20 hunger.
 
 This is a fallback, not an autonomous food-foraging system. MINEBRAIN still needs to find, collect, and store food before the supervisor can eat it.
 
@@ -128,7 +128,7 @@ Likewise, the current resource-break controller remains a bounded hand-authored 
 - First crafting decision: 12 seconds after spawn; then every 30 seconds.
 - Inventory signature check: once per existing one-second observation cycle.
 - Curiosity experiment scheduler: first attempt after 10 seconds; then every 15 seconds.
-- Survival fallback: checks hunger every four seconds; eats when hunger is at or below 8/20 and known food is available.
+- Survival fallback: disabled by default; set `MINEBRAIN_SURVIVAL_FALLBACK=true` to opt into automatic eating at or below 8/20 hunger.
 
 ## Tests
 

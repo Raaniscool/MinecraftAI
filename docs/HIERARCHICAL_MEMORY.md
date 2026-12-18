@@ -63,6 +63,10 @@ This gives MINEBRAIN a compact long-term summary while preserving original evide
 
 The expanded memory input creates observation schema 6 and model version 6. Existing v5 model weights are migrated automatically: old input weights are copied unchanged and all 26 new input columns are initialized to zero. This preserves the old policy's initial behavior while allowing PPO to learn how to use memory. Old optimizer moments are not reused because their first-layer tensor shape is incompatible. Original v5 checkpoint files are left untouched.
 
+## Agency boundary: survival fallback
+
+The body adapter's legacy automatic-eating supervisor is disabled by default. Hunger and food availability remain part of the observation, so the neural policy can select the `eat_food` action itself. To run a controlled comparison with the old automatic fallback, explicitly set `MINEBRAIN_SURVIVAL_FALLBACK=true`. Immediate movement safety overrides remain a separate last-resort layer; they do not assign general-purpose priorities.
+
 ## Limitations and validation
 
 - Association learning is currently limited to observed entity registry IDs and health-loss/death outcomes.
