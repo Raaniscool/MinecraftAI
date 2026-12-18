@@ -669,8 +669,12 @@ async function runCuriosityExperiment(
   if (interactability && interactability.observe().window.is_open) {
     return { success: false, reason: "interaction_window_open" };
   }
+  const observedQuestions = lastObservation && lastObservation.curiosity &&
+    Array.isArray(lastObservation.curiosity.questions)
+    ? lastObservation.curiosity.questions
+    : [];
   const question = Number.isInteger(questionIndex)
-    ? curiosity.questionAt(questionIndex)
+    ? observedQuestions[questionIndex]
     : trigger === "user_command"
       ? curiosity.chooseQuestion()
       : null;
@@ -700,12 +704,15 @@ async function runCuriosityExperiment(
       terminal: false,
       reason: "question_selected_for_policy_followup"
     });
+    if (!recorded) {
+      return { success: false, reason: "selected_question_is_stale" };
+    }
     return {
       success: true,
       answered: false,
       reason: "question_selected_for_policy_followup",
       question_id: question.id,
-      attempts: recorded ? recorded.attempts : null
+      attempts: recorded.attempts
     };
   } finally {
     curiosityExperimentBusy = false;
@@ -1100,8 +1107,7 @@ function observe() {
     lastCuriosityObservationAt = Date.now();
     runCuriosityObservation("sensor_cycle");
   }
-  // Continue sensing while a bounded action runs so threats can interrupt digging.
-  // Only policy requests are suppressed until the action outcome is recorded.
+  // Continue sensing while a bounded action runs. Policy requests pause until its result is recorded.
   const observation = getObservation();
   if (!observation) return;
 
