@@ -195,7 +195,7 @@ class BrainAgent:
                 logging.info(
                     "Imported legacy baseline weights into v7; new candidate inputs start at zero."
                 )
-                return "migrated_v5_baseline"
+                return "migrated_legacy_baseline"
             return "loaded_untrained_baseline"
 
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -225,16 +225,18 @@ class BrainAgent:
         return "loaded_frozen"
 
     def _load_trained_checkpoint(self) -> str:
-        legacy_path = self.trained_checkpoint_path.with_name(
-            self.trained_checkpoint_path.name.replace("_v6.pt", "_v5.pt")
+        legacy_v6_path = self.trained_checkpoint_path.with_name(
+            self.trained_checkpoint_path.name.replace("_v7.pt", "_v6.pt")
         )
-        source_path = (
-            self.trained_checkpoint_path
-            if self.trained_checkpoint_path.exists()
-            else legacy_path
-            if legacy_path != self.trained_checkpoint_path and legacy_path.exists()
-            else None
+        legacy_v5_path = self.trained_checkpoint_path.with_name(
+            self.trained_checkpoint_path.name.replace("_v7.pt", "_v5.pt")
         )
+        source_path = next((
+            candidate for candidate in (
+                self.trained_checkpoint_path, legacy_v6_path, legacy_v5_path
+            )
+            if candidate.exists()
+        ), None)
         if source_path is None:
             return "missing"
 
@@ -242,7 +244,7 @@ class BrainAgent:
             source_path, map_location="cpu", weights_only=True
         )
         checkpoint = self._validate_checkpoint(checkpoint, "PPO checkpoint")
-        migrated = bool(checkpoint.get("_migrated_memory_schema"))
+        migrated = bool(checkpoint.get("_migrated_candidate_schema"))
         self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
 
         training_state = checkpoint.get("training_state")
@@ -250,7 +252,7 @@ class BrainAgent:
             self.trainer.load_state_dict(training_state)
         elif migrated:
             logging.warning(
-                "Loaded v5 policy weights; PPO optimizer state was reset for the expanded memory input."
+                "Loaded legacy policy weights; PPO optimizer state was reset for the expanded candidate inputs."
             )
             self.save_trained_checkpoint()
         return "loaded"
