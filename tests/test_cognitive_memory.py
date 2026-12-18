@@ -91,13 +91,10 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertGreater(context["features"][1], 0.5)
         self.assertEqual(
             len(context["entity_features"]),
-            MEMORY_FEATURE_COUNT - MEMORY_SUMMARY_FEATURE_COUNT,
+            MEMORY_ENTITY_TARGET_COUNT * 2,
         )
-        self.assertEqual(
-            context["entity_features"][:2],
-            context["entity_features"][0:2],
-        )
-        self.assertGreater(context["entity_features"][1], 0.0)
+        self.assertAlmostEqual(context["entity_features"][0], 0.75)
+        self.assertAlmostEqual(context["entity_features"][1], 1.0 / 9.0)
         self.assertEqual(context["salient_entities"][0]["entity_type_id"], 731)
 
     def test_repeated_safe_exposure_reduces_learned_harm_estimate(self) -> None:
