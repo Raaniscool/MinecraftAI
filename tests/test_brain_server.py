@@ -345,10 +345,13 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             },
                         )
                         self.assertTrue(movement_rejection["ok"])
+                        # The first valid action remains buffered; run_ended then
+                        # discards this undersized one-sample PPO batch by design.
+                        self.assertEqual(len(agent.trainer.rollout), 1)
                         self.assertTrue(
                             send_message(10, "event", {"event_type": "run_ended"})["ok"]
                         )
-                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertEqual(len(agent.trainer.rollout), 0)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -364,9 +367,10 @@ class BrainServerIntegrationTests(unittest.TestCase):
             finally:
                 connection.close()
 
-            # Only the first, un-rejected policy action was trained.
+            # The valid transition was buffered, but the undersized partial
+            # rollout was discarded instead of being trained at run end.
             self.assertEqual(agent.trainer.update_count, 0)
-            self.assertEqual(agent.trainer.total_timesteps, 1)
+            self.assertEqual(agent.trainer.total_timesteps, 0)
 
 
 
