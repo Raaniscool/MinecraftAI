@@ -375,15 +375,9 @@ test("refuses to place a marker before enough travel or without a surplus stack"
 });
 
 
-test("collects a nearby item drop after a verified block break", async () => {
+test("leaves dropped items for the neural policy instead of pathfinding to them", async () => {
   const log = makeBlock("oak_log", 11, 63, -6);
   const { bot } = makeBot([log]);
-  const emitter = new EventEmitter();
-  bot.on = emitter.on.bind(emitter);
-  bot.removeListener = emitter.removeListener.bind(emitter);
-  bot.waitForTicks = async () => {};
-  bot.entity.id = 1;
-
   const drop = {
     id: 42,
     name: "item",
@@ -391,33 +385,21 @@ test("collects a nearby item drop after a verified block break", async () => {
     position: new Vec3(13, 64, -6)
   };
   bot.entities[drop.id] = drop;
+  let pathfinderCalls = 0;
   bot.pathfinder = {
-    async goto(goal) {
-      bot.entity.position = new Vec3(goal.x, goal.y, goal.z);
-      delete bot.entities[drop.id];
-      emitter.emit("playerCollect", bot.entity, drop);
+    async goto() {
+      pathfinderCalls += 1;
     }
   };
 
-  const events = [];
-  const autonomy = createBlockAutonomy(bot, {
-    maxActions: 1,
-    recordEvent(name, details) {
-      events.push({ name, details });
-    }
-  });
-
-  const result = await autonomy.runCycle("pickup_test");
+  const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
+  const result = await autonomy.runCycle("test");
 
   assert.equal(result.success, true);
-  assert.equal(result.pickup.success, true);
-  assert.equal(result.pickup.reason, "pickup_verified");
-  assert.equal(
-    events.some(event => event.name === "item_pickup_verified"),
-    true
-  );
+  assert.equal(result.block_name, "oak_log");
+  assert.equal(bot.entities[drop.id], drop);
+  assert.equal(pathfinderCalls, 0);
 });
-
 
 test("can select one specific safe block for a curiosity experiment", () => {
   const log = makeBlock("oak_log", 11, 63, -6);
