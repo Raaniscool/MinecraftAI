@@ -86,6 +86,19 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertAlmostEqual(value, -0.01)
         self.assertEqual(components["task_outcome"], 0.0)
 
+    def test_selecting_a_curiosity_question_does_not_receive_task_reward(self) -> None:
+        self.reward.observe_event({
+            "event_type": "neural_action_outcome",
+            "source": "neural_policy",
+            "action_name": "investigate",
+            "success": True,
+            "observation_sequence": 8,
+        }, expected_observation_sequence=8)
+        start = self.observation(0, 0)
+        value, components = self.reward.step_reward(start, self.observation(0, 0))
+        self.assertAlmostEqual(value, -0.01)
+        self.assertEqual(components["task_outcome"], 0.0)
+
     def test_failed_neural_action_gets_small_penalty(self) -> None:
         self.reward.observe_event({
             "event_type": "neural_action_outcome",
