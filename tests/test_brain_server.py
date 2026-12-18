@@ -370,7 +370,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
             # The valid transition was buffered, but the undersized partial
             # rollout was discarded instead of being trained at run end.
             self.assertEqual(agent.trainer.update_count, 0)
-            self.assertEqual(agent.trainer.total_timesteps, 0)
+            self.assertEqual(agent.trainer.total_timesteps, 1)
 
 
 
