@@ -5,7 +5,6 @@ const readline = require("node:readline");
 const { parseUserInstruction, COMMAND_HELP } = require("./command_interface");
 const { findNearestRipeSweetBerryBush } = require("./food_foraging");
 const { createMemoryBridge } = require("./memory_bridge");
-const { isSurvivalFallbackEnabled } = require("./survival_config");
 const { createBlockInteraction } = require("./block_interaction");
 const {
   createBlockAutonomy,
@@ -36,11 +35,9 @@ const { createMovementAuthority } = require("./movement_authority");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const {
   NAVIGATION_AVOID_ENTITY_NAMES,
-  HOSTILE_EVADE_DISTANCE,
   isEntityAggressive,
   isHostileEntity,
   scanNavigation,
-  shouldEvadeThreat
 } = require("./navigation_safety");
 
 const CONTROL_NAMES = [
@@ -68,16 +65,8 @@ const ACTION_CONTROLS = {
 };
 
 const ACTION_INTERVAL_MS = 1000;
-const BLOCK_TASK = String(process.env.MINEBRAIN_TASK || "").trim().toLowerCase();
-const BLOCK_AUTONOMY_MODE = String(process.env.MINEBRAIN_AUTONOMY || "").trim().toLowerCase();
-const SURVIVAL_FALLBACK_ENABLED = isSurvivalFallbackEnabled();
-const BLOCK_AUTONOMY_INTERVAL_MS = 20000;
-const CURIOSITY_ENABLED = BLOCK_AUTONOMY_MODE === "curious";
 const CURIOSITY_INTERVAL_MS = 5000;
-const CURIOSITY_EXPERIMENT_INITIAL_DELAY_MS = 10000;
-const CURIOSITY_EXPERIMENT_INTERVAL_MS = 15000;
-const CRAFTING_INTERVAL_MS = 30000;
-const FOOD_PRIORITY = [
+const FOOD_ITEM_NAMES = new Set([
   "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
   "cooked_rabbit", "cooked_salmon", "cooked_cod", "baked_potato",
   "bread", "pumpkin_pie", "golden_carrot", "carrot", "apple",
@@ -85,7 +74,6 @@ const FOOD_PRIORITY = [
   "cookie", "beetroot", "chorus_fruit", "beetroot_soup",
   "mushroom_stew", "rabbit_stew", "golden_apple"
 ];
-const FOOD_ITEM_NAMES = new Set(FOOD_PRIORITY);
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
@@ -130,6 +118,7 @@ let blockAutonomyTimer = null;
 let worldActionBusy = false;
 let shuttingDown = false;
 let lastCuriosityQuestionId = null;
+let lastCuriosityObservationAt = 0;
 let activeCuriosityProbe = null;
 let userPaused = false;
 let activeUserCommand = null;
@@ -293,17 +282,7 @@ function runCuriosityObservation(trigger = "scheduled") {
         new_item_types: result.new_item_types,
         open_question_count: result.open_question_count
       });
-      const question = curiosity.chooseQuestion();
-      if (question && question.id !== lastCuriosityQuestionId) {
-        lastCuriosityQuestionId = question.id;
-        recordEvent("curiosity_question_raised", {
-          question_id: question.id,
-          kind: question.kind,
-          subject: question.subject,
-          question: question.question,
-          priority: question.priority
-        });
-      }
+
     }
   } catch (error) {
     recordEvent("curiosity_observation_failed", {
@@ -311,31 +290,6 @@ function runCuriosityObservation(trigger = "scheduled") {
       message: error && error.message ? error.message : String(error)
     });
   }
-}
-
-function startCuriositySystems(trigger = "spawn") {
-  if (!CURIOSITY_ENABLED || !curiosity || shuttingDown || curiosityTimer) return;
-
-  runCuriosityObservation(trigger + "_initial");
-  curiosityTimer = setInterval(() => {
-    runCuriosityObservation("scheduled");
-  }, CURIOSITY_INTERVAL_MS);
-
-  curiosityExperimentInitialTimer = setTimeout(() => {
-    curiosityExperimentInitialTimer = null;
-    void runCuriosityExperiment(null, "curiosity_scheduler_initial");
-    curiosityExperimentTimer = setInterval(() => {
-      void runCuriosityExperiment(null, "curiosity_scheduler");
-    }, CURIOSITY_EXPERIMENT_INTERVAL_MS);
-  }, CURIOSITY_EXPERIMENT_INITIAL_DELAY_MS);
-
-  craftingInitialTimer = setTimeout(() => {
-    craftingInitialTimer = null;
-    void runCraftingCycle(trigger + "_initial");
-    craftingTimer = setInterval(() => {
-      void runCraftingCycle("scheduled");
-    }, CRAFTING_INTERVAL_MS);
-  }, 12000);
 }
 
 async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
@@ -369,7 +323,8 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     return result;
   }
 
-  const decision = plannedDecision || craftingAutonomy.chooseDecision();
+  const decision = plannedDecision || (trigger === "neural_policy" ? null : craftingAutonomy.chooseDecision());
+  if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
   if (decision.action === "idle") {
     const result = await craftingAutonomy.runCycle(trigger, decision);
     recordEvent("crafting_cycle_finished", result);
@@ -442,7 +397,8 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     return result;
   }
 
-  const decision = plannedDecision || blockAutonomy.chooseDecision();
+  const decision = plannedDecision || (trigger === "neural_policy" ? null : blockAutonomy.chooseDecision());
+  if (!decision) return { success: false, action: "idle", reason: "neural_resource_target_required" };
   if (trigger === "neural_policy" && decision.action !== "break") {
     return { success: false, action: "idle", reason: "no_gatherable_resource_available" };
   }
@@ -494,31 +450,6 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     }
   }
 }
-function startBlockAutonomyLoop(trigger = "spawn") {
-  if (
-    (BLOCK_AUTONOMY_MODE !== "blocks" && !CURIOSITY_ENABLED) ||
-    !blockAutonomy ||
-    shuttingDown ||
-    blockAutonomyInitialTimer ||
-    blockAutonomyTimer
-  ) return;
-
-  recordEvent("block_autonomy_enabled", {
-    mode: BLOCK_AUTONOMY_MODE,
-    interval_ms: BLOCK_AUTONOMY_INTERVAL_MS,
-    max_actions_per_run: blockAutonomy.maxActions,
-    search_distance: 6,
-    marker_distance: 24
-  });
-  blockAutonomyInitialTimer = setTimeout(() => {
-    blockAutonomyInitialTimer = null;
-    void runAutonomousBlockCycle(trigger + "_initial");
-    blockAutonomyTimer = setInterval(() => {
-      void runAutonomousBlockCycle("scheduled");
-    }, BLOCK_AUTONOMY_INTERVAL_MS);
-  }, 6000);
-}
-
 async function runBlockBreakTrial(trigger = "configured_task") {
   if (
     !bot ||
@@ -840,15 +771,12 @@ async function runEntityInteraction(entityIndex, observationSequence) {
   }
 }
 
-async function runEatFoodAction(observationSequence, trigger = "neural_policy") {
+async function runEatFoodAction(observationSequence, trigger = "neural_policy", requestedSlot = null) {
   if (!bot || !bot.entity || !bot.inventory || worldActionBusy || shuttingDown) {
     return { success: false, reason: "eating_unavailable" };
   }
   if (interactability && interactability.observe().window.is_open) {
     return { success: false, reason: "interaction_window_open" };
-  }
-  if (!Number.isFinite(Number(bot.food)) || Number(bot.food) > 15) {
-    return { success: false, reason: "hunger_not_low_enough" };
   }
   const threat = lastObservation && lastObservation.navigation
     ? lastObservation.navigation.nearest_hostile
@@ -858,10 +786,17 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy") 
   }
 
   const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
-  const food = (Array.isArray(items) ? items : [])
-    .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0)
-    .sort((a, b) => FOOD_PRIORITY.indexOf(a.name) - FOOD_PRIORITY.indexOf(b.name))[0];
-  if (!food) return { success: false, reason: "no_known_food_available" };
+  const availableFoods = (Array.isArray(items) ? items : [])
+    .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
+  const food = Number.isInteger(requestedSlot)
+    ? availableFoods.find(item => item.slot === requestedSlot)
+    : trigger === "user_command" ? availableFoods[0] : null;
+  if (!food) return {
+    success: false,
+    reason: Number.isInteger(requestedSlot)
+      ? "selected_food_slot_unavailable"
+      : "neural_food_slot_required"
+  };
   if (typeof bot.consume !== "function" || typeof bot.equip !== "function") {
     return { success: false, reason: "consume_api_unavailable" };
   }
@@ -2057,52 +1992,6 @@ function startCommandInterface() {
   });
 }
 
-function startSurvivalSupervisor() {
-  if (survivalTimer || shuttingDown) return;
-  if (!SURVIVAL_FALLBACK_ENABLED) {
-    if (!survivalFallbackNoticeLogged) {
-      survivalFallbackNoticeLogged = true;
-      console.log(
-        "[MINEBRAIN SURVIVAL] Automatic eating fallback is disabled; " +
-        "the neural policy owns eating decisions. Set " +
-        "MINEBRAIN_SURVIVAL_FALLBACK=true to opt into the legacy fallback."
-      );
-    }
-    return;
-  }
-  survivalTimer = setInterval(() => {
-    if (
-      !bot || !bot.entity || worldActionBusy || userPaused ||
-      (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0) ||
-      !Number.isFinite(Number(bot.food)) || Number(bot.food) > 8 ||
-      Date.now() - lastSurvivalEatAt < 4000
-    ) return;
-
-    const availableFood = inventoryItems(bot).some(item =>
-      item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0
-    );
-    if (!availableFood) {
-      if (Date.now() - lastSurvivalWarningAt >= 30000) {
-        lastSurvivalWarningAt = Date.now();
-        recordEvent("survival_food_unavailable", {
-          hunger: Number(bot.food),
-          reason: "no_known_food_in_inventory"
-        });
-      }
-      return;
-    }
-
-    lastSurvivalEatAt = Date.now();
-    void runEatFoodAction(null, "survival_supervisor").then(result => {
-      if (result && result.success) {
-        recordEvent("survival_eating_completed", {
-          item_name: result.item_name,
-          hunger_after: result.hunger_after
-        });
-      }
-    });
-  }, 4000);
-}
 
 function startBody() {
   memory.setActionHandler(applyAction);
@@ -2122,7 +2011,7 @@ function startBody() {
   });
 
   bot.once("spawn", () => {
-    console.log("[MINEBRAIN] Spawned. Neural policy, A* goal navigation, and safety enabled.");
+    console.log("[MINEBRAIN] Spawned. Neural policy and world sensors enabled.");
 
     if (!blockInteraction) {
       blockInteraction = createBlockInteraction(bot, { recordEvent });
@@ -2159,7 +2048,7 @@ function startBody() {
       navigator = createGoalNavigator(bot, {
         recordEvent,
         hostileEntityNames: [...NAVIGATION_AVOID_ENTITY_NAMES],
-        goalProvider: CURIOSITY_ENABLED ? curiosity.chooseGoal : null,
+        goalProvider: null,
         onControlChange(change) {
           if (!movementAuthority || !change) return;
           if (change.active) {
@@ -2207,22 +2096,8 @@ function startBody() {
     observe();
     startCommandInterface();
     startCommandTimer();
-    startSurvivalSupervisor();
 
-    if (BLOCK_AUTONOMY_MODE === "blocks" || CURIOSITY_ENABLED) {
-      startBlockAutonomyLoop("spawn");
-    }
-    if (CURIOSITY_ENABLED) {
-      startCuriositySystems("spawn");
-    }
 
-    if (BLOCK_AUTONOMY_MODE !== "blocks" && BLOCK_TASK === "break_dirt" && !blockTaskStarted) {
-      blockTaskStarted = true;
-      blockTaskTimer = setTimeout(() => {
-        blockTaskTimer = null;
-        void runBlockBreakTrial("environment_task");
-      }, 1500);
-    }
 
     if (observationTimer) clearInterval(observationTimer);
     observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
@@ -2296,10 +2171,6 @@ function startBody() {
             if (userPaused) {
               navigator.stop("respawn_while_user_paused");
             } else {
-              navigator.start("respawn");
-              startBlockAutonomyLoop("respawn");
-              startCuriositySystems("respawn");
-              startSurvivalSupervisor();
             }
             if (!userPaused && activeUserCommand &&
               (activeUserCommand.type === "gather" || activeUserCommand.type === "find_food")) {
