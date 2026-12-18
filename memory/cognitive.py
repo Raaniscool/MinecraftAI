@@ -12,7 +12,7 @@ import math
 import sqlite3
 from typing import Any
 
-MEMORY_SUMMARY_FEATURE_COUNT = 8
+MEMORY_SUMMARY_FEATURE_COUNT = 10
 MEMORY_ENTITY_TARGET_COUNT = 8
 MEMORY_ENTITY_FEATURES_PER_TARGET = 2
 MEMORY_FEATURE_COUNT = (
@@ -116,6 +116,8 @@ class CognitiveMemory:
         risks: list[float] = []
         confidences: list[float] = []
         damage_ratios: list[float] = []
+        episode_counts: list[int] = []
+        episode_saliences: list[float] = []
         unknown_count = 0
         working_ids = [
             set(entry.get("entity_type_ids", ())) for entry in self.working
@@ -145,6 +147,20 @@ class CognitiveMemory:
             death_rate = (
                 stats["death_count"] / max(1.0, stats["observations"])
             )
+            episode_row = self.connection.execute(
+                """
+                SELECT COUNT(*) AS episode_count,
+                       COALESCE(MAX(episode.salience), 0.0) AS episode_salience,
+                       COALESCE(MAX(episode.surprise), 0.0) AS episode_surprise
+                FROM episode_entity_links AS link
+                JOIN important_episodes AS episode
+                  ON episode.memory_id = link.memory_id
+                WHERE link.agent_id = ? AND link.entity_type_id = ?
+                """,
+                (self.agent_id, entity_type_id),
+            ).fetchone()
+            episode_count = int(episode_row["episode_count"])
+            episode_salience = _unit(float(episode_row["episode_salience"]))
 
             candidates.append({
                 "entity_type_id": entity_type_id,
@@ -156,10 +172,17 @@ class CognitiveMemory:
                 "confidence": round(_unit(confidence), 5),
                 "salience": round(salience, 5),
                 "mean_damage": round(mean_damage, 4),
+                "episode_count": episode_count,
+                "episode_salience": round(episode_salience, 5),
+                "episode_surprise": round(
+                    _unit(float(episode_row["episode_surprise"])), 5
+                ),
             })
             risks.append(_unit(harm_probability))
             confidences.append(_unit(confidence))
             damage_ratios.append(damage_ratio)
+            episode_counts.append(episode_count)
+            episode_saliences.append(episode_salience)
 
         candidates.sort(
             key=lambda item: (
@@ -187,6 +210,12 @@ class CognitiveMemory:
             sum(damage_ratios) / len(damage_ratios) if damage_ratios else 0.0,
             _unit(recent_harm_rate),
             _unit(recurrence),
+            max(episode_saliences, default=0.0),
+            (
+                sum(count / (count + 3.0) for count in episode_counts)
+                / len(episode_counts)
+                if episode_counts else 0.0
+            ),
         ]
 
         # Keep learned association signals aligned with the encoder's nearest-entity
@@ -226,6 +255,7 @@ class CognitiveMemory:
             "features": [_unit(value) for value in features],
             "entity_features": entity_features,
             "salient_entities": candidates[:5],
+            "recalled_episode_count": sum(episode_counts),
             "known_entity_types": len(groups) - unknown_count,
             "unknown_entity_types": unknown_count,
             "working_memory_size": len(self.working),
@@ -340,6 +370,16 @@ class CognitiveMemory:
                 episode_stored = cursor.rowcount > 0
 
                 if episode_stored:
+                    episode_id = int(cursor.lastrowid)
+                    for entity_type_id in groups:
+                        self.connection.execute(
+                            """
+                            INSERT OR IGNORE INTO episode_entity_links(
+                                memory_id, agent_id, entity_type_id
+                            ) VALUES (?, ?, ?)
+                            """,
+                            (episode_id, self.agent_id, entity_type_id),
+                        )
                     self.connection.execute(
                         """
                         DELETE FROM important_episodes
