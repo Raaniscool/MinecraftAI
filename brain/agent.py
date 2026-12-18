@@ -1,6 +1,7 @@
 """Neural policy with preserved checkpoint lineage and interaction parameters."""
 from __future__ import annotations
 
+import logging
 import math
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from torch.distributions import Categorical
 
 from .actions import ACTION_NAMES, ACTION_PARAMETER_HEADS, build_action_masks
 from .encoder import (
+    MEMORY_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
     encode_observation,
@@ -18,12 +20,12 @@ from .encoder import (
 from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 5
+MODEL_VERSION = 6
+LEGACY_MODEL_VERSION = 5
+LEGACY_OBSERVATION_SCHEMA_VERSION = 5
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-# Version-3 checkpoints are deliberately left untouched; the expanded action
-# and observation schemas create a separate version-4 checkpoint lineage.
-DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v5.pt"
-DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v5.pt"
+DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v6.pt"
+DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v6.pt"
 
 
 def _masked_distribution(
@@ -94,6 +96,47 @@ class BrainAgent:
     def _validate_checkpoint(self, checkpoint: Any, label: str) -> dict[str, Any]:
         if not isinstance(checkpoint, dict):
             raise RuntimeError(f"{label} is not a valid checkpoint dictionary.")
+        if tuple(checkpoint.get("action_names", ())) != ACTION_NAMES:
+            raise RuntimeError(f"{label} action schema is incompatible.")
+        if not isinstance(checkpoint.get("model_state_dict"), dict):
+            raise RuntimeError(f"{label} is missing model weights.")
+
+        # Automatic migration is limited to the known v5 -> v6 observation change.
+        # New memory inputs are zeroed so old policy behavior is preserved initially.
+        legacy_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT
+        if (
+            checkpoint.get("model_version") == LEGACY_MODEL_VERSION
+            and checkpoint.get("observation_size") == legacy_size
+            and checkpoint.get("observation_schema_version")
+                == LEGACY_OBSERVATION_SCHEMA_VERSION
+        ):
+            state = dict(checkpoint["model_state_dict"])
+            first_layer = state.get("trunk.0.weight")
+            if (
+                not isinstance(first_layer, torch.Tensor)
+                or first_layer.ndim != 2
+                or first_layer.shape[1] != legacy_size
+            ):
+                raise RuntimeError(f"{label} has incompatible v5 input weights.")
+            widened = torch.zeros(
+                (first_layer.shape[0], OBSERVATION_SIZE),
+                dtype=first_layer.dtype,
+                device=first_layer.device,
+            )
+            widened[:, :legacy_size] = first_layer
+            state["trunk.0.weight"] = widened
+
+            migrated = dict(checkpoint)
+            migrated["model_version"] = MODEL_VERSION
+            migrated["observation_size"] = OBSERVATION_SIZE
+            migrated["observation_schema_version"] = OBSERVATION_SCHEMA_VERSION
+            migrated["model_state_dict"] = state
+            # Old optimizer moments have the old first-layer shape; preserve weights,
+            # but start a fresh optimizer for the expanded network.
+            migrated.pop("training_state", None)
+            migrated["_migrated_memory_schema"] = True
+            return migrated
+
         if checkpoint.get("model_version") != MODEL_VERSION:
             raise RuntimeError(
                 f"{label} model architecture version is incompatible. "
@@ -103,10 +146,6 @@ class BrainAgent:
             raise RuntimeError(f"{label} observation input size is incompatible.")
         if checkpoint.get("observation_schema_version") != OBSERVATION_SCHEMA_VERSION:
             raise RuntimeError(f"{label} observation schema is incompatible.")
-        if tuple(checkpoint.get("action_names", ())) != ACTION_NAMES:
-            raise RuntimeError(f"{label} action schema is incompatible.")
-        if not isinstance(checkpoint.get("model_state_dict"), dict):
-            raise RuntimeError(f"{label} is missing model weights.")
         return checkpoint
 
     def _checkpoint_payload(self, trained: bool) -> dict[str, Any]:
@@ -120,12 +159,30 @@ class BrainAgent:
         }
 
     def _load_or_create_baseline(self) -> str:
-        if self.checkpoint_path.exists():
+        legacy_path = self.checkpoint_path.with_name(
+            self.checkpoint_path.name.replace("_v6.pt", "_v5.pt")
+        )
+        source_path = (
+            self.checkpoint_path
+            if self.checkpoint_path.exists()
+            else legacy_path
+            if legacy_path != self.checkpoint_path and legacy_path.exists()
+            else None
+        )
+        if source_path is not None:
             checkpoint = torch.load(
-                self.checkpoint_path, map_location="cpu", weights_only=True
+                source_path, map_location="cpu", weights_only=True
             )
             checkpoint = self._validate_checkpoint(checkpoint, "Baseline checkpoint")
+            migrated = bool(checkpoint.get("_migrated_memory_schema"))
             self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+            if migrated:
+                self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+                torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
+                logging.info(
+                    "Imported v5 baseline weights into v6; new memory inputs start at zero."
+                )
+                return "migrated_v5_baseline"
             return "loaded_untrained_baseline"
 
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -155,18 +212,34 @@ class BrainAgent:
         return "loaded_frozen"
 
     def _load_trained_checkpoint(self) -> str:
-        if not self.trained_checkpoint_path.exists():
+        legacy_path = self.trained_checkpoint_path.with_name(
+            self.trained_checkpoint_path.name.replace("_v6.pt", "_v5.pt")
+        )
+        source_path = (
+            self.trained_checkpoint_path
+            if self.trained_checkpoint_path.exists()
+            else legacy_path
+            if legacy_path != self.trained_checkpoint_path and legacy_path.exists()
+            else None
+        )
+        if source_path is None:
             return "missing"
 
         checkpoint = torch.load(
-            self.trained_checkpoint_path, map_location="cpu", weights_only=True
+            source_path, map_location="cpu", weights_only=True
         )
         checkpoint = self._validate_checkpoint(checkpoint, "PPO checkpoint")
+        migrated = bool(checkpoint.get("_migrated_memory_schema"))
         self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
 
         training_state = checkpoint.get("training_state")
         if isinstance(training_state, dict) and self.trainer is not None:
             self.trainer.load_state_dict(training_state)
+        elif migrated:
+            logging.warning(
+                "Loaded v5 policy weights; PPO optimizer state was reset for the expanded memory input."
+            )
+            self.save_trained_checkpoint()
         return "loaded"
 
     @torch.inference_mode()
