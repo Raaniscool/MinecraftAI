@@ -80,7 +80,7 @@ test("selects only a nearby recognized hostile mob, never a player or passive en
   assert.equal(target.hostile, true);
 });
 
-test("attacks a revalidated hostile mob and keeps its selected weapon equipped", async () => {
+test("attacks a revalidated hostile mob using only the policy-selected held item", async () => {
   const bot = makeBot();
   const events = [];
   const combat = createHostileCombat(bot, {
@@ -91,11 +91,12 @@ test("attacks a revalidated hostile mob and keeps its selected weapon equipped",
   const result = await combat.attackTarget(3);
   assert.equal(result.success, true);
   assert.equal(result.target_name, "zombie");
-  assert.equal(result.held_item, "iron_sword");
+  assert.equal(result.held_item, "iron_pickaxe");
   assert.equal(result.damage_confirmed, false);
-  assert.deepEqual(bot.attacks, [{ target: 3, held: "iron_sword" }]);
-  assert.equal(bot.heldItem.name, "iron_sword");
-  assert.equal(events.some(event => event.name === "combat_item_equipped"), true);
+  assert.deepEqual(bot.attacks, [{ target: 3, held: "iron_pickaxe" }]);
+  assert.equal(bot.heldItem.name, "iron_pickaxe");
+  assert.equal(bot.equips.length, 0);
+  assert.equal(events.some(event => event.name === "combat_item_equipped"), false);
   assert.equal(events.some(event => event.name === "hostile_attack_issued"), true);
 });
 
@@ -126,7 +127,7 @@ test("allows an enderman only after explicit aggression is detected", async () =
   const result = await combat.attackTarget(7);
   assert.equal(result.success, true);
   assert.equal(result.target_name, "enderman");
-  assert.deepEqual(bot.attacks, [{ target: 7, held: "iron_sword" }]);
+  assert.deepEqual(bot.attacks, [{ target: 7, held: "iron_pickaxe" }]);
 });
 
 test("applies a cooldown so the policy cannot spam attack calls", async () => {
