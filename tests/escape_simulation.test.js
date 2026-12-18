@@ -101,5 +101,5 @@ test("escape routing uses a safe lateral or retreat route instead of a jump when
   const override = selectSafetyOverride("idle", observation);
 
   assert.equal(override.kind, "evade");
-  assert.equal(override.direction, "forward");
+  assert.equal(override.direction, "right");
 });
