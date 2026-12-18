@@ -240,7 +240,21 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 "action_rejected",
                 "movement_action_rejected",
             }
-            if event_name in non_executed_action_events and pending is not None:
+            event_sequence = payload.get("observation_sequence")
+            pending_sequence = (
+                pending.get("observation_sequence")
+                if pending is not None else None
+            )
+            event_matches_pending = (
+                isinstance(event_sequence, int)
+                and not isinstance(event_sequence, bool)
+                and event_sequence == pending_sequence
+            )
+            if (
+                event_name in non_executed_action_events
+                and pending is not None
+                and event_matches_pending
+            ):
                 pending["policy_trainable"] = False
                 boundary_marked = self.server.agent.mark_rollout_boundary()
                 exclusion_label = {

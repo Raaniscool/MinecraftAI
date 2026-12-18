@@ -1151,6 +1151,7 @@ function applyAction(action, policy, observationSequence) {
     recordEvent("control_override", {
       controller: "death",
       policy_action: action && typeof action.name === "string" ? action.name : null,
+      observation_sequence: observationSequence,
       reason: "agent_dead"
     });
     return;
@@ -1158,6 +1159,11 @@ function applyAction(action, policy, observationSequence) {
 
   if (!action || typeof action.name !== "string") {
     console.warn("[BODY] Rejected malformed action from Python.");
+    recordEvent("action_rejected", {
+      action_name: null,
+      observation_sequence: observationSequence,
+      reason: "malformed_policy_action"
+    });
     return;
   }
 
@@ -1165,6 +1171,7 @@ function applyAction(action, policy, observationSequence) {
     recordEvent("control_override", {
       controller: "user_pause",
       policy_action: action.name,
+      observation_sequence: observationSequence,
       reason: "user_paused"
     });
     return;
@@ -1192,6 +1199,7 @@ function applyAction(action, policy, observationSequence) {
     if (windowOpen || worldActionBusy) {
       recordEvent("action_rejected", {
         action_name: action.name,
+        observation_sequence: observationSequence,
         reason: windowOpen ? "interaction_window_open" : "world_action_busy"
       });
       return;
@@ -1205,6 +1213,7 @@ function applyAction(action, policy, observationSequence) {
     console.warn("[BODY] Rejected non-allowlisted action:", action.name);
     recordEvent("action_rejected", {
       action_name: action.name,
+      observation_sequence: observationSequence,
       reason: "not_allowlisted"
     });
     return;
@@ -1213,6 +1222,11 @@ function applyAction(action, policy, observationSequence) {
   const rawDuration = Number(action.duration_ticks);
   if (!Number.isFinite(rawDuration)) {
     console.warn("[BODY] Rejected action with invalid duration.");
+    recordEvent("action_rejected", {
+      action_name: action.name,
+      observation_sequence: observationSequence,
+      reason: "invalid_action_duration"
+    });
     return;
   }
 
@@ -1220,6 +1234,7 @@ function applyAction(action, policy, observationSequence) {
     recordEvent("control_override", {
       controller: "block_interaction",
       policy_action: action.name,
+      observation_sequence: observationSequence,
       reason: "world_interaction"
     });
     return;
@@ -1232,6 +1247,7 @@ function applyAction(action, policy, observationSequence) {
     recordEvent("control_override", {
       controller: "open_interaction_window",
       policy_action: action.name,
+      observation_sequence: observationSequence,
       reason: "window_must_be_closed_before_movement"
     });
     return;
@@ -1290,6 +1306,7 @@ function applyAction(action, policy, observationSequence) {
       reason: safetyOverride.reason,
       direction: safetyOverride.direction || null,
       hostile_name: safetyOverride.hostile_name || null,
+      observation_sequence: observationSequence,
       hostile_distance: Number.isFinite(Number(safetyOverride.hostile_distance))
         ? Number(Number(safetyOverride.hostile_distance).toFixed(2))
         : null
@@ -1319,6 +1336,7 @@ function applyAction(action, policy, observationSequence) {
       policy_action: action.name,
       executed_action: executedActionName,
       active_controller: movementAuthority.snapshot(),
+      observation_sequence: observationSequence,
       reason: "movement_control_not_granted"
     });
     return;

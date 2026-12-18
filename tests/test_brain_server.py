@@ -203,6 +203,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                                 "policy_action": "forward",
                                 "executed_action": "strafe_left",
                                 "reason": "unsafe_path_forward",
+                                "observation_sequence": 3,
                             },
                         )
                         self.assertTrue(override["ok"])
@@ -287,47 +288,53 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         )
                         self.assertTrue(send_message(2, "observation", observation)["ok"])
 
-                        movement_rejection = send_message(
+                        # A stale rejection must not invalidate the current decision.
+                        stale_rejection = send_message(
                             3,
                             "event",
                             {
                                 "event_type": "movement_action_rejected",
                                 "policy_action": "forward",
-                                "reason": "movement_control_not_granted",
+                                "observation_sequence": 1,
+                                "reason": "stale_event",
                             },
                         )
-                        self.assertTrue(movement_rejection["ok"])
+                        self.assertTrue(stale_rejection["ok"])
                         self.assertTrue(send_message(4, "observation", observation)["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertFalse(agent.trainer.rollout[0]["trajectory_end"])
 
+                        # Exact decision sequence: both rejected action types are excluded.
                         action_rejection = send_message(
                             5,
                             "event",
                             {
                                 "event_type": "action_rejected",
                                 "action_name": "eat_food",
+                                "observation_sequence": 4,
                                 "reason": "world_action_busy",
                             },
                         )
                         self.assertTrue(action_rejection["ok"])
                         self.assertTrue(send_message(6, "observation", observation)["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
 
-                        self.assertTrue(
-                            send_message(
-                                7,
-                                "event",
-                                {
-                                    "event_type": "movement_action_rejected",
-                                    "policy_action": "strafe_left",
-                                    "reason": "movement_control_not_granted",
-                                },
-                            )["ok"]
+                        movement_rejection = send_message(
+                            7,
+                            "event",
+                            {
+                                "event_type": "movement_action_rejected",
+                                "policy_action": "strafe_left",
+                                "observation_sequence": 6,
+                                "reason": "movement_control_not_granted",
+                            },
                         )
+                        self.assertTrue(movement_rejection["ok"])
                         self.assertTrue(
                             send_message(8, "event", {"event_type": "run_ended"})["ok"]
                         )
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        self.assertEqual(len(agent.trainer.rollout), 1)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -343,8 +350,9 @@ class BrainServerIntegrationTests(unittest.TestCase):
             finally:
                 connection.close()
 
+            # Only the first, un-rejected policy action was trained.
             self.assertEqual(agent.trainer.update_count, 0)
-            self.assertEqual(agent.trainer.total_timesteps, 0)
+            self.assertEqual(agent.trainer.total_timesteps, 1)
 
 
 
