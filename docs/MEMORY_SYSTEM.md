@@ -8,11 +8,13 @@ The integrated neural brain uses a local SQLite database for observations, event
 - `brain/agent.py` loads or creates the ActorCritic checkpoint and samples actions.
 - `brain/ppo.py` trains from an in-memory on-policy rollout.
 - `memory/store.py` validates and stores experience records and transition metadata.
+- `memory/cognitive.py` maintains bounded working memory, learns semantic entity/outcome associations, and indexes salient episodic references.
 - `memory/inspect.py` summarizes saved runs, records, decisions, and training updates.
 - `memory/optimize.py` creates a verified backup and compacts legacy transition storage.
 - `data/minebrain_memory.sqlite3` stores local experience data.
-- `checkpoints/minebrain_actor_critic_v5.pt` stores the preserved baseline.
-- `checkpoints/minebrain_ppo_v5.pt` stores trained model weights and optimizer state.
+- `checkpoints/minebrain_actor_critic_v6.pt` stores the memory-aware baseline.
+- `checkpoints/minebrain_ppo_v6.pt` stores trained model weights and optimizer state.
+- Existing v5 checkpoints are preserved and migrated by widening the policy input with zero-initialized memory features.
 
 ## Run commands
 
@@ -36,14 +38,16 @@ Run the Python tests:
     .\.venv\Scripts\python.exe -m unittest discover -s tests -v
     .\.venv\Scripts\python.exe -m unittest discover -s tests_python -v
 
-## Experience storage schema 5
+## Experience storage schema 6
 
 - Each observation and event is stored once in `records`, identified by agent, run, and sequence number.
 - Each decision references the observation sequence that produced it.
 - Each completed transition stores action, reward, terminal status, and the sequence numbers of its previous and next observations.
 - Observation payloads are not copied into transition rows. The original payloads remain available in `records` and can be retrieved by joining on agent ID, run ID, and sequence.
 - Training metrics remain in `training_updates`.
-- No experience records are automatically deleted by the schema upgrade.
+- `entity_associations` stores compact learned co-occurrence statistics by entity registry ID.
+- `important_episodes` stores capped references to salient records without duplicating observation payloads.
+- No raw experience records are automatically deleted by the schema upgrade.
 
 ### Compacting an existing schema 4 database
 
@@ -69,6 +73,10 @@ The maintenance command needs enough free disk space for a full backup and migra
 - PPO uses clipped policy updates with GAE. The default rollout size is 32 transitions and a clean run-end flushes batches of at least 8.
 - The initial baseline checkpoint and trained checkpoint are stored separately.
 - The bridge listens only on `127.0.0.1`. Do not expose it to a LAN or the public internet.
+
+## Hierarchical cognitive memory
+
+The working, episodic, semantic, and procedural layers are described in [HIERARCHICAL_MEMORY.md](HIERARCHICAL_MEMORY.md). The neural policy receives eight retrieved memory features. These describe learned associations and uncertainty; they do not trigger prewritten action priorities.
 
 ## Memory is not the same as learning
 
