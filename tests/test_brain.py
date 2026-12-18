@@ -236,7 +236,7 @@ class BrainTests(unittest.TestCase):
                 checkpoint_path=new_path,
                 trained_checkpoint_path=root / "minebrain_ppo_v7.pt",
             )
-            self.assertEqual(migrated.checkpoint_status, "migrated_v5_baseline")
+            self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
             self.assertTrue(new_path.exists())
             new_weight = migrated.model.trunk[0].weight.detach()
             self.assertTrue(torch.equal(new_weight[:, :old_size], old_weight))
