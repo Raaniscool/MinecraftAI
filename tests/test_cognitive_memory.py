@@ -115,6 +115,28 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertLess(context["features"][1], 0.1)
         self.assertGreater(context["features"][3], 0.5)
 
+    def test_semantic_association_survives_memory_recreation(self) -> None:
+        previous = self.observation(812, health=20.0)
+        current = self.observation(812, health=18.0)
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+        self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.2,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+        )
+
+        restarted_memory = CognitiveMemory(
+            self.connection, "minebrain-test", "run-after-restart"
+        )
+        context = restarted_memory.build_context(self.observation(812))
+        self.assertGreater(context["features"][1], 0.7)
+        self.assertGreater(context["features"][3], 0.0)
+        self.assertEqual(context["working_memory_size"], 0)
+
     def test_death_is_preserved_as_a_compact_episode_reference(self) -> None:
         previous = self.observation(0, health=1.0)
         self.record_observation(1, previous)
