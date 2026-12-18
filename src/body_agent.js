@@ -1753,10 +1753,6 @@ function startBody() {
   bot.on("end", () => {
     console.log("[MINEBRAIN] Disconnected.");
 
-    clearBlockAutonomyTimers();
-    clearCuriosityTimers();
-    if (survivalTimer) clearInterval(survivalTimer);
-    survivalTimer = null;
     if (commandTimer) clearInterval(commandTimer);
     commandTimer = null;
     if (commandInterface) commandInterface.close();
@@ -1764,8 +1760,6 @@ function startBody() {
     if (blockInteraction && blockInteraction.isBusy()) {
       blockInteraction.cancelCurrentDig("adapter_disconnected");
     }
-    if (blockTaskTimer) clearTimeout(blockTaskTimer);
-    blockTaskTimer = null;
     if (observationTimer) clearInterval(observationTimer);
     if (actionTimer) clearTimeout(actionTimer);
 
@@ -1785,8 +1779,6 @@ process.once("SIGINT", () => {
   console.log("\n[MINEBRAIN] Shutdown requested.");
   recordEvent("shutdown_requested");
 
-  clearBlockAutonomyTimers();
-  clearCuriosityTimers();
   if (commandTimer) clearInterval(commandTimer);
   commandTimer = null;
   if (commandInterface) commandInterface.close();
