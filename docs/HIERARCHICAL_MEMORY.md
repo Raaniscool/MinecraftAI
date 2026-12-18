@@ -16,7 +16,7 @@ A bounded, in-process window of the most recent 16 observations. It tracks entit
 
 The existing records table remains the detailed event and observation history. Important episodes are stored as small references to an existing record, not copies of its observation JSON. The reference table is capped at 512 entries per agent and keeps the most salient entries.
 
-An episode becomes salient through novelty, surprising outcomes, large reward magnitude, or a verified terminal death. This curation affects the compact index only. It does not delete underlying records.
+An episode becomes salient through novelty, surprising outcomes, large reward magnitude, or a verified terminal death. This curation affects the compact index only. It does not delete underlying records. Each retained episode is also linked to the entity types visible in its originating observation, allowing later retrieval by association rather than a full history scan.
 
 ### Semantic memory
 
@@ -30,7 +30,7 @@ The neural policy weights and optimizer checkpoint represent learned action beha
 
 ## From memory to the policy
 
-The cognitive memory module retrieves associations only for entity types in the current observation. It appends eight normalized summary features to the policy input:
+The cognitive memory module retrieves associations only for entity types in the current observation. It appends ten normalized summary features to the policy input:
 
 1. Highest learned memory salience among visible entity types.
 2. Highest learned harmful-outcome probability.
@@ -40,10 +40,12 @@ The cognitive memory module retrieves associations only for entity types in the 
 6. Mean observed health loss per exposure, normalized.
 7. Recent harmful-outcome rate in the working window.
 8. Recurrence of currently visible entity types in working memory.
+9. Highest salience among recalled episodes linked to currently visible entities.
+10. Mean recurrence of entity-linked episodic memories for the visible entity types.
 
 It also appends two features for each of the nearest eight visible entities: that entity type's learned harmful-outcome probability and confidence. These are aligned with the same nearest-entity slots used by the ordinary observation encoder. This lets the neural policy distinguish the learned history of one visible entity type from another instead of receiving only a blended risk score.
 
-The policy can learn whether these signals matter and how they interact with health, hunger, equipment, movement, and the rest of its observation. The memory layer does not select fight, flee, eat, or explore.
+The policy can also receive episode counts, salience, and surprise for each visible entity in the compact memory context. It can learn whether these signals matter and how they interact with health, hunger, equipment, movement, and the rest of its observation. The memory layer does not select fight, flee, eat, or explore.
 
 Unknown entities begin uncertain. Novelty can make them salient to memory, but does not automatically make them dangerous. Repeated harmless co-occurrence reduces the estimated harm rate; repeated harmful co-occurrence strengthens the association.
 
@@ -59,7 +61,7 @@ This gives MINEBRAIN a compact long-term summary while preserving original evide
 
 ## Checkpoint compatibility
 
-The expanded memory input creates observation schema 6 and model version 6. Existing v5 model weights are migrated automatically: old input weights are copied unchanged and the eight new input columns are initialized to zero. This preserves the old policy's initial behavior while allowing PPO to learn how to use memory. Old optimizer moments are not reused because their first-layer tensor shape is incompatible. Original v5 checkpoint files are left untouched.
+The expanded memory input creates observation schema 6 and model version 6. Existing v5 model weights are migrated automatically: old input weights are copied unchanged and all 26 new input columns are initialized to zero. This preserves the old policy's initial behavior while allowing PPO to learn how to use memory. Old optimizer moments are not reused because their first-layer tensor shape is incompatible. Original v5 checkpoint files are left untouched.
 
 ## Limitations and validation
 
