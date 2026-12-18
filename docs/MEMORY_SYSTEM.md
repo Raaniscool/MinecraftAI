@@ -76,7 +76,7 @@ The maintenance command needs enough free disk space for a full backup and migra
 
 ## Hierarchical cognitive memory
 
-The working, episodic, semantic, and procedural layers are described in [HIERARCHICAL_MEMORY.md](HIERARCHICAL_MEMORY.md). The neural policy receives eight retrieved memory features. These describe learned associations and uncertainty; they do not trigger prewritten action priorities.
+The working, episodic, semantic, and procedural layers are described in [HIERARCHICAL_MEMORY.md](HIERARCHICAL_MEMORY.md). The neural policy receives eight summary memory features plus learned risk and confidence features aligned with each of its eight nearest-entity slots. These describe learned associations and uncertainty; they do not trigger prewritten action priorities.
 
 ## Memory is not the same as learning
 
