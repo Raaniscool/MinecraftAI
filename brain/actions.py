@@ -165,25 +165,31 @@ def build_action_masks(
     )
 
     nearby_entities = _as_list(observation.get("nearby_entities"))
+    interactable_entity_available = False
+    attackable_entity_available = False
     for index, entity in enumerate(nearby_entities[: len(entity_mask)]):
         if not isinstance(entity, dict):
             continue
         distance = entity.get("distance")
         entity_id = entity.get("entity_id")
-        valid_entity_target = (
+        valid_identity = (
+            isinstance(entity_id, int)
+            and isinstance(distance, (int, float))
+            and 0.0 <= float(distance) <= 4.5
+        )
+        if valid_identity and entity.get("interactable") is True:
+            interactable_entity_available = True
+        if valid_identity and entity.get("attackable_hostile") is True:
+            attackable_entity_available = True
+        selected_target = (
             entity.get("attackable_hostile") is True
             if action_name == "attack_hostile"
             else entity.get("interactable") is True
         )
-        if (
-            valid_entity_target
-            and isinstance(entity_id, int)
-            and isinstance(distance, (int, float))
-            and 0.0 <= float(distance) <= 4.5
-        ):
+        if valid_identity and selected_target:
             entity_mask[index] = True
     action_mask[ACTION_NAMES.index("interact_entity")] = (
-        not is_open and any(entity_mask)
+        not is_open and interactable_entity_available
     )
 
     reported_window_slots = window.get("slot_count")
@@ -217,7 +223,7 @@ def build_action_masks(
         if 9 <= slot <= 44 and _is_item(item):
             inventory_slot_mask[slot] = True
         if (
-            0 <= slot <= 44
+            9 <= slot <= 44
             and _is_item(item)
             and item.get("name") in FOOD_ITEM_NAMES
             and _has_positive_count(item.get("count", 0))
@@ -287,14 +293,9 @@ def build_action_masks(
                        for index in range(PARAMETER_HEAD_SIZES["target_index"])]
 
     action_mask[ACTION_NAMES.index("attack_hostile")] = (
-        not is_open and any(entity_mask) if action_name == "attack_hostile"
-        else not is_open and any(
-            isinstance(entity, dict)
-            and entity.get("attackable_hostile") is True
-            and isinstance(entity.get("entity_id"), int)
-            and isinstance(entity.get("distance"), (int, float))
-            and 0.0 <= float(entity["distance"]) <= 4.5
-            for entity in nearby_entities[:8]
+        not is_open and (
+            any(entity_mask) if action_name == "attack_hostile"
+            else attackable_entity_available
         )
     )
 
