@@ -49,6 +49,32 @@ function makeBot() {
   return bot;
 }
 
+test("policy selects an exact recipe candidate and missing targets do not trigger crafting", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-crafting-policy-"));
+  try {
+    const bot = makeBot();
+    const crafting = createCraftingAutonomy(bot, {
+      statePath: path.join(directory, "crafting.json")
+    });
+    const candidates = crafting.candidates();
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].output, "oak_planks");
+
+    const unavailable = await crafting.runCycle("neural_policy");
+    assert.equal(unavailable.reason, "neural_recipe_target_required");
+    assert.equal(bot.inventory.items().some(item => item.name === "oak_planks"), false);
+
+    const selected = crafting.decisionForCandidate(candidates[0]);
+    assert.equal(selected.action, "craft");
+    assert.equal(selected.output, "oak_planks");
+    const result = await crafting.runCycle("neural_policy", selected);
+    assert.equal(result.success, true);
+    assert.equal(result.output, "oak_planks");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("craft output filter allows useful building outputs and excludes weapon outputs", () => {
   assert.equal(isSafeCraftOutput("oak_planks"), true);
   assert.equal(isSafeCraftOutput("crafting_table"), true);
