@@ -13,6 +13,7 @@ from brain.encoder import (
     CURIOSITY_FEATURE_COUNT,
     ENTITY_FEATURES_PER_TARGET,
     HOSTILE_FEATURE_COUNT,
+    MEMORY_FEATURE_COUNT,
     NEARBY_ENTITY_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
@@ -161,15 +162,15 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v5_encodes_hostiles_entities_inventory_and_open_window(self) -> None:
+    def test_schema_v6_encodes_hostiles_entities_inventory_and_open_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 5)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 6)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
-            len(encoded) - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
+            len(encoded) - MEMORY_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
         )
         hostile_features_start = window_metadata_start + WINDOW_META_FEATURES
         self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
