@@ -381,7 +381,14 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.eval_trained and not DEFAULT_TRAINED_CHECKPOINT_PATH.exists():
+    legacy_trained_checkpoint = DEFAULT_TRAINED_CHECKPOINT_PATH.with_name(
+        DEFAULT_TRAINED_CHECKPOINT_PATH.name.replace("_v6.pt", "_v5.pt")
+    )
+    if (
+        args.eval_trained
+        and not DEFAULT_TRAINED_CHECKPOINT_PATH.exists()
+        and not legacy_trained_checkpoint.exists()
+    ):
         parser.error(
             "No trained checkpoint exists yet: "
             f"{DEFAULT_TRAINED_CHECKPOINT_PATH}. Run PPO training first."
@@ -399,13 +406,14 @@ def main() -> None:
     connection = open_database(args.db)
     connection.close()
 
+    evaluation_path = DEFAULT_TRAINED_CHECKPOINT_PATH
+    if args.eval_trained and not evaluation_path.exists() and legacy_trained_checkpoint.exists():
+        evaluation_path = legacy_trained_checkpoint
     agent = BrainAgent(
         seed=args.seed,
         temperature=args.temperature,
         train=not (args.baseline or args.eval_trained),
-        evaluation_checkpoint_path=(
-            DEFAULT_TRAINED_CHECKPOINT_PATH if args.eval_trained else None
-        ),
+        evaluation_checkpoint_path=(evaluation_path if args.eval_trained else None),
     )
     logging.info("Checkpoint status: %s", agent.checkpoint_status)
     logging.info(
