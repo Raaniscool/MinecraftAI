@@ -105,94 +105,17 @@ let combatEngagement = null;
 let lastMovementStateSignature = null;
 const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
-let curiosityTimer = null;
-let curiosityExperimentInitialTimer = null;
-let curiosityExperimentTimer = null;
 let curiosityExperimentBusy = false;
-let craftingInitialTimer = null;
-let craftingTimer = null;
-let blockTaskTimer = null;
-let blockTaskStarted = false;
-let blockAutonomyInitialTimer = null;
-let blockAutonomyTimer = null;
 let worldActionBusy = false;
 let shuttingDown = false;
-let lastCuriosityQuestionId = null;
 let lastCuriosityObservationAt = 0;
-let activeCuriosityProbe = null;
 let userPaused = false;
 let activeUserCommand = null;
 let commandInterface = null;
 let commandTimer = null;
-let survivalTimer = null;
-let survivalFallbackNoticeLogged = false;
-let lastSurvivalWarningAt = 0;
-let lastSurvivalEatAt = 0;
 let lastFoodSearchEmptyEventAt = 0;
 
 function recordEvent(eventType, details = {}) {
-  if (eventType === "navigation_goal_reached" && activeCuriosityProbe && curiosity) {
-    const probe = activeCuriosityProbe;
-    let observed = null;
-    try {
-      observed = curiosity.observe();
-    } catch (error) {
-      console.warn("[MINEBRAIN CURIOSITY] Could not collect route-arrival evidence:", error.message);
-    }
-    const evidence = {
-      reached_target: details.target || null,
-      observed_region: observed ? observed.region : null,
-      visible_block_types: observed ? observed.visible_block_types : [],
-      nearby_entity_types: observed ? observed.nearby_entity_types : [],
-      new_block_types: observed ? observed.new_block_types : [],
-      new_entity_types: observed ? observed.new_entity_types : [],
-      novelty_score: observed ? observed.novelty_score : null
-    };
-    const updated = curiosity.recordQuestionResult(probe.question_id, {
-      success: Boolean(observed),
-      answered: false,
-      terminal: false,
-      reason: observed ? "exploration_arrival_evidence_recorded" : "arrival_observation_unavailable",
-      evidence
-    });
-    recordEvent("curiosity_experiment_evidence", {
-      question_id: probe.question_id,
-      status: updated ? updated.status : "missing",
-      evidence_count: updated && Array.isArray(updated.evidence) ? updated.evidence.length : 0,
-      evidence
-    });
-    if (updated && updated.status === "evidence_ready") {
-      activeCuriosityProbe = null;
-      recordEvent("curiosity_hypothesis_evidence_ready", {
-        question_id: probe.question_id,
-        answered: false,
-        evidence_count: updated.evidence.length,
-        note: "Evidence was gathered repeatedly; no causal explanation has been asserted."
-      });
-    }
-  } else if (eventType === "navigation_goal_failed" && activeCuriosityProbe && curiosity) {
-    const probe = activeCuriosityProbe;
-    const updated = curiosity.recordQuestionResult(probe.question_id, {
-      success: false,
-      answered: false,
-      terminal: false,
-      reason: details.reason || "exploration_route_failed",
-      evidence: { failed_target: details.target || null }
-    });
-    activeCuriosityProbe = null;
-    recordEvent("curiosity_experiment_evidence", {
-      question_id: probe.question_id,
-      status: updated ? updated.status : "missing",
-      reason: details.reason || "exploration_route_failed"
-    });
-  } else if (eventType === "navigation_stopped" && activeCuriosityProbe) {
-    recordEvent("curiosity_experiment_interrupted", {
-      question_id: activeCuriosityProbe.question_id,
-      reason: details.reason || "navigation_stopped"
-    });
-    activeCuriosityProbe = null;
-  }
-
   const event = {
     ...details,
     event_type: eventType,
@@ -245,26 +168,6 @@ function clearControls() {
     movementAuthority.release(activeMovementLease, "controls_cleared");
     activeMovementLease = null;
   }
-}
-
-function clearBlockAutonomyTimers() {
-  if (blockAutonomyInitialTimer) clearTimeout(blockAutonomyInitialTimer);
-  if (blockAutonomyTimer) clearInterval(blockAutonomyTimer);
-  blockAutonomyInitialTimer = null;
-  blockAutonomyTimer = null;
-}
-
-function clearCuriosityTimers() {
-  if (curiosityTimer) clearInterval(curiosityTimer);
-  if (curiosityExperimentInitialTimer) clearTimeout(curiosityExperimentInitialTimer);
-  if (curiosityExperimentTimer) clearInterval(curiosityExperimentTimer);
-  if (craftingInitialTimer) clearTimeout(craftingInitialTimer);
-  if (craftingTimer) clearInterval(craftingTimer);
-  curiosityTimer = null;
-  curiosityExperimentInitialTimer = null;
-  curiosityExperimentTimer = null;
-  craftingInitialTimer = null;
-  craftingTimer = null;
 }
 
 function runCuriosityObservation(trigger = "scheduled") {
@@ -1803,17 +1706,11 @@ function startBody() {
   });
 
   bot.on("death", () => {
-    clearBlockAutonomyTimers();
-    clearCuriosityTimers();
-    if (survivalTimer) clearInterval(survivalTimer);
-    survivalTimer = null;
     if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
     if (blockInteraction && blockInteraction.isBusy()) {
       blockInteraction.cancelCurrentDig("death");
     }
-    if (blockTaskTimer) clearTimeout(blockTaskTimer);
-    blockTaskTimer = null;
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
@@ -1831,7 +1728,6 @@ function startBody() {
           try {
             if (userPaused) {
               navigator.stop("respawn_while_user_paused");
-            } else {
             }
             if (!userPaused && activeUserCommand &&
               (activeUserCommand.type === "gather" || activeUserCommand.type === "find_food")) {
@@ -1891,8 +1787,6 @@ process.once("SIGINT", () => {
 
   clearBlockAutonomyTimers();
   clearCuriosityTimers();
-  if (survivalTimer) clearInterval(survivalTimer);
-  survivalTimer = null;
   if (commandTimer) clearInterval(commandTimer);
   commandTimer = null;
   if (commandInterface) commandInterface.close();
@@ -1900,8 +1794,6 @@ process.once("SIGINT", () => {
   if (blockInteraction && blockInteraction.isBusy()) {
     blockInteraction.cancelCurrentDig("shutdown");
   }
-  if (blockTaskTimer) clearTimeout(blockTaskTimer);
-  blockTaskTimer = null;
   if (observationTimer) clearInterval(observationTimer);
   if (actionTimer) clearTimeout(actionTimer);
   observationTimer = null;
