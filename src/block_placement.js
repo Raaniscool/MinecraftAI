@@ -34,7 +34,7 @@ function findPlaceableInventoryCandidates(bot) {
     : [];
   const candidates = [];
 
-  for (let slot = 9; slot <= 44; slot += 1) {
+  for (let slot = 9; slot <= 45; slot += 1) {
     const item = slots[slot];
     if (!item || !Number.isInteger(Number(item.count)) || Number(item.count) <= 0) continue;
     if (!isPlaceableBlockItem(bot, item)) continue;
@@ -146,7 +146,7 @@ async function placeSelectedBlock(bot, inventorySlot, candidate) {
   if (!bot || !bot.entity || !bot.inventory || typeof bot.placeBlock !== "function") {
     return { success: false, reason: "block_placement_unavailable" };
   }
-  if (!Number.isInteger(inventorySlot) || inventorySlot < 9 || inventorySlot > 44) {
+  if (!Number.isInteger(inventorySlot) || inventorySlot < 9 || inventorySlot > 45) {
     return { success: false, reason: "invalid_block_inventory_slot" };
   }
   if (
