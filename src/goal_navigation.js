@@ -1,18 +1,10 @@
 "use strict";
 
-const DEFAULT_GOAL_DISTANCE = 24;
 const DEFAULT_GOAL_RADIUS = 2;
 const DEFAULT_SEARCH_RADIUS = 64;
 const DEFAULT_STUCK_TIMEOUT_MS = 5500;
 const DEFAULT_MAX_STUCK_RECOVERIES = 2;
 const MOVEMENT_PROGRESS_EPSILON = 0.18;
-
-const DIRECTIONS = [
-  { name: "east", x: 1, z: 0 },
-  { name: "south", x: 0, z: 1 },
-  { name: "west", x: -1, z: 0 },
-  { name: "north", x: 0, z: -1 }
-];
 
 function createGoalNavigator(bot, options = {}) {
   const api = options.pathfinderApi || require("mineflayer-pathfinder");
@@ -26,12 +18,6 @@ function createGoalNavigator(bot, options = {}) {
   const recordEvent =
     typeof options.recordEvent === "function" ? options.recordEvent : () => {};
   const hostileEntityNames = Array.from(options.hostileEntityNames || []);
-  const goalProvider = typeof options.goalProvider === "function"
-    ? options.goalProvider
-    : null;
-  const goalDistance = Number.isFinite(options.goalDistance)
-    ? Math.max(8, Math.min(48, Math.floor(options.goalDistance)))
-    : DEFAULT_GOAL_DISTANCE;
   const goalRadius = Number.isFinite(options.goalRadius)
     ? Math.max(1, Math.min(5, Math.floor(options.goalRadius)))
     : DEFAULT_GOAL_RADIUS;
@@ -53,11 +39,7 @@ function createGoalNavigator(bot, options = {}) {
   let activeGoal = null;
   let activeTarget = null;
   let enabled = false;
-  let suspended = false;
   let listenersBound = false;
-  let nextDirection = 0;
-  let goalAdvancePending = false;
-  let manualGoal = false;
   let recoveryMode = false;
   let stuckRecoveries = 0;
   let lastProgressPosition = null;
@@ -96,12 +78,8 @@ function createGoalNavigator(bot, options = {}) {
 
   function configureMovements() {
     movements = new Movements(bot);
-
-    // The first planner should navigate without altering the world.
     movements.canDig = false;
     movements.allow1by1towers = false;
-    // After ordinary replanning fails, permit the pathfinder's bounded parkour
-    // planner while continuing to forbid digging and unsafe drops.
     movements.allowParkour = recoveryMode;
     movements.allowSprinting = recoveryMode;
     movements.canOpenDoors = false;
@@ -115,14 +93,10 @@ function createGoalNavigator(bot, options = {}) {
     movements.entitiesToAvoid = new Set(hostileEntityNames);
 
     const blocksToAvoid = new Set(movements.blocksToAvoid || []);
-    const blockNames = ["lava", "flowing_lava", "fire", "soul_fire"];
-    for (const name of blockNames) {
-      const block = bot.registry &&
-        bot.registry.blocksByName &&
+    for (const name of ["lava", "flowing_lava", "fire", "soul_fire"]) {
+      const block = bot.registry && bot.registry.blocksByName &&
         bot.registry.blocksByName[name];
-      if (block && Number.isInteger(block.id)) {
-        blocksToAvoid.add(block.id);
-      }
+      if (block && Number.isInteger(block.id)) blocksToAvoid.add(block.id);
     }
     movements.blocksToAvoid = blocksToAvoid;
 
@@ -132,121 +106,22 @@ function createGoalNavigator(bot, options = {}) {
     bot.pathfinder.searchRadius = searchRadius;
   }
 
-  function assignNextGoal(origin, reason) {
-    if (
-      !origin ||
-      !Number.isFinite(Number(origin.x)) ||
-      !Number.isFinite(Number(origin.z))
-    ) {
-      enabled = false;
-      activeGoal = null;
-      activeTarget = null;
-      notifyControl(false, "invalid_origin");
-      recordEvent("navigation_stopped", {
-        reason: "invalid_origin",
-        trigger: reason
-      });
-      return false;
-    }
-
-    let selected = null;
-    if (goalProvider) {
-      try {
-        selected = goalProvider(origin, { reason, goalDistance });
-      } catch (error) {
-        recordEvent("navigation_goal_provider_failed", {
-          reason,
-          message: error && error.message ? error.message : String(error)
-        });
-      }
-    }
-
-    const fallbackDirection = DIRECTIONS[nextDirection % DIRECTIONS.length];
-    const direction = selected && typeof selected.direction === "string"
-      ? selected.direction
-      : fallbackDirection.name;
-    const target = selected &&
-      Number.isFinite(Number(selected.x)) &&
-      Number.isFinite(Number(selected.z))
-      ? {
-          x: Math.round(Number(selected.x)),
-          z: Math.round(Number(selected.z))
-        }
-      : {
-          x: Math.round(Number(origin.x) + fallbackDirection.x * goalDistance),
-          z: Math.round(Number(origin.z) + fallbackDirection.z * goalDistance)
-        };
-
-    activeGoal = new GoalNearXZ(target.x, target.z, goalRadius);
-    goalAdvancePending = false;
-    manualGoal = false;
-    activeTarget = {
-      ...target,
-      direction,
-      ...(selected && Number.isFinite(Number(selected.curiosity_score))
-        ? { curiosity_score: Number(selected.curiosity_score) }
-        : {}),
-      ...(selected && typeof selected.region === "string"
-        ? { region: selected.region }
-        : {})
-    };
-    enabled = true;
-    captureProgressBaseline();
-
-    // Claim movement before activating the pathfinder so existing controls are
-    // cleared before A* starts issuing its own movement inputs.
-    if (!suspended) {
-      notifyControl(true, reason);
-      bot.pathfinder.setGoal(activeGoal);
-    }
-    recordEvent("navigation_goal_set", {
-      target: targetDetails(),
-      range: goalRadius,
-      reason
-    });
-    return true;
-  }
-
   function bindEvents() {
     if (listenersBound) return;
     listenersBound = true;
 
     bot.on("goal_reached", () => {
-      if (!enabled || suspended || !activeGoal || goalAdvancePending) return;
-
+      if (!enabled || !activeGoal) return;
       const reachedTarget = targetDetails();
-      goalAdvancePending = true;
-      recordEvent("navigation_goal_reached", {
-        target: reachedTarget
-      });
-
-      if (manualGoal) {
-        setImmediate(() => {
-          if (!manualGoal || !goalAdvancePending) return;
-          manualGoal = false;
-          stop("manual_goal_reached");
-          recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
-        });
-        return;
-      }
-
-      // The pathfinder clears its completed goal after emitting this event.
-      // Defer the next setGoal call so that cleanup cannot erase the new target.
       setImmediate(() => {
-        if (!enabled || !goalAdvancePending) return;
-        goalAdvancePending = false;
-        if (!goalProvider) nextDirection += 1;
-        if (bot.entity && bot.entity.position) {
-          assignNextGoal(bot.entity.position, "goal_reached");
-        } else {
-          stop("goal_reached_without_position");
-        }
+        if (!enabled || !activeGoal) return;
+        stop("explicit_destination_reached");
+        recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
       });
     });
 
     bot.on("path_update", result => {
       if (!result || !result.status) return;
-
       recordEvent("navigation_path_update", {
         status: result.status,
         target: targetDetails(),
@@ -256,7 +131,6 @@ function createGoalNavigator(bot, options = {}) {
       if (
         (result.status === "noPath" || result.status === "timeout") &&
         enabled &&
-        !suspended &&
         bot.pathfinder.goal === activeGoal
       ) {
         if (stuckRecoveries < maxStuckRecoveries) {
@@ -268,16 +142,16 @@ function createGoalNavigator(bot, options = {}) {
           captureProgressBaseline();
           const attempt = stuckRecoveries;
           const failedTarget = targetDetails();
-          const mode = recoveryMode ? "parkour_replan" : "pathfinder_replan";
+          const failedGoal = activeGoal;
           bot.pathfinder.setGoal(null);
           setImmediate(() => {
-            if (!enabled || suspended || !activeGoal) return;
+            if (!enabled || activeGoal !== failedGoal) return;
             bot.pathfinder.setGoal(activeGoal);
             notifyControl(true, "path_update_recovery_" + attempt);
           });
           recordEvent("navigation_recovery_attempted", {
             attempt,
-            mode,
+            mode: recoveryMode ? "parkour_replan" : "pathfinder_replan",
             trigger_status: result.status,
             target: failedTarget
           });
@@ -287,21 +161,13 @@ function createGoalNavigator(bot, options = {}) {
         const failedTarget = targetDetails();
         const failedGoal = activeGoal;
         enabled = false;
-        suspended = false;
-        goalAdvancePending = false;
-        manualGoal = false;
         notifyControl(false, "path_failed");
         activeGoal = null;
         activeTarget = null;
-
-        // path_update is emitted before the pathfinder assigns its result.path.
-        // Defer setGoal(null) so a partial best-path cannot overwrite the stop.
+        lastProgressPosition = null;
         setImmediate(() => {
-          if (bot.pathfinder.goal === failedGoal) {
-            bot.pathfinder.setGoal(null);
-          }
+          if (bot.pathfinder.goal === failedGoal) bot.pathfinder.setGoal(null);
         });
-
         recordEvent("navigation_goal_failed", {
           reason: result.status === "noPath" ? "no_path" : "timeout",
           target: failedTarget
@@ -317,53 +183,23 @@ function createGoalNavigator(bot, options = {}) {
     });
   }
 
-  function start(reason = "spawn") {
-    if (
-      !bot ||
-      !bot.entity ||
-      !bot.entity.position ||
-      !bot.pathfinder ||
-      typeof bot.pathfinder.setGoal !== "function"
-    ) {
-      throw new Error("The Mineflayer pathfinder is not ready to start.");
-    }
-
-    if (enabled) bot.pathfinder.setGoal(null);
-    configureMovements();
-    bindEvents();
-    enabled = true;
-    suspended = false;
-    goalAdvancePending = false;
-    recoveryMode = false;
-    stuckRecoveries = 0;
-    return assignNextGoal(bot.entity.position, reason);
-  }
-
-  function goTo(position, reason = "manual_command") {
+  function goTo(position, reason = "explicit_destination") {
     if (
       !position ||
       !Number.isFinite(Number(position.x)) ||
       !Number.isFinite(Number(position.z)) ||
-      !bot || !bot.entity || !bot.pathfinder ||
+      !bot ||
+      !bot.entity ||
+      !bot.pathfinder ||
       typeof bot.pathfinder.setGoal !== "function"
     ) return false;
 
-    if (enabled && activeGoal) {
-      const replacedTarget = targetDetails();
-      bot.pathfinder.setGoal(null);
-      recordEvent("navigation_stopped", {
-        reason: "superseded_by_manual_goal",
-        target: replacedTarget
-      });
-    }
+    if (enabled && activeGoal) stop("superseded_by_explicit_destination");
     configureMovements();
     bindEvents();
     enabled = true;
-    suspended = false;
-    goalAdvancePending = false;
     recoveryMode = false;
     stuckRecoveries = 0;
-    manualGoal = true;
     const target = {
       x: Math.round(Number(position.x)),
       z: Math.round(Number(position.z)),
@@ -385,60 +221,23 @@ function createGoalNavigator(bot, options = {}) {
   function stop(reason = "stopped") {
     const hadGoal = Boolean(activeGoal);
     enabled = false;
-    suspended = false;
-    goalAdvancePending = false;
-    manualGoal = false;
-    notifyControl(false, reason);
     lastProgressPosition = null;
     activeGoal = null;
     activeTarget = null;
+    recoveryMode = false;
+    stuckRecoveries = 0;
+    notifyControl(false, reason);
 
     if (bot && bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
       bot.pathfinder.setGoal(null);
     } else if (bot && bot.pathfinder && typeof bot.pathfinder.stop === "function") {
       bot.pathfinder.stop();
     }
-
-    if (hadGoal) {
-      recordEvent("navigation_stopped", { reason });
-    }
-  }
-
-  function suspendForThreat(threat) {
-    if (!enabled || !activeGoal || suspended) return false;
-
-    suspended = true;
-    notifyControl(false, "suspended_for_threat");
-    // stop() waits for the next node; clearing the goal releases route controls now.
-    bot.pathfinder.setGoal(null);
-    recordEvent("navigation_suspended", {
-      reason: "nearby_hostile",
-      hostile_name: threat && threat.name ? threat.name : "unknown",
-      hostile_distance:
-        threat && Number.isFinite(Number(threat.distance))
-          ? Number(Number(threat.distance).toFixed(2))
-          : null,
-      target: targetDetails()
-    });
-    return true;
-  }
-
-  function resumeAfterThreat() {
-    if (!enabled || !activeGoal || !suspended) return false;
-
-    suspended = false;
-    captureProgressBaseline();
-    notifyControl(true, "resumed_after_threat");
-    bot.pathfinder.setGoal(activeGoal);
-    recordEvent("navigation_resumed", {
-      reason: "hostile_no_longer_nearby",
-      target: targetDetails()
-    });
-    return true;
+    if (hadGoal) recordEvent("navigation_stopped", { reason });
   }
 
   function checkProgress(now = clock()) {
-    if (!enabled || suspended || !activeGoal || !bot || !bot.entity || !bot.entity.position) {
+    if (!enabled || !activeGoal || !bot || !bot.entity || !bot.entity.position) {
       return { checked: false, reason: "navigation_not_active" };
     }
 
@@ -453,8 +252,6 @@ function createGoalNavigator(bot, options = {}) {
       return { checked: true, moved: false, reason: "baseline_created" };
     }
 
-    // GoalNearXZ measures horizontal progress. Vertical bobbing or jumping in
-    // place must not hide a bot that is still wedged against the same wall.
     const distance = Math.hypot(
       current.x - lastProgressPosition.x,
       current.z - lastProgressPosition.z
@@ -467,11 +264,12 @@ function createGoalNavigator(bot, options = {}) {
       if (recoveryMode) {
         recoveryMode = false;
         configureMovements();
-        if (enabled && !suspended && activeGoal) bot.pathfinder.setGoal(activeGoal);
+        if (enabled && activeGoal) bot.pathfinder.setGoal(activeGoal);
       }
       if (recovered) {
         recordEvent("navigation_recovery_succeeded", {
-          target: targetDetails(), distance_moved: Number(distance.toFixed(2))
+          target: targetDetails(),
+          distance_moved: Number(distance.toFixed(2))
         });
       }
       return { checked: true, moved: true, distance };
@@ -499,9 +297,10 @@ function createGoalNavigator(bot, options = {}) {
       lastProgressPosition = current;
       lastProgressAt = now;
       const attempt = stuckRecoveries;
+      const targetGoal = activeGoal;
       bot.pathfinder.setGoal(null);
       setImmediate(() => {
-        if (!enabled || suspended || !activeGoal) return;
+        if (!enabled || activeGoal !== targetGoal) return;
         bot.pathfinder.setGoal(activeGoal);
         notifyControl(true, "stuck_recovery_attempt_" + attempt);
       });
@@ -513,10 +312,8 @@ function createGoalNavigator(bot, options = {}) {
       return { checked: true, moved: false, recovered: true, attempt };
     }
 
+    const failedGoal = activeGoal;
     enabled = false;
-    suspended = false;
-    goalAdvancePending = false;
-    manualGoal = false;
     activeGoal = null;
     activeTarget = null;
     lastProgressPosition = null;
@@ -527,26 +324,17 @@ function createGoalNavigator(bot, options = {}) {
       target: failedTarget,
       recovery_attempts: stuckRecoveries
     });
-    return { checked: true, moved: false, recovered: false, exhausted: true };
+    return { checked: true, moved: false, recovered: false, exhausted: true, goal: failedGoal };
   }
 
   function isControlling() {
-    return enabled && (Boolean(activeGoal) || goalAdvancePending) && !suspended;
-  }
-
-  function isSuspended() {
-    return suspended;
+    return enabled && Boolean(activeGoal);
   }
 
   return {
-    start,
-    restart: start,
     goTo,
     stop,
-    suspendForThreat,
-    resumeAfterThreat,
     isControlling,
-    isSuspended,
     checkProgress,
     get target() {
       return targetDetails();
@@ -555,12 +343,10 @@ function createGoalNavigator(bot, options = {}) {
 }
 
 module.exports = {
-  DEFAULT_GOAL_DISTANCE,
   DEFAULT_GOAL_RADIUS,
   DEFAULT_SEARCH_RADIUS,
   DEFAULT_STUCK_TIMEOUT_MS,
   DEFAULT_MAX_STUCK_RECOVERIES,
   MOVEMENT_PROGRESS_EPSILON,
-  DIRECTIONS,
   createGoalNavigator
 };
