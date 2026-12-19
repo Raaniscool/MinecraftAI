@@ -251,7 +251,7 @@ class BrainAgent:
     def _load_or_create_baseline(self) -> str:
         legacy_paths = [
             self.checkpoint_path.with_name(
-                self.checkpoint_path.name.replace("_v8.pt", f"_v{version}.pt")
+                self.checkpoint_path.name.replace("_v9.pt", f"_v{version}.pt")
             )
             for version in (8, 7, 6, 5)
         ]
@@ -264,7 +264,10 @@ class BrainAgent:
                 source_path, map_location="cpu", weights_only=True
             )
             checkpoint = self._validate_checkpoint(checkpoint, "Baseline checkpoint")
-            migrated = bool(\n                checkpoint.get("_migrated_observation_schema")\n                or checkpoint.get("_migrated_policy_semantics")\n            )
+            migrated = bool(
+                checkpoint.get("_migrated_observation_schema")
+                or checkpoint.get("_migrated_policy_semantics")
+            )
             self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
             if migrated:
                 self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,9 +307,9 @@ class BrainAgent:
     def _load_trained_checkpoint(self) -> str:
         legacy_paths = [
             self.trained_checkpoint_path.with_name(
-                self.trained_checkpoint_path.name.replace("_v8.pt", f"_v{version}.pt")
+                self.trained_checkpoint_path.name.replace("_v9.pt", f"_v{version}.pt")
             )
-            for version in (7, 6, 5)
+            for version in (8, 7, 6, 5)
         ]
         source_path = next((
             candidate for candidate in [self.trained_checkpoint_path, *legacy_paths]
@@ -319,7 +322,11 @@ class BrainAgent:
             source_path, map_location="cpu", weights_only=True
         )
         checkpoint = self._validate_checkpoint(checkpoint, "PPO checkpoint")
-        migrated = bool(\n            checkpoint.get("_migrated_candidate_schema")\n            or checkpoint.get("_migrated_observation_schema")\n            or checkpoint.get("_migrated_policy_semantics")\n        )
+        migrated = bool(
+            checkpoint.get("_migrated_candidate_schema")
+            or checkpoint.get("_migrated_observation_schema")
+            or checkpoint.get("_migrated_policy_semantics")
+        )
         self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
 
         training_state = checkpoint.get("training_state")
