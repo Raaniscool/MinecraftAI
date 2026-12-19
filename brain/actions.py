@@ -25,7 +25,7 @@ ACTION_NAMES = (
     "gather_resource",
     "eat_food",
     "investigate",
-    "attack_hostile",
+    "attack_entity",
 )
 
 PARAMETER_HEAD_SIZES = {
@@ -47,7 +47,7 @@ ACTION_PARAMETER_HEADS = {
     "inventory_select_hotbar": ("hotbar_slot",),
     "activate_block": ("activate_target_index",),
     "interact_entity": ("entity_index",),
-    "attack_hostile": ("entity_index",),
+    "attack_entity": ("entity_index",),
     "eat_food": ("inventory_slot",),
     "craft_item": ("target_index",),
     "gather_resource": ("target_index",),
@@ -179,11 +179,11 @@ def build_action_masks(
         )
         if valid_identity and entity.get("interactable") is True:
             interactable_entity_available = True
-        if valid_identity and entity.get("attackable_hostile") is True:
+        if valid_identity and not entity.get("username") and entity.get("type") != "player":
             attackable_entity_available = True
         selected_target = (
             entity.get("attackable_hostile") is True
-            if action_name == "attack_hostile"
+            if action_name == "attack_entity"
             else entity.get("interactable") is True
         )
         if valid_identity and selected_target:
@@ -292,9 +292,9 @@ def build_action_masks(
         target_mask = [index < min(8, len(questions)) and isinstance(questions[index], dict)
                        for index in range(PARAMETER_HEAD_SIZES["target_index"])]
 
-    action_mask[ACTION_NAMES.index("attack_hostile")] = (
+    action_mask[ACTION_NAMES.index("attack_entity")] = (
         not is_open and (
-            any(entity_mask) if action_name == "attack_hostile"
+            any(entity_mask) if action_name == "attack_entity"
             else attackable_entity_available
         )
     )
