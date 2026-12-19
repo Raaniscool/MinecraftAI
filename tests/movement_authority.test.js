@@ -2,48 +2,52 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { createMovementAuthority } = require("../src/movement_authority");
+const { createMovementAuthority, DEFAULT_PRIORITIES } = require("../src/movement_authority");
 
 test("only the current movement lease can release its ownership", () => {
   const authority = createMovementAuthority();
   const policy = authority.acquire("neural_policy");
-  const safety = authority.acquire("safety_override");
+  const pathfinder = authority.acquire("pathfinder");
 
   assert.ok(policy);
-  assert.ok(safety);
-  assert.equal(authority.owns("safety_override"), true);
+  assert.ok(pathfinder);
+  assert.equal(authority.owns("pathfinder"), true);
   assert.equal(authority.release(policy, "stale_timer"), false);
-  assert.equal(authority.owns("safety_override"), true);
-  assert.equal(authority.release(safety, "action_finished"), true);
+  assert.equal(authority.owns("pathfinder"), true);
+  assert.equal(authority.release(pathfinder, "explicit_route_finished"), true);
   assert.equal(authority.snapshot(), null);
 });
 
-test("higher priority safety controller can preempt ordinary policy movement", () => {
+test("safety override is not an authorized movement controller", () => {
+  const events = [];
+  const authority = createMovementAuthority({
+    recordEvent(name, details) { events.push({ name, details }); }
+  });
+
+  const policy = authority.acquire("neural_policy");
+  const override = authority.acquire("safety_override", { reason: "urgent_threat" });
+
+  assert.ok(policy);
+  assert.equal(override, null);
+  assert.equal(authority.owns("neural_policy"), true);
+  assert.equal(events.some(event =>
+    event.name === "movement_control_rejected" &&
+    event.details.reason === "controller_not_authorized"
+  ), true);
+  assert.equal(Object.hasOwn(DEFAULT_PRIORITIES, "safety_override"), false);
+});
+
+test("a higher priority explicit path executor can preempt policy movement", () => {
   const events = [];
   const authority = createMovementAuthority({
     recordEvent(name, details) { events.push({ name, details }); }
   });
 
   authority.acquire("neural_policy");
-  const emergency = authority.acquire("safety_override", { reason: "urgent_threat" });
-  assert.equal(authority.owns("safety_override"), true);
-  assert.equal(events.some(event => event.name === "movement_control_preempted"), true);
-  assert.ok(emergency);
-});
-
-test("lower priority policy cannot take control away from pathfinding", () => {
-  const events = [];
-  const authority = createMovementAuthority({
-    recordEvent(name, details) { events.push({ name, details }); }
-  });
-
-  authority.acquire("pathfinder");
-  assert.equal(authority.acquire("neural_policy"), null);
+  const path = authority.acquire("pathfinder", { reason: "explicit_user_destination" });
   assert.equal(authority.owns("pathfinder"), true);
-  assert.equal(events.some(event =>
-    event.name === "movement_control_rejected" &&
-    event.details.reason === "higher_priority_controller_active"
-  ), true);
+  assert.equal(events.some(event => event.name === "movement_control_preempted"), true);
+  assert.ok(path);
 });
 
 test("same controller can refresh its lease without competing with itself", () => {
@@ -57,13 +61,12 @@ test("same controller can refresh its lease without competing with itself", () =
   assert.equal(authority.release(second), true);
 });
 
-test("an explicit policy movement request can take over after pathfinder releases its lease", () => {
+test("the policy can take control after the explicit route releases its lease", () => {
   const authority = createMovementAuthority();
   const pathfinder = authority.acquire("pathfinder");
   assert.ok(pathfinder);
-  assert.equal(authority.owns("pathfinder"), true);
 
-  assert.equal(authority.release(pathfinder, "policy_selected_direct_movement"), true);
+  assert.equal(authority.release(pathfinder, "explicit_destination_finished"), true);
   const policy = authority.acquire("neural_policy", { action: "forward" });
   assert.ok(policy);
   assert.equal(authority.owns("neural_policy"), true);
