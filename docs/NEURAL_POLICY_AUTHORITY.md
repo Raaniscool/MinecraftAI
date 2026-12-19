@@ -42,7 +42,7 @@ The policy receives:
 - Visible resource candidates, craftable recipe candidates, open curiosity questions, and short-range terrain affordances.
 - Statistical memory features derived from past entity-associated health changes and recalled episodes.
 
-The policy's action vocabulary contains 22 actions. Its action output and parameter-head dimensions are unchanged by renaming attack_hostile to attack_entity, so the v8 checkpoint tensor shapes remain compatible. The six entity-proximity input features are now generic nearest-entity count/type/relative-position/distance features rather than hand-labelled hostile features. The observation schema remains v8 at 741 features.
+The policy's action vocabulary contains 22 actions. Its action output and parameter-head dimensions are unchanged by renaming attack_hostile to attack_entity. The observation schema remains v8 at 741 features. Six former hostile-summary input positions are retained as zero-filled compatibility slots so old checkpoint weights at those positions have no effect; the actual nearby entities are already represented individually in the generic eight-entity observation slots.
 
 ## Explicit operator commands
 
