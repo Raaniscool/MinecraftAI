@@ -1126,7 +1126,7 @@ function createBlockAutonomy(bot, options = {}) {
       return { success: false, action: "idle", reason: "action_limit_reached" };
     }
 
-    const decision = plannedDecision || (trigger === "neural_policy" ? null : chooseDecision());
+    const decision = plannedDecision || (trigger === "user_command" ? chooseDecision() : null);
     if (!decision) {
       return { success: false, action: "idle", reason: "neural_resource_target_required" };
     }
