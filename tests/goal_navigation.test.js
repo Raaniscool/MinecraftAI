@@ -48,7 +48,6 @@ function makeNavigator(bot, events = [], options = {}) {
   return createGoalNavigator(bot, {
     ...options,
     recordEvent(name, details) { events.push({ name, details }); },
-    hostileEntityNames: ["zombie", "skeleton"],
     pathfinderApi: {
       Movements: FakeMovements,
       goals: { GoalNearXZ: FakeGoalNearXZ }
@@ -95,7 +94,7 @@ test("executes only an explicitly supplied destination with conservative movemen
   assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.maxDropDown, 1);
   assert.deepEqual(movements.scafoldingBlocks, []);
-  assert.deepEqual([...movements.entitiesToAvoid].sort(), ["skeleton", "zombie"]);
+  assert.equal(Object.hasOwn(movements, "entitiesToAvoid"), false);
   assert.deepEqual([...movements.blocksToAvoid].sort((a, b) => a - b), [10, 11, 12, 13]);
   assert.equal(events[0].name, "navigation_goal_set");
 });
