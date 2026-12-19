@@ -117,7 +117,7 @@ The current reward is based on measured state and terminal outcomes:
 - A bounded per-step cost for remaining at low health or hunger.
 - -8.00 on death.
 
-The death and low-state signals give negative value to those outcomes, but they do not issue commands or select a strategy. MINEBRAIN must learn which actions improve its future state. Action-level bonuses were removed because a successful API call is not necessarily a useful consequence. The six retired hostile-summary encoder positions are zero-filled for v8 checkpoint compatibility.
+The death and low-state signals give negative value to those outcomes, but they do not issue commands or select a strategy. MINEBRAIN must learn which actions improve its future state. Action-level bonuses were removed because a successful API call is not necessarily a useful consequence. The six retired hostile-summary encoder positions are zero-filled for v8 checkpoint compatibility. The current v10 model uses observation schema v9 (805 features) and adds 64 placement-candidate features plus one zero-initialized `place_block` action row. Legacy v8/v9 model checkpoints are migrated by preserving their previous input/action weights and zero-initializing only the new placement inputs/action row; optimizer state is reset for the changed action/observation shape.
 
 The run evaluator reports neural action attempts/successes/failures and counts measured outcomes such as verified block breaks, item pickups, completed eating, and evidence-ready curiosity questions. These counts are evaluation telemetry, not direct intrinsic rewards. Use them alongside cells visited, distance, health/hunger loss, and deaths.
 
