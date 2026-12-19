@@ -36,6 +36,18 @@ SAMPLE_OBSERVATION = {
 }
 
 
+def legacy_action_state(model: ActorCritic) -> dict[str, torch.Tensor]:
+    """Build a true pre-place_block checkpoint state from the current test model."""
+    state = {
+        name: value.detach().clone()
+        for name, value in model.state_dict().items()
+    }
+    legacy_action_count = len(LEGACY_V9_ACTION_NAMES)
+    state["policy_head.weight"] = state["policy_head.weight"][:legacy_action_count].clone()
+    state["policy_head.bias"] = state["policy_head.bias"][:legacy_action_count].clone()
+    return state
+
+
 class BrainTests(unittest.TestCase):
     def test_unequip_parameter_mask_only_allows_occupied_slots(self) -> None:
         observation = {
@@ -218,7 +230,7 @@ class BrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
-            old_model = ActorCritic(observation_size=old_size, action_count=len(LEGACY_V9_ACTION_NAMES))
+            old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v5.pt"
             new_path = root / "minebrain_actor_critic_v10.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
@@ -229,7 +241,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 5,
                     "action_names": LEGACY_V9_ACTION_NAMES,
                     "trained": False,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                 },
                 old_path,
             )
@@ -252,7 +264,7 @@ class BrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old_size = OBSERVATION_SIZE - CANDIDATE_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
-            old_model = ActorCritic(observation_size=old_size, action_count=len(LEGACY_V9_ACTION_NAMES))
+            old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v6.pt"
             new_path = root / "minebrain_actor_critic_v10.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
@@ -264,7 +276,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 6,
                     "action_names": LEGACY_V9_ACTION_NAMES,
                     "trained": False,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                 },
                 old_path,
             )
@@ -297,7 +309,7 @@ class BrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old_size = OBSERVATION_SIZE - NAVIGATION_FEATURE_COUNT - PLACEMENT_CANDIDATE_FEATURE_COUNT
-            old_model = ActorCritic(observation_size=old_size, action_count=len(LEGACY_V9_ACTION_NAMES))
+            old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v7.pt"
             new_path = root / "minebrain_actor_critic_v10.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
@@ -309,7 +321,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 7,
                     "action_names": LEGACY_V9_ACTION_NAMES,
                     "trained": False,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                 },
                 old_path,
             )
@@ -343,7 +355,6 @@ class BrainTests(unittest.TestCase):
             root = Path(directory)
             old_model = ActorCritic(
                 observation_size=OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
-                action_count=len(LEGACY_V9_ACTION_NAMES),
             )
             with torch.no_grad():
                 old_model.policy_head.weight.fill_(1.5)
@@ -360,7 +371,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 8,
                     "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": False,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                 },
                 old_path,
             )
@@ -405,7 +416,6 @@ class BrainTests(unittest.TestCase):
             old_size = OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT
             old_model = ActorCritic(
                 observation_size=old_size,
-                action_count=len(LEGACY_V9_ACTION_NAMES),
             )
             with torch.no_grad():
                 old_model.trunk[0].weight.fill_(0.5)
@@ -421,7 +431,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 8,
                     "action_names": LEGACY_V9_ACTION_NAMES,
                     "trained": False,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                 },
                 old_path,
             )
@@ -487,7 +497,6 @@ class BrainTests(unittest.TestCase):
             migrated_v10 = root / "minebrain_ppo_v10.pt"
             old_model = ActorCritic(
                 observation_size=OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
-                action_count=len(LEGACY_V9_ACTION_NAMES),
             )
             with torch.no_grad():
                 old_model.policy_head.weight.fill_(1.0)
@@ -499,7 +508,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 8,
                     "action_names": LEGACY_V9_ACTION_NAMES,
                     "trained": True,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                     "training_state": {"legacy_optimizer": True},
                 },
                 trained_v9,
@@ -544,7 +553,6 @@ class BrainTests(unittest.TestCase):
             migrated_v9 = root / "minebrain_ppo_v10.pt"
             old_model = ActorCritic(
                 observation_size=OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
-                action_count=len(LEGACY_V9_ACTION_NAMES),
             )
             with torch.no_grad():
                 old_model.policy_head.weight.fill_(1.0)
@@ -558,7 +566,7 @@ class BrainTests(unittest.TestCase):
                     "observation_schema_version": 8,
                     "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": True,
-                    "model_state_dict": old_model.state_dict(),
+                    "model_state_dict": legacy_action_state(old_model),
                     "training_state": {"legacy_optimizer": True},
                 },
                 trained_v8,
