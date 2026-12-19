@@ -182,7 +182,7 @@ def build_action_masks(
         if valid_identity and not entity.get("username") and entity.get("type") != "player":
             attackable_entity_available = True
         selected_target = (
-            entity.get("attackable_hostile") is True
+            not entity.get("username") and entity.get("type") != "player"
             if action_name == "attack_entity"
             else entity.get("interactable") is True
         )
