@@ -45,6 +45,14 @@ CANDIDATE_FEATURE_COUNT = (
     + RECIPE_TARGET_COUNT * RECIPE_FEATURES_PER_TARGET
     + QUESTION_TARGET_COUNT * QUESTION_FEATURES_PER_TARGET
 )
+NAVIGATION_DIRECTION_NAMES = ("forward", "left", "right", "back")
+NAVIGATION_PATH_STATUS_NAMES = ("clear", "step_up", "blocked", "drop", "lava", "unknown")
+VERTICAL_FEATURE_COUNT = 3
+NAVIGATION_FEATURES_PER_DIRECTION = len(NAVIGATION_PATH_STATUS_NAMES) + 1
+NAVIGATION_FEATURE_COUNT = (
+    VERTICAL_FEATURE_COUNT
+    + len(NAVIGATION_DIRECTION_NAMES) * NAVIGATION_FEATURES_PER_DIRECTION
+)
 
 OBSERVATION_SIZE = (
     BASE_OBSERVATION_SIZE
@@ -56,9 +64,10 @@ OBSERVATION_SIZE = (
     + HOSTILE_FEATURE_COUNT
     + CURIOSITY_FEATURE_COUNT
     + CANDIDATE_FEATURE_COUNT
+    + NAVIGATION_FEATURE_COUNT
     + MEMORY_FEATURE_COUNT
 )
-OBSERVATION_SCHEMA_VERSION = 7
+OBSERVATION_SCHEMA_VERSION = 8
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -339,6 +348,33 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
             _clamp(len(evidence) / 8.0, 0.0, 1.0) if isinstance(evidence, list) else 0.0,
             1.0 if question.get("status") == "open" else 0.0,
         ])
+
+    # Movement affordances are measurements, not instructions. The policy
+    # receives terrain status for each relative direction and decides which
+    # movement action to take.
+    navigation = observation.get("navigation")
+    if not isinstance(navigation, dict):
+        navigation = {}
+    paths = navigation.get("paths")
+    if not isinstance(paths, dict):
+        paths = {}
+    features.extend([
+        _clamp((_number(position.get("y"), 64.0) + 64.0) / 384.0, 0.0, 1.0),
+        _clamp(_number(velocity.get("y")) / 0.5, -1.0, 1.0),
+        _clamp(_number(environment.get("block_below_type_id")) / 16384.0, 0.0, 1.0),
+    ])
+    for direction in NAVIGATION_DIRECTION_NAMES:
+        path = paths.get(direction)
+        if not isinstance(path, dict):
+            path = {}
+        status = path.get("status")
+        features.extend([
+            1.0 if status == status_name else 0.0
+            for status_name in NAVIGATION_PATH_STATUS_NAMES
+        ])
+        features.append(
+            _clamp(_number(path.get("distance")) / 4.5, 0.0, 1.0)
+        )
 
     memory_context = observation.get("memory_context")
     if not isinstance(memory_context, dict):
