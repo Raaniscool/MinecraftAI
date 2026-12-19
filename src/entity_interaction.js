@@ -1,7 +1,5 @@
 "use strict";
 
-const { isHostileEntity } = require("./navigation_safety");
-
 const INTERACTABLE_ENTITY_NAMES = new Set([
   "allay",
   "armadillo",
@@ -41,7 +39,6 @@ function distanceBetween(a, b) {
 
 function isSafeInteractableEntity(entity) {
   if (!entity || entity.username || entity.type === "player") return false;
-  if (isHostileEntity(entity)) return false;
   return INTERACTABLE_ENTITY_NAMES.has(String(entity.name || "").toLowerCase());
 }
 
