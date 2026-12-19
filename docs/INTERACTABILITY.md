@@ -11,7 +11,7 @@ The current 23-action ActorCritic policy exposes:
 - Container/window opening, slot clicks, and closing.
 - Block activation and generic block interaction operations.
 - `gather_resource` and `craft_item` with policy-selected candidate indices.
-- `place_block` with a policy-selected nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks, and only full-block inventory items are offered.
+- `place_block` with a policy-selected nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks and reports registry-backed block items from inventory, including non-full blocks such as torches. The policy can choose from main inventory, hotbar, and offhand slots (9 through 45).
 - `eat_food` with a policy-selected inventory slot.
 - `interact_entity` and `attack_entity` with a policy-selected nearby entity index.
 - `investigate` with a policy-selected curiosity-question index.
@@ -20,7 +20,9 @@ Dynamic masks report which parameter indices are currently available. They are v
 
 ## Block placement
 
-The placement sensor reports candidate target coordinates, supporting block type and position, face direction, and distance. It separately reports which inventory slots contain full-block items from the main inventory, hotbar, and offhand (slots 9 through 45). The policy chooses a target index and inventory slot. The adapter does not decide where to build or which material to use. It rechecks that the support block is unchanged, the target is still empty, the same block item remains in the selected slot, the face geometry matches the target, and the target remains within reach. It then attempts that exact placement and checks the resulting block type.
+The placement sensor reports candidate target coordinates, supporting block type and position, face direction, and distance. It separately reports inventory slots containing items that have matching block registry entries. This includes some non-full blocks, not only full cubes. The policy chooses a target index and inventory slot. The adapter does not decide where to build or which material to use. It rechecks that the support block is unchanged, the target is still empty, the same block item remains in the selected slot, the face geometry matches the target, and the target remains within reach. It then attempts that exact placement and checks the resulting block type.
+
+Some blocks have face-specific or state-specific placement rules. A candidate may therefore be rejected by Minecraft even though its support and target positions are geometrically valid. The adapter reports that failure rather than selecting a different material, face, or location.
 
 This is a primitive placement capability, not a house-building planner. It does not choose a building design, build sequence, wall shape, shelter location, or strategic purpose. Those decisions must emerge from the neural policy using the observations and available placement actions.
 
@@ -59,7 +61,8 @@ The terminal can accept explicit user instructions such as stop, resume, gather 
 ## Current limitations
 
 - The observation and parameter heads expose at most eight resource, recipe, curiosity, placement, or nearby-entity candidates. Candidate generation and truncation can bias what the policy sees.
-- Resource, crafting-output, and food catalogs are finite and hand-maintained. Placement exposes only inventory items whose block definition has a full-block collision shape.
+- Resource, crafting-output, and food catalogs are finite and hand-maintained. Placement only offers inventory items with matching block registry entries.
+- Some block items have face-specific or state-specific placement restrictions. Minecraft may reject a policy-selected combination even when it is geometrically valid; the adapter reports the rejection rather than substituting another option.
 - Some Mineflayer interactions may not work for every entity or workstation type; adapters record failures instead of substituting another action.
 - The `investigate` action records attention only. The model must independently choose subsequent actions.
 - Attack execution does not yet confirm actual target damage.
