@@ -2,7 +2,6 @@
 
 const { Vec3 } = require("vec3");
 const { goals: pathfinderGoals } = require("mineflayer-pathfinder");
-const { isHostileEntity, HOSTILE_EVADE_DISTANCE } = require("./navigation_safety");
 
 const WOOD_TYPES = [
   "oak",
@@ -414,21 +413,6 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
     return { attempted: false, success: false, reason: "no_nearby_item_drop" };
   }
 
-  const nearbyHostile = Object.values(bot.entities).find(entity =>
-    entity &&
-    entity !== bot.entity &&
-    entity.position &&
-    isHostileEntity(entity) &&
-    entity.position.distanceTo(bot.entity.position) <= HOSTILE_EVADE_DISTANCE
-  );
-  if (nearbyHostile) {
-    recordEvent("item_pickup_paused", {
-      reason: "hostile_nearby",
-      hostile_name: nearbyHostile.name || "unknown"
-    });
-    return { attempted: false, success: false, reason: "hostile_nearby" };
-  }
-
   const target = drops[0].entity;
   const before = inventoryTotalsByName(bot);
   let collectionEventSeen = false;
@@ -456,7 +440,6 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
   });
 
   let timeoutId = null;
-  let threatInterval = null;
   try {
     const goal = new GoalNear(
       Number(target.position.x),
@@ -465,24 +448,8 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
       1
     );
 
-    const threatPromise = new Promise((_, reject) => {
-      threatInterval = setInterval(() => {
-        const threat = Object.values(bot.entities).find(entity =>
-          entity &&
-          entity !== bot.entity &&
-          entity.position &&
-          isHostileEntity(entity) &&
-          entity.position.distanceTo(bot.entity.position) <= HOSTILE_EVADE_DISTANCE
-        );
-        if (threat) {
-          reject(new Error("hostile_nearby"));
-        }
-      }, 200);
-    });
-
     await Promise.race([
       bot.pathfinder.goto(goal),
-      threatPromise,
       new Promise((_, reject) => {
         const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
         timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
@@ -513,24 +480,17 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
       bot.pathfinder.setGoal(null);
     }
 
-    const reason = error && error.message === "hostile_nearby"
-      ? "hostile_nearby"
-      : "pickup_navigation_failed";
     const result = {
       attempted: true,
       success: false,
-      reason,
+      reason: "pickup_navigation_failed",
       entity_id: target.id,
       message: error && error.message ? error.message : String(error)
     };
-    recordEvent(
-      reason === "hostile_nearby" ? "item_pickup_paused" : "item_pickup_failed",
-      result
-    );
+    recordEvent("item_pickup_failed", result);
     return result;
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
-    if (threatInterval) clearInterval(threatInterval);
     if (typeof bot.removeListener === "function") {
       bot.removeListener("playerCollect", onCollect);
     }
