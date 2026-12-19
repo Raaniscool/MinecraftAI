@@ -1314,15 +1314,11 @@ async function runManualFoodSearchStep() {
     console.log("[MINEBRAIN COMMAND] Food goal complete:", currentCount);
     activeUserCommand = null;
     if (navigator) {
-      try { navigator.start("user_food_search_complete"); } catch {}
+      navigator.stop("user_food_search_complete");
     }
     return;
   }
 
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  
   const source = findNearestRipeBerryBush();
   if (!source) {
     command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
@@ -1335,12 +1331,12 @@ async function runManualFoodSearchStep() {
       console.log("[MINEBRAIN COMMAND] Food search stopped: no ripe sweet-berry bush was found in the bounded search.");
       activeUserCommand = null;
       if (navigator) {
-        try { navigator.start("food_search_limit_reached"); } catch {}
+        navigator.stop("food_search_limit_reached");
       }
       return;
     }
     if (navigator && !navigator.isControlling()) {
-      try { navigator.start("user_food_search"); } catch {}
+      navigator.stop("user_food_search_no_candidate");
     }
     return;
   }
@@ -1408,7 +1404,7 @@ async function runManualFoodSearchStep() {
   } finally {
     worldActionBusy = false;
     if (canResumeNavigation()) {
-      try { navigator.start("user_food_harvest_finished"); } catch {}
+      navigator.stop("user_food_harvest_finished");
     }
   }
 }
@@ -1435,7 +1431,7 @@ async function runManualGatherStep() {
     console.log("[MINEBRAIN COMMAND] Gather goal complete:", command.category, currentCount);
     activeUserCommand = null;
     if (navigator) {
-      try { navigator.start("user_gather_complete"); } catch {}
+      navigator.stop("user_gather_complete");
     }
     return;
   }
@@ -1455,7 +1451,7 @@ async function runManualGatherStep() {
     console.log("[MINEBRAIN COMMAND] Gather command stopped at its bounded action limit.");
     activeUserCommand = null;
     if (navigator) {
-      try { navigator.start("user_gather_action_limit"); } catch {}
+      navigator.stop("user_gather_action_limit");
     }
     return;
   }
@@ -1473,12 +1469,12 @@ async function runManualGatherStep() {
       console.log("[MINEBRAIN COMMAND] Gather search stopped: no reachable resource was found.");
       activeUserCommand = null;
       if (navigator) {
-        try { navigator.start("user_gather_search_limit"); } catch {}
+        navigator.stop("user_gather_search_limit");
       }
       return;
     }
     if (navigator && !navigator.isControlling()) {
-      try { navigator.start("user_gather_search"); } catch {}
+      navigator.stop("user_gather_search_no_candidate");
     }
     return;
   }
@@ -1604,10 +1600,11 @@ function handleUserInstruction(input) {
     try {
       if (worldActionBusy) {
         recordEvent("navigation_resume_deferred", { command: command.type });
-        console.log("[MINEBRAIN COMMAND] Exploration will resume after the active action finishes.");
+        if (navigator) navigator.stop("neural_policy_resume_deferred");
+        console.log("[MINEBRAIN COMMAND] Neural policy control will resume after the active action finishes.");
       } else {
-        navigator.start(command.type === "resume" ? "user_resume" : "user_explore");
-        console.log("[MINEBRAIN COMMAND] Exploration resumed.");
+        if (navigator) navigator.stop("neural_policy_resumed");
+        console.log("[MINEBRAIN COMMAND] Neural policy control resumed. It will choose its next action.");
       }
     } catch (error) {
       console.warn("[MINEBRAIN COMMAND] Could not resume navigation:", error.message);
@@ -1726,7 +1723,6 @@ function startBody() {
       navigator = createGoalNavigator(bot, {
         recordEvent,
         hostileEntityNames: [...NAVIGATION_AVOID_ENTITY_NAMES],
-        goalProvider: null,
         onControlChange(change) {
           if (!movementAuthority || !change) return;
           if (change.active) {
