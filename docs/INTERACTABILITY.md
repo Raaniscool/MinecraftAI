@@ -20,7 +20,7 @@ Dynamic masks report which parameter indices are currently available. They are v
 
 ## Block placement
 
-The placement sensor reports candidate target coordinates, supporting block type and position, face direction, and distance. It separately reports which inventory slots contain full-block items. The policy chooses a target index and inventory slot. The adapter does not decide where to build or which material to use. It rechecks that the support block is unchanged, the target is still empty, the same block item remains in the selected slot, the face geometry matches the target, and the target remains within reach. It then attempts that exact placement and checks the resulting block type.
+The placement sensor reports candidate target coordinates, supporting block type and position, face direction, and distance. It separately reports which inventory slots contain full-block items from the main inventory, hotbar, and offhand (slots 9 through 45). The policy chooses a target index and inventory slot. The adapter does not decide where to build or which material to use. It rechecks that the support block is unchanged, the target is still empty, the same block item remains in the selected slot, the face geometry matches the target, and the target remains within reach. It then attempts that exact placement and checks the resulting block type.
 
 This is a primitive placement capability, not a house-building planner. It does not choose a building design, build sequence, wall shape, shelter location, or strategic purpose. Those decisions must emerge from the neural policy using the observations and available placement actions.
 
