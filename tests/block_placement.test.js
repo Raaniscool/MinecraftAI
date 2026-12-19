@@ -60,6 +60,7 @@ function makeBot() {
   bot.inventory.slots[36] = { name: "oak_planks", type: 5, count: 8, slot: 36 };
   bot.inventory.slots[37] = { name: "torch", type: 50, count: 4, slot: 37 };
   bot.inventory.slots[38] = { name: "bread", type: 297, count: 2, slot: 38 };
+  bot.inventory.slots[45] = { name: "oak_planks", type: 5, count: 4, slot: 45 };
   return bot;
 }
 
@@ -82,12 +83,20 @@ test("inventory perception exposes full solid block items, not arbitrary items",
   const bot = makeBot();
   const candidates = findPlaceableInventoryCandidates(bot);
 
-  assert.deepEqual(candidates, [{
-    slot: 36,
-    item_name: "oak_planks",
-    item_type: 5,
-    count: 8
-  }]);
+  assert.deepEqual(candidates, [
+    {
+      slot: 36,
+      item_name: "oak_planks",
+      item_type: 5,
+      count: 8
+    },
+    {
+      slot: 45,
+      item_name: "oak_planks",
+      item_type: 5,
+      count: 4
+    }
+  ]);
 });
 
 test("executor places the exact selected block at the exact selected location", async () => {
@@ -114,6 +123,22 @@ test("executor places the exact selected block at the exact selected location", 
     support: "stone",
     face: { x: 1, y: 0, z: 0 }
   }]);
+});
+
+test("executor can place from the offhand inventory slot", async () => {
+  const bot = makeBot();
+  const candidate = {
+    target_position: { x: 1, y: 64, z: 0 },
+    support_position: { x: 0, y: 64, z: 0 },
+    support_block_name: "stone",
+    support_block_type: 1,
+    face_vector: { x: 1, y: 0, z: 0 },
+    distance: 1
+  };
+  const result = await placeSelectedBlock(bot, 45, candidate);
+  assert.equal(result.success, true);
+  assert.equal(result.inventory_slot, 45);
+  assert.equal(bot.equipped[0].name, "oak_planks");
 });
 
 test("executor rejects non-block slots and stale support or occupied targets", async () => {
