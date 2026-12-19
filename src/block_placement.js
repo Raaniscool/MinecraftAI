@@ -23,8 +23,7 @@ function isPlaceableBlockItem(bot, item) {
   const definition = bot.registry.blocksByName[item.name];
   return Boolean(
     definition &&
-    Number.isInteger(definition.id) &&
-    definition.boundingBox === "block"
+    Number.isInteger(definition.id)
   );
 }
 
