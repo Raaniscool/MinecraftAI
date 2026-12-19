@@ -25,20 +25,12 @@ const {
   isSafeInteractableEntity,
   activateSafeEntity
 } = require("./entity_interaction");
-const {
-  createHostileCombat,
-  isAttackableHostileEntity
-} = require("./hostile_combat");
+const { createEntityAttack } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
-const {
-  NAVIGATION_AVOID_ENTITY_NAMES,
-  isEntityAggressive,
-  isHostileEntity,
-  scanNavigation,
-} = require("./navigation_safety");
+const { scanNavigation } = require("./navigation_sensors");
 
 const CONTROL_NAMES = [
   "forward",
@@ -98,11 +90,10 @@ let blockAutonomy = null;
 let curiosity = null;
 let craftingAutonomy = null;
 let interactability = null;
-let hostileCombat = null;
+let entityAttack = null;
 let movementAuthority = null;
 let activeMovementLease = null;
 let pathfinderMovementLease = null;
-let combatEngagement = null;
 let lastMovementStateSignature = null;
 const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
 let lastInventorySignature = null;
@@ -447,66 +438,56 @@ async function runInteractionAction(action, policy, observationSequence, observa
   }
 }
 
-async function runHostileDefenseAction(observationSequence, entityIndex, observationSnapshot) {
+async function runEntityAttackAction(observationSequence, entityIndex, observationSnapshot) {
   if (
-    !bot || !bot.entity || !hostileCombat ||
+    !bot || !bot.entity || !entityAttack ||
     worldActionBusy || shuttingDown ||
     (Number.isFinite(bot.health) && bot.health <= 0)
   ) {
-    return { success: false, reason: "hostile_defense_unavailable" };
+    return { success: false, reason: "entity_attack_unavailable" };
   }
   if (interactability && interactability.observe().window.is_open) {
     return { success: false, reason: "interaction_window_open" };
   }
 
-  const threat = observationSnapshot && Array.isArray(observationSnapshot.nearby_entities)
+  const target = observationSnapshot && Array.isArray(observationSnapshot.nearby_entities)
     ? observationSnapshot.nearby_entities[entityIndex]
     : null;
-  if (!threat || threat.attackable_hostile !== true || !Number.isInteger(threat.entity_id)) {
-    return { success: false, reason: "policy_selected_hostile_target_unavailable" };
+  if (
+    !target ||
+    target.username ||
+    target.type === "player" ||
+    !Number.isInteger(target.entity_id)
+  ) {
+    return { success: false, reason: "policy_selected_entity_unavailable" };
   }
 
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
   clearControls();
-  if (navigator) navigator.stop("neural_hostile_defense");
-  recordEvent("hostile_defense_started", {
-    target_id: threat.entity_id,
-    target_name: threat.name || "unknown",
-    distance: threat.distance,
+  if (navigator) navigator.stop("neural_policy_entity_attack");
+  recordEvent("entity_attack_started", {
+    target_id: target.entity_id,
+    target_name: target.name || "unknown",
+    distance: target.distance,
     observation_sequence: observationSequence
   });
 
   try {
-    const result = await hostileCombat.attackTarget(threat.entity_id);
-    if (result.success) {
-      combatEngagement = {
-        target_id: threat.entity_id,
-        target_name: threat.name || "unknown",
-        started_at: Date.now(),
-        last_hostile_seen_at: Date.now(),
-        phase: "engaging"
-      };
-      recordEvent("combat_engagement_started", {
-        target_id: threat.entity_id,
-        target_name: threat.name || "unknown",
-        weapon: result.held_item || null,
-        observation_sequence: observationSequence
-      });
-    }
-    recordEvent(result.success ? "hostile_defense_completed" : "hostile_defense_rejected", {
-      ...result,
-      observation_sequence: observationSequence
-    });
+    const result = await entityAttack.attackTarget(target.entity_id);
+    recordEvent(
+      result.success ? "entity_attack_completed" : "entity_attack_rejected",
+      { ...result, observation_sequence: observationSequence }
+    );
     return result;
   } catch (error) {
     const result = {
       success: false,
-      reason: "hostile_defense_failed",
+      reason: "entity_attack_failed",
       message: error && error.message ? error.message : String(error)
     };
-    recordEvent("hostile_defense_failed", {
+    recordEvent("entity_attack_failed", {
       ...result,
       observation_sequence: observationSequence
     });
@@ -577,10 +558,6 @@ async function runEatFoodAction(
   if (interactability && interactability.observe().window.is_open) {
     return { success: false, reason: "interaction_window_open" };
   }
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  
   const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
   const availableFoods = (Array.isArray(items) ? items : [])
     .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
@@ -833,7 +810,7 @@ function applyAction(action, policy, observationSequence) {
     },
     interact_entity: () => runEntityInteraction(action.entity_index, observationSequence, policyObservation),
     investigate: () => runCuriosityExperiment(observationSequence, "neural_policy", action.target_index, policyObservation),
-    attack_hostile: () => runHostileDefenseAction(observationSequence, action.entity_index, policyObservation)
+    attack_entity: () => runEntityAttackAction(observationSequence, action.entity_index, policyObservation)
   };
   if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
     if (windowOpen || worldActionBusy) {
@@ -1002,9 +979,6 @@ function getObservation() {
         name: entity.name || "unknown",
         username: entity.username || null,
         type: entity.type || "unknown",
-        hostile: isHostileEntity(entity, bot.entity),
-        aggressive: isEntityAggressive(entity, bot.entity),
-        attackable_hostile: isAttackableHostileEntity(entity, bot.entity),
         interactable: isSafeInteractableEntity(entity) &&
           distance <= 4.5 &&
           (typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entity)),
@@ -1017,15 +991,11 @@ function getObservation() {
       };
     })
     .sort((a, b) => a.distance - b.distance);
-  const hostiles = nearbyEntitiesAll.filter(entity => entity.hostile);
-  const attackableHostiles = nearbyEntitiesAll.filter(entity => entity.attackable_hostile);
   const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
   const navigation = scanNavigation(bot);
-  navigation.hostile_count = hostiles.length;
-  navigation.nearest_hostile = hostiles.length > 0 ? hostiles[0] : null;
-  navigation.attackable_hostile_count = attackableHostiles.length;
-  navigation.nearest_attackable_hostile = attackableHostiles.length > 0
-    ? attackableHostiles[0]
+  navigation.entity_count = nearbyEntitiesAll.length;
+  navigation.nearest_entity = nearbyEntitiesAll.length > 0
+    ? nearbyEntitiesAll[0]
     : null;
   navigation.pathfinder_active = Boolean(navigator && navigator.isControlling());
   navigation.movement_controller = movementAuthority ? movementAuthority.snapshot() : null;
@@ -1074,15 +1044,6 @@ function getObservation() {
     },
 
     inventory: createInventorySnapshot(bot),
-    combat: combatEngagement
-      ? {
-          active: true,
-          phase: combatEngagement.phase,
-          target_id: combatEngagement.target_id,
-          target_name: combatEngagement.target_name,
-          started_at: combatEngagement.started_at
-        }
-      : { active: false, phase: "idle" },
     interaction: interactability
       ? interactability.observe()
       : {
@@ -1119,28 +1080,6 @@ function observe() {
   const observation = getObservation();
   if (!observation) return;
 
-  if (combatEngagement) {
-    if (Number(observation.navigation.hostile_count) > 0) {
-      combatEngagement.last_hostile_seen_at = Date.now();
-    } else if (Date.now() - combatEngagement.last_hostile_seen_at >= 3000) {
-      recordEvent("combat_engagement_ended", {
-        target_id: combatEngagement.target_id,
-        target_name: combatEngagement.target_name,
-        reason: "no_hostiles_observed"
-      });
-      combatEngagement = null;
-    }
-  }
-  observation.combat = combatEngagement
-    ? {
-        active: true,
-        phase: combatEngagement.phase,
-        target_id: combatEngagement.target_id,
-        target_name: combatEngagement.target_name,
-        started_at: combatEngagement.started_at
-      }
-    : { active: false, phase: "idle" };
-
   lastObservation = observation;
 
   const inventory = observation.inventory || createInventorySnapshot(bot);
@@ -1166,9 +1105,8 @@ function observe() {
     controller: movementAuthority ? movementAuthority.snapshot() : null,
     pathfinder_active: Boolean(navigator && navigator.isControlling()),
     navigation_target: navigator ? navigator.target : null,
-    combat: observation.combat,
-    hostile_count: observation.navigation.hostile_count,
-    nearest_hostile: observation.navigation.nearest_hostile
+    entity_count: observation.navigation.entity_count,
+    nearest_entity: observation.navigation.nearest_entity
   };
   const movementStateSignature = JSON.stringify(movementState);
   if (movementStateSignature !== lastMovementStateSignature) {
@@ -1540,7 +1478,6 @@ function showCommandStatus() {
       : null,
     paused: userPaused,
     movement_controller: movementAuthority ? movementAuthority.snapshot() : null,
-    combat_engagement: combatEngagement ? { ...combatEngagement } : null,
     current_command: activeUserCommand
   });
 }
@@ -1705,8 +1642,8 @@ function startBody() {
     if (!interactability) {
       interactability = createInteractability(bot, { recordEvent });
     }
-    if (!hostileCombat) {
-      hostileCombat = createHostileCombat(bot, { recordEvent });
+    if (!entityAttack) {
+      entityAttack = createEntityAttack(bot, { recordEvent });
     }
     lastInventorySignature = null;
 
@@ -1716,7 +1653,6 @@ function startBody() {
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
-        hostileEntityNames: [...NAVIGATION_AVOID_ENTITY_NAMES],
         onControlChange(change) {
           if (!movementAuthority || !change) return;
           if (change.active) {
