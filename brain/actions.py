@@ -84,6 +84,44 @@ def _has_positive_count(value: object) -> bool:
     return math.isfinite(count) and count > 0
 
 
+def _is_valid_placement_candidate(candidate: object) -> bool:
+    if not isinstance(candidate, dict):
+        return False
+    target = candidate.get("target_position")
+    support = candidate.get("support_position")
+    face = candidate.get("face_vector")
+    if not all(isinstance(value, dict) for value in (target, support, face)):
+        return False
+    try:
+        target_xyz = tuple(target[key] for key in ("x", "y", "z"))
+        support_xyz = tuple(support[key] for key in ("x", "y", "z"))
+        face_xyz = tuple(face[key] for key in ("x", "y", "z"))
+        distance = candidate.get("distance")
+    except (KeyError, TypeError):
+        return False
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        for value in (*target_xyz, *support_xyz, *face_xyz)
+    ):
+        return False
+    if any(not float(value).is_integer() for value in (*target_xyz, *support_xyz)):
+        return False
+    if tuple(int(value) for value in face_xyz) not in {
+        (1, 0, 0), (-1, 0, 0), (0, 1, 0),
+        (0, -1, 0), (0, 0, 1), (0, 0, -1),
+    }:
+        return False
+    if tuple(target_xyz[index] for index in range(3)) != tuple(
+        support_xyz[index] + face_xyz[index] for index in range(3)
+    ):
+        return False
+    if isinstance(distance, bool) or not isinstance(distance, (int, float)):
+        return False
+    return math.isfinite(float(distance)) and 0.0 <= float(distance) <= 4.5
+
+
 FOOD_ITEM_NAMES = {
     "apple", "baked_potato", "beetroot", "beetroot_soup", "bread",
     "carrot", "chorus_fruit", "cooked_beef", "cooked_chicken",
@@ -264,29 +302,46 @@ def build_action_masks(
     placement_candidates = _as_list(placement.get("candidates"))
     placement_inventory_candidates = _as_list(placement.get("inventory_candidates"))
     placement_inventory_mask = [False] * PARAMETER_HEAD_SIZES["inventory_slot"]
+    inventory_by_slot = {
+        entry.get("slot"): entry.get("item")
+        for entry in inventory_slots
+        if isinstance(entry, dict) and isinstance(entry.get("slot"), int)
+    }
     for candidate in placement_inventory_candidates:
         if not isinstance(candidate, dict):
             continue
         slot = candidate.get("slot")
+        item_name = candidate.get("item_name")
+        item_type = candidate.get("item_type")
         count = candidate.get("count")
+        observed_item = inventory_by_slot.get(slot)
         if (
             isinstance(slot, int)
+            and not isinstance(slot, bool)
             and 9 <= slot <= 44
-            and isinstance(count, (int, float))
-            and math.isfinite(float(count))
-            and count > 0
+            and isinstance(item_name, str)
+            and isinstance(item_type, int)
+            and not isinstance(item_type, bool)
+            and _has_positive_count(count)
+            and _is_item(observed_item)
+            and observed_item.get("name") == item_name
+            and observed_item.get("type") == item_type
+            and _has_positive_count(observed_item.get("count", 0))
         ):
             placement_inventory_mask[slot] = True
 
+    valid_placement_candidates = [
+        _is_valid_placement_candidate(candidate)
+        for candidate in placement_candidates[:PARAMETER_HEAD_SIZES["target_index"]]
+    ]
     action_mask[ACTION_NAMES.index("place_block")] = (
         not is_open
-        and any(isinstance(candidate, dict) for candidate in placement_candidates[:8])
+        and any(valid_placement_candidates)
         and any(placement_inventory_mask)
     )
     if action_name == "place_block":
         target_mask = [
-            index < min(8, len(placement_candidates))
-            and isinstance(placement_candidates[index], dict)
+            index < len(valid_placement_candidates) and valid_placement_candidates[index]
             for index in range(PARAMETER_HEAD_SIZES["target_index"])
         ]
         inventory_slot_mask = placement_inventory_mask
