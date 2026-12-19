@@ -150,6 +150,35 @@ test("executor rejects non-block slots and stale support or occupied targets", a
   assert.equal(bot.placementCalls.length, 0);
 });
 
+test("executor rejects placement targets outside live reach", async () => {
+  const bot = makeBot();
+  bot.entity.position = new Vec3(20, 64, 20);
+  const candidate = {
+    target_position: { x: 1, y: 64, z: 0 },
+    support_position: { x: 0, y: 64, z: 0 },
+    support_block_name: "stone",
+    support_block_type: 1,
+    face_vector: { x: 1, y: 0, z: 0 }
+  };
+  assert.equal((await placeSelectedBlock(bot, 36, candidate)).reason,
+    "placement_target_out_of_reach");
+  assert.equal(bot.placementCalls.length, 0);
+});
+
+test("executor rejects a target that does not match the selected support face", async () => {
+  const bot = makeBot();
+  const candidate = {
+    target_position: { x: 2, y: 64, z: 0 },
+    support_position: { x: 0, y: 64, z: 0 },
+    support_block_name: "stone",
+    support_block_type: 1,
+    face_vector: { x: 1, y: 0, z: 0 }
+  };
+  assert.equal((await placeSelectedBlock(bot, 36, candidate)).reason,
+    "invalid_placement_geometry");
+  assert.equal(bot.placementCalls.length, 0);
+});
+
 test("executor rejects an invalid face vector", async () => {
   const bot = makeBot();
   const candidate = {
