@@ -22,8 +22,8 @@ const { createInteractability, INTERACTION_ACTIONS } = require("./interactabilit
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
 const {
-  isSafeInteractableEntity,
-  activateSafeEntity
+  isInteractableEntity,
+  activateEntity
 } = require("./entity_interaction");
 const { createEntityAttack } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
@@ -525,7 +525,7 @@ async function runEntityInteraction(entityIndex, observationSequence, observatio
     observation_sequence: observationSequence
   });
   try {
-    const result = await activateSafeEntity(bot, target.entity_id);
+    const result = await activateEntity(bot, target.entity_id);
     recordEvent(result.success ? "entity_interaction_completed" : "entity_interaction_rejected", {
       entity_index: entityIndex,
       ...result
@@ -979,7 +979,7 @@ function getObservation() {
         name: entity.name || "unknown",
         username: entity.username || null,
         type: entity.type || "unknown",
-        interactable: isSafeInteractableEntity(entity) &&
+        interactable: isInteractableEntity(entity) &&
           distance <= 4.5 &&
           (typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entity)),
         position: {
