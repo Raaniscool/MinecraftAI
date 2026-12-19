@@ -17,7 +17,6 @@ function createGoalNavigator(bot, options = {}) {
 
   const recordEvent =
     typeof options.recordEvent === "function" ? options.recordEvent : () => {};
-  const hostileEntityNames = Array.from(options.hostileEntityNames || []);
   const goalRadius = Number.isFinite(options.goalRadius)
     ? Math.max(1, Math.min(5, Math.floor(options.goalRadius)))
     : DEFAULT_GOAL_RADIUS;
@@ -90,7 +89,6 @@ function createGoalNavigator(bot, options = {}) {
     movements.entityCost = 8;
     movements.liquidCost = 8;
     movements.dontCreateFlow = true;
-    movements.entitiesToAvoid = new Set(hostileEntityNames);
 
     const blocksToAvoid = new Set(movements.blocksToAvoid || []);
     for (const name of ["lava", "flowing_lava", "fire", "soul_fire"]) {
