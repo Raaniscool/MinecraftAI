@@ -218,6 +218,7 @@ def print_summary(summary: dict[str, Any]) -> None:
         for name, count in summary.get("event_counts", {}).items()
         if name in {
             "block_break_verified",
+            "block_placement_completed",
             "item_pickup_verified",
             "crafting_cycle_finished",
             "eating_completed",
