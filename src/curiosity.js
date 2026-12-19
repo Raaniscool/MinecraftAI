@@ -3,25 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const DEFAULT_GOAL_DISTANCE = 28;
 const DEFAULT_PERCEPTION_DISTANCE = 10;
 const DEFAULT_PERCEPTION_BLOCK_LIMIT = 128;
 const MAX_VISITED_CELLS = 5000;
 const MAX_SEEN_TYPES = 800;
-const MAX_RECENT_GOALS = 16;
 const QUESTION_RETRY_COOLDOWN_MS = 15000;
 const AIR_NAMES = new Set(["air", "cave_air", "void_air"]);
-
-const DIRECTIONS = [
-  { name: "north", x: 0, z: -1 },
-  { name: "northeast", x: Math.SQRT1_2, z: -Math.SQRT1_2 },
-  { name: "east", x: 1, z: 0 },
-  { name: "southeast", x: Math.SQRT1_2, z: Math.SQRT1_2 },
-  { name: "south", x: 0, z: 1 },
-  { name: "southwest", x: -Math.SQRT1_2, z: Math.SQRT1_2 },
-  { name: "west", x: -1, z: 0 },
-  { name: "northwest", x: -Math.SQRT1_2, z: -Math.SQRT1_2 }
-];
 
 function regionKey(position, cellSize = 16) {
   return Math.floor(Number(position.x) / cellSize) + "," +
@@ -35,19 +22,12 @@ function normalizeState(value) {
     visitedRegions: state.visitedRegions && typeof state.visitedRegions === "object"
       ? state.visitedRegions
       : {},
-    directionVisits: state.directionVisits && typeof state.directionVisits === "object"
-      ? state.directionVisits
-      : {},
     seenBlocks: Array.isArray(state.seenBlocks) ? state.seenBlocks : [],
     seenEntities: Array.isArray(state.seenEntities) ? state.seenEntities : [],
     seenPatterns: Array.isArray(state.seenPatterns) ? state.seenPatterns : [],
     seenItems: Array.isArray(state.seenItems) ? state.seenItems : [],
     questions: Array.isArray(state.questions) ? state.questions.slice(-64) : [],
-    recentGoalRegions: Array.isArray(state.recentGoalRegions)
-      ? state.recentGoalRegions
-      : [],
     lastRegion: typeof state.lastRegion === "string" ? state.lastRegion : null,
-    lastDirection: typeof state.lastDirection === "string" ? state.lastDirection : null,
     observations: Number.isFinite(Number(state.observations))
       ? Number(state.observations)
       : 0
@@ -103,9 +83,6 @@ function createCuriosity(bot, options = {}) {
   const statePath = path.resolve(
     options.statePath || path.join(process.cwd(), "data", "minebrain_curiosity.json")
   );
-  const goalDistance = Number.isFinite(Number(options.goalDistance))
-    ? Math.max(12, Math.min(48, Number(options.goalDistance)))
-    : DEFAULT_GOAL_DISTANCE;
   const perceptionDistance = Number.isFinite(Number(options.perceptionDistance))
     ? Math.max(4, Math.min(16, Number(options.perceptionDistance)))
     : DEFAULT_PERCEPTION_DISTANCE;
@@ -338,66 +315,6 @@ function createCuriosity(bot, options = {}) {
     return latest;
   }
 
-  function chooseGoal(origin) {
-    if (!origin || !Number.isFinite(Number(origin.x)) || !Number.isFinite(Number(origin.z))) {
-      return null;
-    }
-
-    const candidates = DIRECTIONS.map((direction, index) => {
-      const target = {
-        x: Math.round(Number(origin.x) + direction.x * goalDistance),
-        z: Math.round(Number(origin.z) + direction.z * goalDistance)
-      };
-      const region = regionKey(target);
-      const visits = Number(state.visitedRegions[region]) || 0;
-      const directionVisits = Number(state.directionVisits[direction.name]) || 0;
-      const recentlyTargeted = state.recentGoalRegions.includes(region);
-      const sameDirection = state.lastDirection === direction.name;
-
-      const stableVariation = (
-        Math.abs(Math.sin((Number(origin.x) + index * 13.7) * 0.17 +
-          (Number(origin.z) - index * 7.1) * 0.11)) * 0.035
-      );
-      const score =
-        1 / (1 + directionVisits) +
-        0.65 / (1 + visits) -
-        (recentlyTargeted ? 0.45 : 0) -
-        (sameDirection ? 0.12 : 0) +
-        stableVariation;
-
-      return {
-        ...target,
-        direction: direction.name,
-        region,
-        direction_visits: directionVisits,
-        region_visits: visits,
-        curiosity_score: Number(score.toFixed(4))
-      };
-    });
-
-    candidates.sort((a, b) => b.curiosity_score - a.curiosity_score);
-    const selected = candidates[0];
-    if (!selected) return null;
-
-    state.directionVisits[selected.direction] =
-      (Number(state.directionVisits[selected.direction]) || 0) + 1;
-    state.lastDirection = selected.direction;
-    boundedPushUnique(state.recentGoalRegions, selected.region, MAX_RECENT_GOALS);
-    saveState();
-
-    recordEvent("curiosity_goal_selected", {
-      target: { x: selected.x, z: selected.z },
-      direction: selected.direction,
-      region: selected.region,
-      curiosity_score: selected.curiosity_score,
-      region_visits: selected.region_visits,
-      direction_visits: selected.direction_visits,
-      reason: "novelty_and_underexplored_direction"
-    });
-
-    return selected;
-  }
-
   function chooseQuestion() {
     const question = openQuestions(state)[0];
     return question ? { ...question } : null;
@@ -490,7 +407,6 @@ function createCuriosity(bot, options = {}) {
 
   return {
     observe,
-    chooseGoal,
     chooseQuestion,
     recordQuestionResult,
     summary,
@@ -501,9 +417,7 @@ function createCuriosity(bot, options = {}) {
 }
 
 module.exports = {
-  DEFAULT_GOAL_DISTANCE,
   DEFAULT_PERCEPTION_DISTANCE,
-  DIRECTIONS,
   createCuriosity,
   regionKey
 };
