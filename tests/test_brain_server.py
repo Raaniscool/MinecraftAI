@@ -9,6 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from brain.actions import ACTION_NAMES
 from brain.agent import BrainAgent
 from brain.server import BrainServer
 
@@ -69,20 +70,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             "payload": first_observation,
                         })
                         self.assertTrue(reply["ok"])
-                        self.assertIn(
-                            reply["action"]["name"],
-                            {
-                                "idle",
-                                "forward",
-                                "backward",
-                                "strafe_left",
-                                "strafe_right",
-                                "jump",
-                                "forward_jump",
-                                "look_left",
-                                "look_right",
-                            },
-                        )
+                        self.assertIn(reply["action"]["name"], ACTION_NAMES)
 
                         second_observation = {
                             **first_observation,
