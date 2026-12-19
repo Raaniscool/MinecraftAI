@@ -90,12 +90,12 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
 - `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
-- `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — single-owner locomotion, combat continuity, and stuck-path recovery.
+- `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — neural movement authority, explicit-destination pathfinding, and terrain sensing.
 - `docs/HIERARCHICAL_MEMORY.md` — working, episodic, semantic, and procedural memory, compact consolidation, and v5-to-v6 migration.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
-- `docs/CURIOSITY_AND_CRAFTING.md` — experimental symbolic exploration/crafting systems and their limitations.
-- `docs/INTERACTABILITY.md` — neural inventory/container actions, observation schema, support matrix, validation, and next steps.
+- `docs/CURIOSITY_AND_CRAFTING.md` — curiosity, crafting, entity interaction, policy authority, and current limitations.
+- `docs/INTERACTABILITY.md` — neural inventory/container actions, observation schema, support matrix, validation, and next steps.\n- `docs/NEURAL_POLICY_AUTHORITY.md` — decision boundaries, capabilities, removed scripted selectors, and validation standards.
 - `src/interactability.js` and `src/interaction_action_adapter.js` — bounded block/window observations and verified Mineflayer interaction calls.
 - `brain/actions.py`, `brain/encoder.py`, `brain/model.py`, and `brain/agent.py` — neural action vocabulary, affordance masks, structured observation encoder, and conditional action-parameter heads.
 - `brain/ppo.py` and `brain/rewards.py` — PPO trainer and the current spatial exploration objective.
@@ -117,7 +117,7 @@ The first version now includes a PPO learning path. The original v1 untrained ch
 
 **Persistent memory:** The Python/SQLite recorder saves observations, events, decisions, transitions, and training updates. The current branch uses database schema version 6, adding compact semantic entity associations and important-episode references while preserving existing detailed records.
 
-**Neural interaction policy:** The current feature branch uses observation schema v8 (741 features) and a 22-action ActorCritic with conditional parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and separate v8 checkpoints. It exposes inventory/container operations, block activation, peaceful entity interaction, combat, crafting, gathering, eating, and curiosity-question selection. The policy receives up to eight visible resource, recipe, and curiosity candidates and chooses a target index itself. The encoder also supplies vertical position/velocity, block-below type, and per-direction terrain affordances (clear, step-up, blocked, drop, lava, or unknown). These are bounded available actions, not skills the policy has already mastered. Live Minecraft 1.21.11 testing is still required.
+**Neural interaction policy:** The current feature branch uses observation schema v8 (741 features) and a 22-action ActorCritic with conditional parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and separate v8 checkpoints. It exposes inventory/container operations, block activation, generic non-player entity interaction and attacks, crafting, gathering, eating, and curiosity-question selection. The policy receives up to eight visible resource, recipe, and curiosity candidates and chooses a target index itself. The encoder also supplies generic nearby-entity type/position features, vertical position/velocity, block-below type, and per-direction terrain affordances (clear, step-up, blocked, drop, lava, or unknown). These are bounded available actions, not skills the policy has already mastered. Live Minecraft 1.21.11 testing is still required.
 
 **Learning experiment:** Added spatial novelty rewards, PPO/GAE, a preserved untrained baseline, a separate trained checkpoint with optimizer state, training metrics, frozen evaluation modes, and per-run metrics. The feature branch adds bounded rewards from measured neural-policy action outcomes for selected gathering, crafting, eating, and interaction actions. Selecting a curiosity question is not counted as a successful experiment. User-command outcomes are excluded from neural training. This is early reward shaping, not proof of learned survival or tool use; the trained policy still needs repeated comparison against the frozen baseline.
 
