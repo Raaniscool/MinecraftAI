@@ -31,7 +31,7 @@ The neural policy is the gameplay decision-maker. It chooses movement, whether t
 - Removed automatic weapon selection from combat execution. The policy must equip the item it wants to use through its inventory actions before choosing to attack.
 - Removed the automatic dropped-item pickup after a neural-selected block break. Item drops remain observations; movement and collection decisions are left to the policy.
 - Removed implicit resource/recipe selection when a capability receives no explicit decision. Adapters validate the supplied target and reject stale or unavailable candidates.
-- Expanded the observation/model schema to v7 (710 features). The new 144 inputs describe resource, recipe, and curiosity candidates. Existing v5/v6 checkpoints are migrated by preserving their old input weights and initializing the new candidate columns to zero. Training optimizer state is reset when migration changes the input shape.
+- Expanded the observation/model schema to v8 (741 features). The policy receives 144 candidate features for resources, recipes, and curiosity questions, plus 31 navigation/vertical-state features: vertical position, vertical velocity, block-below type, and six terrain-status flags plus distance for each of four movement directions. Existing v5/v6/v7 checkpoints are migrated by preserving their learned input weights, moving the memory tail when needed, and zero-initializing only newly introduced columns. Training optimizer state is reset when migration changes the input shape.
 
 ## What remains intentionally separate
 
@@ -46,7 +46,8 @@ A component is not considered learned merely because the bot can perform the beh
 ## Known limitations
 
 - Live Minecraft Java 1.21.11 validation has not yet been performed for this refactor.
-- The policy can choose the supplied candidates, but candidate discovery still uses bounded perception catalogs and finite observation slots. The policy cannot choose a resource or recipe it was not shown.
+- The policy can choose the supplied candidates and now receives per-direction path affordances, but candidate discovery still uses bounded perception catalogs and finite observation slots. The policy cannot choose a resource or recipe it was not shown.
+- The path scan samples only short distances in four relative directions. It does not provide a complete world map, so it cannot guarantee that a longer route is safe.
 - Combat execution currently confirms that an attack command was issued, not that damage was dealt. A reward for attack_hostile should wait for reliable damage/target-outcome confirmation.
 - Entity harm memory remains statistical and can share credit among several nearby entity types. It is not causal understanding.
 - Policy authority does not imply learned competence. The expanded action and parameter heads still need training and comparative evaluation.
