@@ -1057,6 +1057,9 @@ function getObservation() {
 
     environment: {
       block_below: blockBelow ? blockBelow.name : null,
+      block_below_type_id: blockBelow && Number.isInteger(blockBelow.type)
+        ? blockBelow.type
+        : null,
       dimension: bot.game ? bot.game.dimension : null,
       time_of_day: bot.time && Number.isFinite(Number(bot.time.timeOfDay))
         ? Number(bot.time.timeOfDay)
