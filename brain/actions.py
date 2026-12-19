@@ -166,7 +166,7 @@ def build_action_masks(
 
     nearby_entities = _as_list(observation.get("nearby_entities"))
     interactable_entity_available = False
-    attackable_entity_available = False
+    non_player_entity_available = False
     for index, entity in enumerate(nearby_entities[: len(entity_mask)]):
         if not isinstance(entity, dict):
             continue
@@ -180,7 +180,7 @@ def build_action_masks(
         if valid_identity and entity.get("interactable") is True:
             interactable_entity_available = True
         if valid_identity and not entity.get("username") and entity.get("type") != "player":
-            attackable_entity_available = True
+            non_player_entity_available = True
         selected_target = (
             not entity.get("username") and entity.get("type") != "player"
             if action_name == "attack_entity"
@@ -295,7 +295,7 @@ def build_action_masks(
     action_mask[ACTION_NAMES.index("attack_entity")] = (
         not is_open and (
             any(entity_mask) if action_name == "attack_entity"
-            else attackable_entity_available
+            else non_player_entity_available
         )
     )
 
