@@ -538,7 +538,7 @@ class BrainTests(unittest.TestCase):
             old_count = len(LEGACY_V9_ACTION_NAMES)
             self.assertTrue(torch.equal(
                 agent.model.policy_head.weight[:old_count],
-                old_model.policy_head.weight,
+                old_model.policy_head.weight[:old_count],
             ))
             self.assertTrue(torch.equal(
                 agent.model.policy_head.weight[old_count],
