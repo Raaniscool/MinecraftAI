@@ -93,7 +93,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — neural movement authority, explicit-destination pathfinding, and terrain sensing.
 - `docs/HIERARCHICAL_MEMORY.md` — working, episodic, semantic, and procedural memory, compact consolidation, and v5-to-v6 migration.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
-- `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
+- `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — resource perception, neural-selected block actions, explicit manual commands, limits, and tests.
 - `docs/CURIOSITY_AND_CRAFTING.md` — curiosity, crafting, entity interaction, policy authority, and current limitations.
 - `docs/INTERACTABILITY.md` — neural inventory/container actions, observation schema, support matrix, validation, and next steps.
 - `docs/NEURAL_POLICY_AUTHORITY.md` — decision boundaries, capabilities, removed scripted selectors, and validation standards.
