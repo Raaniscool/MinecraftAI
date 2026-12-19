@@ -398,6 +398,46 @@ class InteractionPolicyTests(unittest.TestCase):
             self.assertEqual(decision["action_parameters"], {"target_index": 0})
             self.assertEqual(decision["duration_ticks"], 1)
 
+    def test_agent_can_choose_exact_placement_target_and_inventory_slot(self) -> None:
+        observation = make_observation(window_open=False)
+        with tempfile.TemporaryDirectory() as directory:
+            agent = BrainAgent(
+                seed=13,
+                train=False,
+                checkpoint_path=Path(directory) / "baseline.pt",
+            )
+            with torch.no_grad():
+                agent.model.policy_head.weight.zero_()
+                agent.model.policy_head.bias.fill_(-20.0)
+                agent.model.policy_head.bias[ACTION_NAMES.index("place_block")] = 20.0
+
+                for head in agent.model.parameter_heads.values():
+                    head.weight.zero_()
+                    head.bias.fill_(-20.0)
+                agent.model.parameter_heads["target_index"].bias[0] = 20.0
+                agent.model.parameter_heads["inventory_slot"].bias[36] = 20.0
+
+            decision = agent.choose_action(observation)
+            self.assertEqual(decision["action_name"], "place_block")
+            self.assertEqual(
+                decision["action_parameters"],
+                {"target_index": 0, "inventory_slot": 36},
+            )
+
+    def test_place_block_is_unavailable_without_a_real_candidate_or_block_slot(self) -> None:
+        observation = make_observation(window_open=False)
+        masks = build_action_masks(observation)
+        self.assertTrue(masks["action"][ACTION_NAMES.index("place_block")])
+
+        observation["placement"]["inventory_candidates"] = []
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
+
+        observation = make_observation(window_open=False)
+        observation["placement"]["candidates"] = []
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
+
     def test_agent_and_ppo_train_a_parameterized_window_click(self) -> None:
         observation = make_observation(window_open=False)
         with tempfile.TemporaryDirectory() as directory:
