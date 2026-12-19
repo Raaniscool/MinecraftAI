@@ -91,6 +91,7 @@ let previousNearbyEntityIds = new Set();
 let observationTimer = null;
 let actionTimer = null;
 let lastObservation = null;
+const policyObservationHistory = new Map();
 let navigator = null;
 let blockInteraction = null;
 let blockAutonomy = null;
@@ -298,7 +299,7 @@ async function runAutonomousBlockCycle(trigger = "neural_policy", plannedDecisio
     worldActionBusy = false;
   }
 }
-async function runInteractionAction(action, policy, observationSequence) {
+async function runInteractionAction(action, policy, observationSequence, observationSnapshot) {
   if (!interactability || !bot || !bot.entity || shuttingDown) {
     const rejected = { success: false, reason: "interactability_not_ready" };
     recordEvent("interaction_action_rejected", {
@@ -316,6 +317,27 @@ async function runInteractionAction(action, policy, observationSequence) {
     return rejected;
   }
 
+
+  const executionAction = { ...action };
+  if (action.name === "open_interactable") {
+    const candidate = observationSnapshot && observationSnapshot.interaction &&
+      Array.isArray(observationSnapshot.interaction.candidates)
+      ? observationSnapshot.interaction.candidates[action.target_index]
+      : null;
+    if (!candidate || !candidate.position) {
+      return { success: false, reason: "selected_interactable_not_in_policy_observation" };
+    }
+    executionAction.position = candidate.position;
+  } else if (action.name === "activate_block") {
+    const candidate = observationSnapshot && observationSnapshot.interaction &&
+      Array.isArray(observationSnapshot.interaction.candidates)
+      ? observationSnapshot.interaction.candidates[action.activate_target_index]
+      : null;
+    if (!candidate || !candidate.position) {
+      return { success: false, reason: "selected_block_not_in_policy_observation" };
+    }
+    executionAction.position = candidate.position;
+  }
 
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
@@ -342,7 +364,7 @@ async function runInteractionAction(action, policy, observationSequence) {
   });
 
   try {
-    const interactionRequest = toInteractabilityRequest(action);
+    const interactionRequest = toInteractabilityRequest(executionAction);
     const result = await interactability.execute(interactionRequest);
     recordEvent("interaction_action_finished", {
       action_name: action.name,
@@ -375,7 +397,7 @@ async function runInteractionAction(action, policy, observationSequence) {
   }
 }
 
-async function runHostileDefenseAction(observationSequence, entityIndex) {
+async function runHostileDefenseAction(observationSequence, entityIndex, observationSnapshot) {
   if (
     !bot || !bot.entity || !hostileCombat ||
     worldActionBusy || shuttingDown ||
@@ -387,8 +409,8 @@ async function runHostileDefenseAction(observationSequence, entityIndex) {
     return { success: false, reason: "interaction_window_open" };
   }
 
-  const threat = lastObservation && Array.isArray(lastObservation.nearby_entities)
-    ? lastObservation.nearby_entities[entityIndex]
+  const threat = observationSnapshot && Array.isArray(observationSnapshot.nearby_entities)
+    ? observationSnapshot.nearby_entities[entityIndex]
     : null;
   if (!threat || threat.attackable_hostile !== true || !Number.isInteger(threat.entity_id)) {
     return { success: false, reason: "policy_selected_hostile_target_unavailable" };
@@ -444,16 +466,16 @@ async function runHostileDefenseAction(observationSequence, entityIndex) {
   }
 }
 
-async function runEntityInteraction(entityIndex, observationSequence) {
+async function runEntityInteraction(entityIndex, observationSequence, observationSnapshot) {
   if (
-    !bot || !bot.entity || !lastObservation ||
-    !Array.isArray(lastObservation.nearby_entities) ||
+    !bot || !bot.entity || !observationSnapshot ||
+    !Array.isArray(observationSnapshot.nearby_entities) ||
     worldActionBusy || shuttingDown ||
     (interactability && interactability.observe().window.is_open)
   ) {
     return { success: false, reason: "entity_interaction_unavailable" };
   }
-  const target = lastObservation.nearby_entities[entityIndex];
+  const target = observationSnapshot.nearby_entities[entityIndex];
   if (!target || target.interactable !== true || !Number.isInteger(target.entity_id)) {
     const result = { success: false, reason: "entity_target_not_allowlisted" };
     recordEvent("entity_interaction_rejected", { entity_index: entityIndex, ...result });
@@ -563,7 +585,8 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
 async function runCuriosityExperiment(
   observationSequence,
   trigger = "neural_policy",
-  questionIndex = null
+  questionIndex = null,
+  observationSnapshot = null
 ) {
   if (!curiosity || !bot || !bot.entity || worldActionBusy || userPaused ||
       curiosityExperimentBusy || shuttingDown) {
@@ -572,9 +595,9 @@ async function runCuriosityExperiment(
   if (interactability && interactability.observe().window.is_open) {
     return { success: false, reason: "interaction_window_open" };
   }
-  const observedQuestions = lastObservation && lastObservation.curiosity &&
-    Array.isArray(lastObservation.curiosity.questions)
-    ? lastObservation.curiosity.questions
+  const observedQuestions = observationSnapshot && observationSnapshot.curiosity &&
+    Array.isArray(observationSnapshot.curiosity.questions)
+    ? observationSnapshot.curiosity.questions
     : [];
   const question = Number.isInteger(questionIndex)
     ? observedQuestions[questionIndex]
@@ -642,6 +665,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
         reason,
         observation_sequence: observationSequence
       });
+      policyObservationHistory.delete(observationSequence);
     })
     .catch(error => {
       recordEvent("neural_action_outcome", {
@@ -656,6 +680,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
         observation_sequence: observationSequence,
         message: error && error.message ? error.message : String(error)
       });
+      policyObservationHistory.delete(observationSequence);
     });
 }
 
@@ -692,6 +717,16 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
 
+  const policyObservation = policyObservationHistory.get(observationSequence);
+  if (!policyObservation) {
+    recordEvent("action_rejected", {
+      action_name: action.name,
+      observation_sequence: observationSequence,
+      reason: "policy_observation_snapshot_missing_or_expired"
+    });
+    return;
+  }
+
   if (activeUserCommand !== null) {
     recordEvent("control_override", {
       controller: "manual_user_command",
@@ -706,7 +741,7 @@ function applyAction(action, policy, observationSequence) {
     dispatchWorldAction(
       action.name,
       observationSequence,
-      () => runInteractionAction(action, policy, observationSequence)
+      () => runInteractionAction(action, policy, observationSequence, policyObservation)
     );
     return;
   }
@@ -714,25 +749,25 @@ function applyAction(action, policy, observationSequence) {
   const windowOpen = interactability && interactability.observe().window.is_open;
   const policyWorldActions = {
     craft_item: () => {
-      const candidate = lastObservation && lastObservation.crafting &&
-        Array.isArray(lastObservation.crafting.candidates)
-        ? lastObservation.crafting.candidates[action.target_index]
+      const candidate = policyObservation.crafting &&
+        Array.isArray(policyObservation.crafting.candidates)
+        ? policyObservation.crafting.candidates[action.target_index]
         : null;
       const decision = craftingAutonomy && craftingAutonomy.decisionForCandidate(candidate);
       return runCraftingCycle("neural_policy", decision);
     },
     gather_resource: () => {
-      const candidate = lastObservation && lastObservation.block_autonomy &&
-        Array.isArray(lastObservation.block_autonomy.candidates)
-        ? lastObservation.block_autonomy.candidates[action.target_index]
+      const candidate = policyObservation.block_autonomy &&
+        Array.isArray(policyObservation.block_autonomy.candidates)
+        ? policyObservation.block_autonomy.candidates[action.target_index]
         : null;
       const decision = blockAutonomy && blockAutonomy.decisionForCandidate(candidate);
       return runAutonomousBlockCycle("neural_policy", decision);
     },
     eat_food: () => runEatFoodAction(observationSequence, "neural_policy", action.inventory_slot),
-    interact_entity: () => runEntityInteraction(action.entity_index, observationSequence),
-    investigate: () => runCuriosityExperiment(observationSequence, "neural_policy", action.target_index),
-    attack_hostile: () => runHostileDefenseAction(observationSequence, action.entity_index)
+    interact_entity: () => runEntityInteraction(action.entity_index, observationSequence, policyObservation),
+    investigate: () => runCuriosityExperiment(observationSequence, "neural_policy", action.target_index, policyObservation),
+    attack_hostile: () => runHostileDefenseAction(observationSequence, action.entity_index, policyObservation)
   };
   if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
     if (windowOpen || worldActionBusy) {
@@ -873,6 +908,7 @@ function applyAction(action, policy, observationSequence) {
     duration_ticks: durationTicks,
     observation_sequence: observationSequence
   });
+  policyObservationHistory.delete(observationSequence);
 }
 
 function getObservation() {
@@ -1093,7 +1129,16 @@ function observe() {
 
   previousNearbyEntityIds = currentNearbyIds;
   if (shouldSendPolicyObservation(worldActionBusy, userPaused, activeUserCommand !== null)) {
+    const previousSequence = memory.lastSequence;
     memory.send("observation", observation);
+    const sentSequence = memory.lastSequence;
+    if (sentSequence > previousSequence) {
+      policyObservationHistory.set(sentSequence, observation);
+      while (policyObservationHistory.size > 32) {
+        const oldestSequence = policyObservationHistory.keys().next().value;
+        policyObservationHistory.delete(oldestSequence);
+      }
+    }
   }
 }
 
