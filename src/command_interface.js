@@ -5,7 +5,7 @@ const MAX_GATHER_COUNT = 64;
 
 const COMMAND_HELP = [
   "Commands you can type while MINEBRAIN is running:",
-  "  explore                 resume curiosity-driven exploration",
+  "  explore                 let the neural policy choose how to explore",
   "  collect wood [amount]   gather nearby logs and wood",
   "  collect stone [amount]  gather stone when a pickaxe is available",
   "  collect dirt [amount]   gather safe terrain blocks",
@@ -14,7 +14,7 @@ const COMMAND_HELP = [
   "  eat                     eat available food when hungry",
   "  investigate             try the next saved curiosity question",
   "  stop                    pause movement and autonomous actions",
-  "  resume                  resume normal autonomous behavior",
+  "  resume                  return movement control to the neural policy",
   "  status                  show health, hunger, inventory, and current goal",
   "  help                    show this list"
 ].join("\n");
