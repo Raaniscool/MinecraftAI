@@ -19,8 +19,8 @@ function createMovementAuthority(options = {}) {
     if (!Object.prototype.hasOwnProperty.call(DEFAULT_PRIORITIES, name)) {
       recordEvent("movement_control_rejected", {
         requested_owner: name,
-        reason: "controller_not_authorized",
-        ...details
+        ...details,
+        reason: "controller_not_authorized"
       });
       return null;
     }
