@@ -587,7 +587,10 @@ async function runEatFoodAction(
   const food = Number.isInteger(requestedSlot)
     ? availableFoods.find(item =>
         item.slot === requestedSlot &&
-        (!expectedFoodName || item.name === expectedFoodName)
+        (trigger === "user_command" || (
+          typeof expectedFoodName === "string" &&
+          item.name === expectedFoodName
+        ))
       )
     : trigger === "user_command" ? availableFoods[0] : null;
   if (!food) return {
