@@ -479,6 +479,63 @@ class BrainTests(unittest.TestCase):
             ))
             self.assertEqual(float(migrated.model.policy_head.bias[place_index].detach()), 0.0)
 
+    def test_legacy_v9_trained_checkpoint_resets_optimizer_and_preserves_original(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline = root / "minebrain_actor_critic_v10.pt"
+            trained_v9 = root / "minebrain_ppo_v9.pt"
+            migrated_v10 = root / "minebrain_ppo_v10.pt"
+            old_model = ActorCritic(
+                observation_size=OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
+                action_count=len(LEGACY_V9_ACTION_NAMES),
+            )
+            with torch.no_grad():
+                old_model.policy_head.weight.fill_(1.0)
+                old_model.policy_head.bias.fill_(1.0)
+            torch.save(
+                {
+                    "model_version": 9,
+                    "observation_size": OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
+                    "observation_schema_version": 8,
+                    "action_names": LEGACY_V9_ACTION_NAMES,
+                    "trained": True,
+                    "model_state_dict": old_model.state_dict(),
+                    "training_state": {"legacy_optimizer": True},
+                },
+                trained_v9,
+            )
+
+            agent = BrainAgent(
+                seed=39,
+                checkpoint_path=baseline,
+                trained_checkpoint_path=migrated_v10,
+            )
+            self.assertEqual(agent.checkpoint_status, "loaded_trained")
+            self.assertTrue(trained_v9.exists())
+            self.assertTrue(migrated_v10.exists())
+            migrated_payload = torch.load(
+                migrated_v10, map_location="cpu", weights_only=True
+            )
+            self.assertEqual(migrated_payload["model_version"], 10)
+            self.assertNotIn("legacy_optimizer", migrated_payload["training_state"])
+            self.assertEqual(agent.trainer.update_count, 0)
+
+            original_payload = torch.load(
+                trained_v9, map_location="cpu", weights_only=True
+            )
+            self.assertEqual(original_payload["model_version"], 9)
+            self.assertEqual(tuple(original_payload["action_names"]), LEGACY_V9_ACTION_NAMES)
+
+            old_count = len(LEGACY_V9_ACTION_NAMES)
+            self.assertTrue(torch.equal(
+                agent.model.policy_head.weight[:old_count],
+                old_model.policy_head.weight,
+            ))
+            self.assertTrue(torch.equal(
+                agent.model.policy_head.weight[old_count],
+                torch.zeros_like(agent.model.policy_head.weight[old_count]),
+            ))
+
     def test_legacy_v8_trained_checkpoint_resets_optimizer_and_preserves_original(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
