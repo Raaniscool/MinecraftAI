@@ -84,7 +84,7 @@ class BrainTests(unittest.TestCase):
     def test_encoder_returns_fixed_finite_vector(self) -> None:
         encoded = encode_observation(SAMPLE_OBSERVATION)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 8)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 9)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
         self.assertNotEqual(encoded[4], 0.0)
         self.assertNotEqual(encoded[5], 0.0)
