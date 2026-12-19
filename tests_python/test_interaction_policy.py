@@ -204,7 +204,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
-            len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - NEAREST_ENTITY_FEATURE_COUNT - WINDOW_META_FEATURES
+            len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - RESERVED_LEGACY_ENTITY_FEATURE_COUNT - WINDOW_META_FEATURES
         )
         reserved_entity_features_start = window_metadata_start + WINDOW_META_FEATURES
         reserved_entity_features_end = (
