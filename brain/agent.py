@@ -149,40 +149,6 @@ class BrainAgent:
             state[key] = torch.zeros_like(value)
 
     @staticmethod
-    def _reset_legacy_entity_action_heads(state: dict[str, Any], label: str) -> None:
-        """Clear action weights whose old meaning depended on hand-labelled entities."""
-        action_weight = state.get("policy_head.weight")
-        action_bias = state.get("policy_head.bias")
-        changed_indices = (
-            ACTION_NAMES.index("interact_entity"),
-            ACTION_NAMES.index("attack_entity"),
-        )
-        if not isinstance(action_weight, torch.Tensor) or action_weight.ndim != 2:
-            raise RuntimeError(f"{label} is missing a compatible policy action head.")
-        if action_weight.shape[0] != len(ACTION_NAMES):
-            raise RuntimeError(f"{label} has an incompatible policy action head.")
-        action_weight = action_weight.clone()
-        for index in changed_indices:
-            action_weight[index].zero_()
-        state["policy_head.weight"] = action_weight
-
-        if not isinstance(action_bias, torch.Tensor) or action_bias.ndim != 1:
-            raise RuntimeError(f"{label} is missing a compatible policy action bias.")
-        if action_bias.shape[0] != len(ACTION_NAMES):
-            raise RuntimeError(f"{label} has an incompatible policy action bias.")
-        action_bias = action_bias.clone()
-        for index in changed_indices:
-            action_bias[index].zero_()
-        state["policy_head.bias"] = action_bias
-
-        for suffix in ("weight", "bias"):
-            key = f"parameter_heads.entity_index.{suffix}"
-            value = state.get(key)
-            if not isinstance(value, torch.Tensor):
-                raise RuntimeError(f"{label} is missing the entity target head.")
-            state[key] = torch.zeros_like(value)
-
-    @staticmethod
     def _expand_legacy_action_head(state: dict[str, Any], label: str) -> None:
         """Append a zero-initialized logit for the new place_block action."""
         weight = state.get("policy_head.weight")
