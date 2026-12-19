@@ -216,6 +216,7 @@ class BrainAgent:
             migrated["observation_schema_version"] = OBSERVATION_SCHEMA_VERSION
             migrated["action_names"] = ACTION_NAMES
             migrated["model_state_dict"] = state
+            migrated["_migrated_model_version"] = True
             if is_v5 or is_v6 or is_v7:
                 migrated["_migrated_observation_schema"] = True
             if legacy_entity_semantics:
@@ -265,7 +266,8 @@ class BrainAgent:
             )
             checkpoint = self._validate_checkpoint(checkpoint, "Baseline checkpoint")
             migrated = bool(
-                checkpoint.get("_migrated_observation_schema")
+                checkpoint.get("_migrated_model_version")
+                or checkpoint.get("_migrated_observation_schema")
                 or checkpoint.get("_migrated_policy_semantics")
             )
             self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
@@ -322,20 +324,23 @@ class BrainAgent:
             source_path, map_location="cpu", weights_only=True
         )
         checkpoint = self._validate_checkpoint(checkpoint, "PPO checkpoint")
-        migrated = bool(
+        reset_training_state = bool(
             checkpoint.get("_migrated_candidate_schema")
             or checkpoint.get("_migrated_observation_schema")
             or checkpoint.get("_migrated_policy_semantics")
         )
+        migrated_model_version = bool(checkpoint.get("_migrated_model_version"))
         self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
 
         training_state = checkpoint.get("training_state")
-        if isinstance(training_state, dict) and self.trainer is not None and not migrated:
+        if isinstance(training_state, dict) and self.trainer is not None and not reset_training_state:
             self.trainer.load_state_dict(training_state)
-        elif migrated:
+        if reset_training_state:
             logging.warning(
                 "Loaded migrated policy weights; PPO optimizer state was reset for changed observation or action semantics."
             )
+            self.save_trained_checkpoint()
+        elif migrated_model_version:
             self.save_trained_checkpoint()
         return "loaded"
 
