@@ -14,6 +14,7 @@ from .actions import ACTION_NAMES, ACTION_PARAMETER_HEADS, build_action_masks
 from .encoder import (
     CANDIDATE_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
+    NAVIGATION_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
     encode_observation,
@@ -21,14 +22,16 @@ from .encoder import (
 from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 7
+MODEL_VERSION = 8
 LEGACY_V5_MODEL_VERSION = 5
 LEGACY_V6_MODEL_VERSION = 6
+LEGACY_V7_MODEL_VERSION = 7
 LEGACY_V5_OBSERVATION_SCHEMA_VERSION = 5
 LEGACY_V6_OBSERVATION_SCHEMA_VERSION = 6
+LEGACY_V7_OBSERVATION_SCHEMA_VERSION = 7
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v7.pt"
-DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v7.pt"
+DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v8.pt"
+DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v8.pt"
 
 
 def _masked_distribution(
@@ -104,9 +107,16 @@ class BrainAgent:
         if not isinstance(checkpoint.get("model_state_dict"), dict):
             raise RuntimeError(f"{label} is missing model weights.")
 
-        # Migrate v5/v6 observation layouts into v7. Candidate features are
-        # inserted before the memory tail, so v6 memory weights move to the new tail.
-        old_base_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
+        # Migrate v5/v6/v7 observation layouts into v8. Candidate features
+        # and memory features retain their learned weights; newly exposed path
+        # and vertical-state inputs start at zero.
+        old_base_size = (
+            OBSERVATION_SIZE
+            - MEMORY_FEATURE_COUNT
+            - CANDIDATE_FEATURE_COUNT
+            - NAVIGATION_FEATURE_COUNT
+        )
+        old_candidate_end = old_base_size + CANDIDATE_FEATURE_COUNT
         legacy_version = checkpoint.get("model_version")
         legacy_observation_size = checkpoint.get("observation_size")
         legacy_schema = checkpoint.get("observation_schema_version")
@@ -120,7 +130,12 @@ class BrainAgent:
             and legacy_observation_size == old_base_size + MEMORY_FEATURE_COUNT
             and legacy_schema == LEGACY_V6_OBSERVATION_SCHEMA_VERSION
         )
-        if is_v5 or is_v6:
+        is_v7 = (
+            legacy_version == LEGACY_V7_MODEL_VERSION
+            and legacy_observation_size == old_candidate_end + MEMORY_FEATURE_COUNT
+            and legacy_schema == LEGACY_V7_OBSERVATION_SCHEMA_VERSION
+        )
+        if is_v5 or is_v6 or is_v7:
             state = dict(checkpoint["model_state_dict"])
             first_layer = state.get("trunk.0.weight")
             if (
@@ -134,9 +149,14 @@ class BrainAgent:
                 dtype=first_layer.dtype,
                 device=first_layer.device,
             )
-            widened[:, :old_base_size] = first_layer[:, :old_base_size]
-            if is_v6:
+            if is_v5:
+                widened[:, :old_base_size] = first_layer[:, :old_base_size]
+            elif is_v6:
+                widened[:, :old_base_size] = first_layer[:, :old_base_size]
                 widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_base_size:]
+            else:
+                widened[:, :old_candidate_end] = first_layer[:, :old_candidate_end]
+                widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_candidate_end:]
             state["trunk.0.weight"] = widened
 
             migrated = dict(checkpoint)
@@ -145,7 +165,7 @@ class BrainAgent:
             migrated["observation_schema_version"] = OBSERVATION_SCHEMA_VERSION
             migrated["model_state_dict"] = state
             migrated.pop("training_state", None)
-            migrated["_migrated_candidate_schema"] = True
+            migrated["_migrated_observation_schema"] = True
             return migrated
 
         if checkpoint.get("model_version") != MODEL_VERSION:
@@ -170,16 +190,14 @@ class BrainAgent:
         }
 
     def _load_or_create_baseline(self) -> str:
-        legacy_v6_path = self.checkpoint_path.with_name(
-            self.checkpoint_path.name.replace("_v7.pt", "_v6.pt")
-        )
-        legacy_v5_path = self.checkpoint_path.with_name(
-            self.checkpoint_path.name.replace("_v7.pt", "_v5.pt")
-        )
-        source_path = next((
-            candidate for candidate in (
-                self.checkpoint_path, legacy_v6_path, legacy_v5_path
+        legacy_paths = [
+            self.checkpoint_path.with_name(
+                self.checkpoint_path.name.replace("_v8.pt", f"_v{version}.pt")
             )
+            for version in (7, 6, 5)
+        ]
+        source_path = next((
+            candidate for candidate in [self.checkpoint_path, *legacy_paths]
             if candidate.exists()
         ), None)
         if source_path is not None:
@@ -187,13 +205,13 @@ class BrainAgent:
                 source_path, map_location="cpu", weights_only=True
             )
             checkpoint = self._validate_checkpoint(checkpoint, "Baseline checkpoint")
-            migrated = bool(checkpoint.get("_migrated_candidate_schema"))
+            migrated = bool(checkpoint.get("_migrated_observation_schema"))
             self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
             if migrated:
                 self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
                 logging.info(
-                    "Imported legacy baseline weights into v7; new candidate inputs start at zero."
+                    "Imported legacy baseline weights into v8; new path/vertical inputs start at zero."
                 )
                 return "migrated_legacy_baseline"
             return "loaded_untrained_baseline"
@@ -225,16 +243,14 @@ class BrainAgent:
         return "loaded_frozen"
 
     def _load_trained_checkpoint(self) -> str:
-        legacy_v6_path = self.trained_checkpoint_path.with_name(
-            self.trained_checkpoint_path.name.replace("_v7.pt", "_v6.pt")
-        )
-        legacy_v5_path = self.trained_checkpoint_path.with_name(
-            self.trained_checkpoint_path.name.replace("_v7.pt", "_v5.pt")
-        )
-        source_path = next((
-            candidate for candidate in (
-                self.trained_checkpoint_path, legacy_v6_path, legacy_v5_path
+        legacy_paths = [
+            self.trained_checkpoint_path.with_name(
+                self.trained_checkpoint_path.name.replace("_v8.pt", f"_v{version}.pt")
             )
+            for version in (7, 6, 5)
+        ]
+        source_path = next((
+            candidate for candidate in [self.trained_checkpoint_path, *legacy_paths]
             if candidate.exists()
         ), None)
         if source_path is None:
@@ -252,7 +268,7 @@ class BrainAgent:
             self.trainer.load_state_dict(training_state)
         elif migrated:
             logging.warning(
-                "Loaded legacy policy weights; PPO optimizer state was reset for the expanded candidate inputs."
+                "Loaded legacy policy weights; PPO optimizer state was reset for the expanded navigation inputs."
             )
             self.save_trained_checkpoint()
         return "loaded"
