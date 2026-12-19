@@ -73,7 +73,7 @@ const FOOD_ITEM_NAMES = new Set([
   "melon_slice", "sweet_berries", "glow_berries", "dried_kelp",
   "cookie", "beetroot", "chorus_fruit", "beetroot_soup",
   "mushroom_stew", "rabbit_stew", "golden_apple"
-];
+]);
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
