@@ -284,7 +284,10 @@ test("autonomous controller breaks and verifies one common resource block", asyn
     }
   });
 
-  const result = await autonomy.runCycle("test");
+
+  const candidate = autonomy.candidates().find(entry => entry.block_name === "oak_log");
+  const decision = autonomy.decisionForCandidate(candidate);
+  const result = await autonomy.runCycle("neural_policy", decision);
 
   assert.equal(result.success, true);
   assert.equal(result.action, "break");
@@ -300,7 +303,7 @@ test("autonomous controller breaks and verifies one common resource block", asyn
   assert.equal(limited.reason, "action_limit_reached");
 });
 
-test("manual gather commands have a separate bounded budget from background autonomy", async () => {
+test("manual gather commands do not enable implicit background resource selection", async () => {
   const first = makeBlock("oak_log", 11, 63, -6);
   const second = makeBlock("oak_log", 12, 63, -6);
   const third = makeBlock("oak_log", 13, 63, -6);
@@ -318,10 +321,8 @@ test("manual gather commands have a separate bounded budget from background auto
   assert.equal(autonomy.actionsCompleted, 0);
 
   const automaticResult = await autonomy.runCycle("background");
-  assert.equal(automaticResult.success, true);
-  assert.equal(autonomy.actionsCompleted, 1);
-  const limitedAutomatic = await autonomy.runCycle("background");
-  assert.equal(limitedAutomatic.reason, "action_limit_reached");
+  assert.equal(automaticResult.reason, "neural_resource_target_required");
+  assert.equal(autonomy.actionsCompleted, 0);
 
   autonomy.resetManualCommandBudget();
   assert.equal(autonomy.manualActionsCompleted, 0);
@@ -371,7 +372,7 @@ test("places and verifies a route marker only after enough travel and surplus bl
   assert.equal(decision.action, "place");
   assert.equal(decision.item.name, "dirt");
 
-  const result = await autonomy.runCycle("marker_test");
+  const result = await autonomy.runCycle("neural_policy", decision);
 
   assert.equal(result.success, true);
   assert.equal(result.action, "place");
@@ -413,7 +414,9 @@ test("leaves dropped items for the neural policy instead of pathfinding to them"
   };
 
   const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
-  const result = await autonomy.runCycle("test");
+  const candidate = autonomy.candidates().find(entry => entry.block_name === "oak_log");
+  const decision = autonomy.decisionForCandidate(candidate);
+  const result = await autonomy.runCycle("neural_policy", decision);
 
   assert.equal(result.success, true);
   assert.equal(result.block_name, "oak_log");
