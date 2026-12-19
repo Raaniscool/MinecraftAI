@@ -27,7 +27,7 @@ MEMORY_FEATURE_NAMES = (
     "max_recalled_episode_salience",
     "mean_recalled_episode_frequency",
 )
-HOSTILE_FEATURE_COUNT = 6
+NEAREST_ENTITY_FEATURE_COUNT = 6
 PLAYER_INVENTORY_SLOT_COUNT = 46
 INTERACTABLE_COUNT = 8
 WINDOW_SLOT_COUNT = 90
@@ -61,7 +61,7 @@ OBSERVATION_SIZE = (
     + INTERACTABLE_COUNT * INTERACTABLE_FEATURES_PER_TARGET
     + WINDOW_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
     + WINDOW_META_FEATURES
-    + HOSTILE_FEATURE_COUNT
+    + NEAREST_ENTITY_FEATURE_COUNT
     + CURIOSITY_FEATURE_COUNT
     + CANDIDATE_FEATURE_COUNT
     + NAVIGATION_FEATURE_COUNT
@@ -253,23 +253,23 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
     navigation = observation.get("navigation")
     if not isinstance(navigation, dict):
         navigation = {}
-    hostile = navigation.get("nearest_attackable_hostile")
-    if not isinstance(hostile, dict) or hostile.get("attackable_hostile") is not True:
-        features.extend([0.0] * HOSTILE_FEATURE_COUNT)
+    nearest_entity = navigation.get("nearest_entity")
+    if not isinstance(nearest_entity, dict):
+        features.extend([0.0] * NEAREST_ENTITY_FEATURE_COUNT)
     else:
-        hostile_position = hostile.get("position")
-        if not isinstance(hostile_position, dict):
-            hostile_position = {}
-        hostile_dx = _number(hostile_position.get("x")) - _number(position.get("x"))
-        hostile_dy = _number(hostile_position.get("y")) - _number(position.get("y"))
-        hostile_dz = _number(hostile_position.get("z")) - _number(position.get("z"))
+        entity_position = nearest_entity.get("position")
+        if not isinstance(entity_position, dict):
+            entity_position = {}
+        entity_dx = _number(entity_position.get("x")) - _number(position.get("x"))
+        entity_dy = _number(entity_position.get("y")) - _number(position.get("y"))
+        entity_dz = _number(entity_position.get("z")) - _number(position.get("z"))
         features.extend([
-            _clamp(_number(navigation.get("attackable_hostile_count")) / 8.0, 0.0, 1.0),
-            _clamp(_number(hostile.get("entity_type_id")) / 2048.0, 0.0, 1.0),
-            _clamp(hostile_dx / 8.0, -1.0, 1.0),
-            _clamp(hostile_dy / 8.0, -1.0, 1.0),
-            _clamp(hostile_dz / 8.0, -1.0, 1.0),
-            _clamp(_number(hostile.get("distance"), 8.0) / 8.0, 0.0, 1.0),
+            _clamp(_number(navigation.get("entity_count")) / 8.0, 0.0, 1.0),
+            _clamp(_number(nearest_entity.get("entity_type_id")) / 2048.0, 0.0, 1.0),
+            _clamp(entity_dx / 8.0, -1.0, 1.0),
+            _clamp(entity_dy / 8.0, -1.0, 1.0),
+            _clamp(entity_dz / 8.0, -1.0, 1.0),
+            _clamp(_number(nearest_entity.get("distance"), 8.0) / 8.0, 0.0, 1.0),
         ])
 
     curiosity = observation.get("curiosity")
