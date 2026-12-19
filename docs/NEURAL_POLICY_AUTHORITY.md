@@ -2,52 +2,66 @@
 
 ## Core rule
 
-The neural policy is the gameplay decision-maker. It chooses movement, whether to fight or retreat, whether to eat, and which visible resource, recipe, hostile, or curiosity question to act on. The body adapter may validate and execute a selected action, but it must not replace a valid policy choice with a different gameplay choice.
+The neural policy is the autonomous gameplay decision-maker. It chooses whether to move, eat, gather, craft, investigate, attack an entity, interact with an entity, or do nothing. Adapters may expose available information, validate a selected action, execute it, and report the outcome. They must not replace the policy's choice with a different gameplay decision.
 
 ## Component responsibilities
 
 | Component | Responsibility |
 |---|---|
-| Mineflayer body adapter | Connect to Minecraft, measure world state, execute the selected action, and report the result |
-| Observation encoder | Convert the measured state and candidate affordances into policy inputs |
-| Inventory and interaction perception | Report available inventory slots, nearby entities, blocks, and operations |
+| Mineflayer body adapter | Observe Minecraft state, expose action affordances, execute the selected action, and report the result |
+| Observation encoder | Turn measured state and available candidates into policy inputs |
+| Inventory, block, crafting, and entity perception | Describe what is currently visible or possible; do not choose the agent's goals |
 | SQLite experience store | Persist observations, decisions, transitions, events, and training metrics |
-| Cognitive memory | Recall prior experiences and update statistical associations |
-| ActorCritic policy | Choose the gameplay action and its conditional target parameters |
+| Cognitive memory | Recall prior experiences and update statistical associations from outcomes |
+| ActorCritic policy | Choose gameplay actions and conditional target parameters |
 | PPO trainer | Update policy weights from recorded experience |
-| Reward calculation | Score measured state changes and verified action outcomes; never issue commands |
-| Mineflayer pathfinder | Provide path execution only for an explicit user destination; it is not started as an automatic explorer |
-| Block, crafting, food, and combat adapters | Execute a supplied target/action and return a measured result |
-| Lifecycle boundary | Enforce user pause, shutdown, death/disconnection, malformed actions, and API constraints |
+| Reward calculation | Score measured state changes and verified outcomes; never issue commands |
+| Mineflayer pathfinder | Execute a concrete destination supplied by an explicit operator command; it does not explore or set goals |
+| Movement, block, crafting, food, interaction, and attack adapters | Execute the exact selected action and return a measured result |
+| Lifecycle boundary | Enforce user pause, shutdown, death/disconnection, malformed actions, and Minecraft API constraints |
 
-## Changes in the neural-authority refactor
+## Decisions moved out of helper systems
 
-- Removed the body loop's hostile safety override. A nearby mob is now an observation, not a command to flee. The policy can choose attack_hostile or movement actions such as backward and strafe_left.
-- Removed threat-based action vetoes and automatic pathfinder suspension from the normal policy action path.
-- Removed the spawn-time pathfinder goal. The policy's movement actions now control normal autonomous movement.
-- Removed the automatic eating supervisor and the scheduled block-gathering, crafting, and curiosity-experiment loops.
-- Added separate candidate observations for up to eight nearby resource blocks, eight craftable outputs, and eight open curiosity questions.
-- Added conditional target heads/masks so the policy chooses a candidate index for gather_resource, craft_item, investigate, and attack_hostile, plus a food inventory slot for eat_food.
-- Removed automatic weapon selection from combat execution. The policy must equip the item it wants to use through its inventory actions before choosing to attack.
-- Removed the automatic dropped-item pickup after a neural-selected block break. Item drops remain observations; movement and collection decisions are left to the policy.
-- Removed implicit resource/recipe selection when a capability receives no explicit decision. Adapters validate the supplied target and reject stale or unavailable candidates.
-- Expanded the observation/model schema to v8 (741 features). The policy receives 144 candidate features for resources, recipes, and curiosity questions, plus 31 navigation/vertical-state features: vertical position, vertical velocity, block-below type, and six terrain-status flags plus distance for each of four movement directions. Existing v5/v6/v7 checkpoints are migrated by preserving their learned input weights, moving the memory tail when needed, and zero-initializing only newly introduced columns. Training optimizer state is reset when migration changes the input shape.
+- Removed the strategic safety override. No mob-distance, low-health, or group-size rule can force MINEBRAIN to flee, jump, or change direction.
+- Removed hard-coded hostile mob classification from policy observations. The policy receives nearby entity type IDs, positions, and distances without a hostile or attackable-hostile label.
+- Replaced the attack_hostile action with attack_entity. The policy can select any nearby non-player entity; the executor only revalidates identity, reach, visibility, and the attack API. It does not choose a target or equip a weapon.
+- Removed the peaceful-mob interaction allowlist. The policy can select any nearby non-player entity for the generic entity-interaction capability, and the adapter attempts only that selected entity.
+- Removed mob-name avoidance from pathfinding. Pathfinding is limited to an explicit operator destination and uses world geometry constraints, not a mob danger taxonomy.
+- Removed automatic pathfinder waypoint selection, compass-direction exploration, spawn-time navigation, and implicit roam fallbacks.
+- Removed threat-triggered cancellation of ordinary movement choices and automatic hunger/eating or crafting/gathering schedulers from the normal policy loop.
+- Removed automatic dropped-item pickup after a policy-selected block break. Drops remain observations; the policy chooses any follow-up movement or pickup action available to it.
+- Removed automatic weapon selection. MINEBRAIN must choose and equip its own held item through inventory actions before attacking.
+- Removed implicit resource and recipe selection when a neural action lacks an explicit target. The body validates the selected candidate and rejects stale or unavailable targets.
 
-## What remains intentionally separate
+## Information and action boundaries
 
-Explicit terminal commands such as stop, resume, gather wood, find food, craft tools, and eat are operator instructions, not autonomous policy decisions. The manual command path can still use bounded helper routines to fulfil a direct request. Those outcomes are kept separate from neural-policy training. Normal autonomous behavior does not depend on those commands or on background schedulers.
+The policy receives:
+- Health, hunger, position, orientation, velocity, ground state, inventory, and equipment.
+- Nearby entity registry IDs, relative positions, and distances. The network is not told which entity types are dangerous.
+- Generic entity interaction and attack candidate masks that exclude players. This is a multiplayer identity boundary, not a mob danger judgment.
+- Visible resource candidates, craftable recipe candidates, open curiosity questions, and short-range terrain affordances.
+- Statistical memory features derived from past entity-associated health changes and recalled episodes.
 
-The pathfinder and other Minecraft APIs remain capabilities. Keeping an executor or utility library does not make it a second AI decision-maker, as long as it only executes a destination or operation that was explicitly selected by the neural policy or the user.
+The policy's action vocabulary contains 22 actions. Its action output and parameter-head dimensions are unchanged by renaming attack_hostile to attack_entity, so the v8 checkpoint tensor shapes remain compatible. The six entity-proximity input features are now generic nearest-entity count/type/relative-position/distance features rather than hand-labelled hostile features. The observation schema remains v8 at 741 features.
+
+## Explicit operator commands
+
+Terminal commands such as stop, resume, gather wood, find food, craft, eat, and investigate are direct operator instructions. Some use bounded helper routines to carry out exactly the requested command. They are a separate manual-control path, and their outcomes are not neural-policy training examples.
+
+The pathfinder remains available as an execution tool only for a concrete destination supplied by such a command. The explore and resume commands return control to the neural policy; they do not start a route or select a compass direction.
 
 ## Validation standard
 
-A component is not considered learned merely because the bot can perform the behavior. For each skill, compare a frozen untrained baseline with trained checkpoints across repeatable seeds and held-out scenarios. Report action distributions, outcomes, survival, reward components, and uncertainty. Do not describe a skill as learned until performance improves on held-out scenarios.
+A working executor is not proof that the policy has learned a skill. Compare a frozen untrained baseline with trained checkpoints across repeatable seeds and held-out scenarios. Report action distributions, measured outcomes, survival, reward components, and uncertainty. Do not claim a skill is learned until held-out performance improves.
 
 ## Known limitations
 
-- Live Minecraft Java 1.21.11 validation has not yet been performed for this refactor.
-- The policy can choose the supplied candidates and now receives per-direction path affordances, but candidate discovery still uses bounded perception catalogs and finite observation slots. The policy cannot choose a resource or recipe it was not shown.
-- The path scan samples only short distances in four relative directions. It does not provide a complete world map, so it cannot guarantee that a longer route is safe.
-- Combat execution currently confirms that an attack command was issued, not that damage was dealt. A reward for attack_hostile should wait for reliable damage/target-outcome confirmation.
-- Entity harm memory remains statistical and can share credit among several nearby entity types. It is not causal understanding.
-- Policy authority does not imply learned competence. The expanded action and parameter heads still need training and comparative evaluation.
+- The policy still sees bounded candidate slots. Resource, recipe, and curiosity candidate lists are curated by the perception layer and currently expose at most eight targets each.
+- Resource, food, and supported crafting catalogs are finite. The policy cannot select an object or operation that perception does not expose.
+- The investigate action currently records attention to a selected question; the model must use ordinary actions to gather evidence afterward.
+- The attack and interaction capabilities reject player targets. This guard is intentionally retained to prevent the bot from issuing those actions against other players.
+- Entity harm memory is statistical, not causal. Several nearby entities can share credit for a health change, and the policy must learn what associations are useful.
+- Attack execution confirms that an attack command was issued, not that the target took damage. Better target-outcome confirmation is needed before combat reward can be trusted.
+- No live Minecraft test has been performed for this refactor. Passing unit tests do not demonstrate learned navigation, survival, or combat.
+
+The next development work should expand the policy's observation and action vocabulary, remove candidate-order bias, and provide better outcome measurements. It should not add a second gameplay planner.
