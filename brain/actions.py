@@ -318,7 +318,7 @@ def build_action_masks(
         if (
             isinstance(slot, int)
             and not isinstance(slot, bool)
-            and 9 <= slot <= 44
+            and 9 <= slot <= 45
             and isinstance(item_name, str)
             and isinstance(item_type, int)
             and not isinstance(item_type, bool)
