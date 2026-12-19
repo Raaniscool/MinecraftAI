@@ -105,36 +105,30 @@ Use the run ID and startup policy-mode log to identify which policy was tested.
 
 Do not run two brain servers simultaneously because both use port 8765.
 
-## v0.3 task-outcome shaping (feature branch)
+## Action outcome telemetry and state-based reward (feature branch)
 
-The feature branch keeps the original spatial-novelty objective as a baseline and adds small, bounded outcome shaping for selected actions requested by the neural policy. The body emits a `neural_action_outcome` event only after the corresponding bounded operation returns. The brain accepts shaping events only when `source == "neural_policy"`; user commands and symbolic body-side schedules do not contribute to the policy reward.
+The body still records whether a neural-policy action was accepted, rejected, or completed. These events are telemetry for debugging and evaluation only. The reward function does not award points or apply penalties based on an action's name or whether its adapter returned success. This prevents the model from being taught that gathering, crafting, eating, attacking, or interacting is inherently good or bad.
 
-Current positive outcome weights are intentionally modest and bounded:
+The current reward is based on measured state and terminal outcomes:
+- +1.00 once per newly visited 4x4 horizontal cell in a run.
+- -0.01 per decision step.
+- -0.10 per point of health lost.
+- -0.02 per point of hunger lost.
+- A bounded per-step cost for remaining at low health or hunger.
+- -8.00 on death.
 
-| Neural action | Successful outcome reward |
-|---|---:|
-| `gather_resource` | +0.45 |
-| `craft_item` | +0.55 |
-| `eat_food` | +0.25 |
-| `investigate` | +0.05 |
-| `interact_entity` | +0.20 |
-| `activate_block` | +0.15 |
-| `open_interactable` | +0.15 |
-| Inventory/container operations | +0.02 to +0.08 |
+The death and low-state signals give negative value to those outcomes, but they do not issue commands or select a strategy. MINEBRAIN must learn which actions improve its future state. Action-level bonuses were removed because a successful API call is not necessarily a useful consequence. The six retired hostile-summary encoder positions are zero-filled for v8 checkpoint compatibility.
 
-Failed operations receive a small bounded penalty. The aggregate pending task reward is capped before it is attached to the next completed transition. The body suppresses overlapping observations while a world action is executing so the result event can arrive before the next observation closes the transition.
+The run evaluator reports neural action attempts/successes/failures and counts measured outcomes such as verified block breaks, item pickups, completed eating, and evidence-ready curiosity questions. These counts are evaluation telemetry, not direct intrinsic rewards. Use them alongside cells visited, distance, health/hunger loss, and deaths.
 
-These are preliminary adapter-outcome rewards. They do not prove that crafting, collection, inventory management, or survival behavior has been learned. In particular, a successful investigation probe is not a solved question, and some workstation clicks still need stronger post-action state verification.
-
-The run evaluator now reports neural action attempts/successes/failures and counts notable outcomes such as verified block breaks, item pickups, completed eating, and evidence-ready curiosity questions. Use these metrics alongside reward, cells visited, distance, health/hunger loss, and deaths.
+The current reward remains an experiment, not a complete model of value. The spatial novelty bonus still defines exploration as desirable, and the low-health/low-hunger penalties are hand-designed signals. A later learning study should compare alternative reward designs and test whether improvements generalize beyond the specific reward objective.
 
 Evaluation still requires repeated comparable runs:
-1. Freeze a baseline checkpoint and a shaped-policy checkpoint.
+1. Freeze a baseline checkpoint and a trained-policy checkpoint.
 2. Run each policy for comparable durations and world conditions.
 3. Compare successful action rates and underlying world outcomes, not reward alone.
 4. Keep evaluation runs separate from training runs and record checkpoint/run IDs.
 
-Do not compare a shaped-policy reward curve directly with the earlier unshaped reward scale as though the objective were unchanged.
 
 ## Evaluation discipline
 
