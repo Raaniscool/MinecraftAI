@@ -27,7 +27,7 @@ MEMORY_FEATURE_NAMES = (
     "max_recalled_episode_salience",
     "mean_recalled_episode_frequency",
 )
-NEAREST_ENTITY_FEATURE_COUNT = 6
+RESERVED_LEGACY_ENTITY_FEATURE_COUNT = 6
 PLAYER_INVENTORY_SLOT_COUNT = 46
 INTERACTABLE_COUNT = 8
 WINDOW_SLOT_COUNT = 90
@@ -61,7 +61,7 @@ OBSERVATION_SIZE = (
     + INTERACTABLE_COUNT * INTERACTABLE_FEATURES_PER_TARGET
     + WINDOW_SLOT_COUNT * ITEM_FEATURES_PER_SLOT
     + WINDOW_META_FEATURES
-    + NEAREST_ENTITY_FEATURE_COUNT
+    + RESERVED_LEGACY_ENTITY_FEATURE_COUNT
     + CURIOSITY_FEATURE_COUNT
     + CANDIDATE_FEATURE_COUNT
     + NAVIGATION_FEATURE_COUNT
@@ -250,27 +250,11 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
         _clamp(selected_hotbar_slot / 8.0, 0.0, 1.0),
     ])
 
-    navigation = observation.get("navigation")
-    if not isinstance(navigation, dict):
-        navigation = {}
-    nearest_entity = navigation.get("nearest_entity")
-    if not isinstance(nearest_entity, dict):
-        features.extend([0.0] * NEAREST_ENTITY_FEATURE_COUNT)
-    else:
-        entity_position = nearest_entity.get("position")
-        if not isinstance(entity_position, dict):
-            entity_position = {}
-        entity_dx = _number(entity_position.get("x")) - _number(position.get("x"))
-        entity_dy = _number(entity_position.get("y")) - _number(position.get("y"))
-        entity_dz = _number(entity_position.get("z")) - _number(position.get("z"))
-        features.extend([
-            _clamp(_number(navigation.get("entity_count")) / 8.0, 0.0, 1.0),
-            _clamp(_number(nearest_entity.get("entity_type_id")) / 2048.0, 0.0, 1.0),
-            _clamp(entity_dx / 8.0, -1.0, 1.0),
-            _clamp(entity_dy / 8.0, -1.0, 1.0),
-            _clamp(entity_dz / 8.0, -1.0, 1.0),
-            _clamp(_number(nearest_entity.get("distance"), 8.0) / 8.0, 0.0, 1.0),
-        ])
+    # These six v8 compatibility slots previously encoded a hand-labelled
+    # nearest-hostile summary. Generic nearby entities are already represented
+    # in the eight entity slots above, so keep the retired slots zero-filled.
+    # This also neutralizes the old checkpoint weights without changing shape.
+    features.extend([0.0] * RESERVED_LEGACY_ENTITY_FEATURE_COUNT)
 
     curiosity = observation.get("curiosity")
     if not isinstance(curiosity, dict):
