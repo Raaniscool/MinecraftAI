@@ -2,8 +2,7 @@
 
 const DEFAULT_PRIORITIES = Object.freeze({
   neural_policy: 40,
-  pathfinder: 60,
-  safety_override: 90
+  pathfinder: 60
 });
 
 function createMovementAuthority(options = {}) {
@@ -17,6 +16,14 @@ function createMovementAuthority(options = {}) {
   function acquire(owner, details = {}) {
     const name = String(owner || "").trim();
     if (!name) throw new TypeError("A movement controller owner is required.");
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_PRIORITIES, name)) {
+      recordEvent("movement_control_rejected", {
+        requested_owner: name,
+        reason: "controller_not_authorized",
+        ...details
+      });
+      return null;
+    }
     const priority = Number.isFinite(Number(priorities[name]))
       ? Number(priorities[name])
       : 0;
