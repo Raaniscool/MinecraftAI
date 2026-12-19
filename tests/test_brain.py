@@ -82,7 +82,7 @@ class BrainTests(unittest.TestCase):
     def test_encoder_returns_fixed_finite_vector(self) -> None:
         encoded = encode_observation(SAMPLE_OBSERVATION)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 7)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 8)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
         self.assertNotEqual(encoded[4], 0.0)
         self.assertNotEqual(encoded[5], 0.0)
@@ -252,7 +252,7 @@ class BrainTests(unittest.TestCase):
             old_size = OBSERVATION_SIZE - CANDIDATE_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
             old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v6.pt"
-            new_path = root / "minebrain_actor_critic_v7.pt"
+            new_path = root / "minebrain_actor_critic_v8.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
             base_size = old_size - MEMORY_FEATURE_COUNT
             torch.save(
@@ -270,7 +270,7 @@ class BrainTests(unittest.TestCase):
             migrated = BrainAgent(
                 seed=21,
                 checkpoint_path=new_path,
-                trained_checkpoint_path=root / "minebrain_ppo_v7.pt",
+                trained_checkpoint_path=root / "minebrain_ppo_v8.pt",
             )
             self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
             self.assertTrue(new_path.exists())
