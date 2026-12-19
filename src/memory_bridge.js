@@ -167,6 +167,9 @@ function createMemoryBridge(options = {}) {
     },
     get runId() {
       return runId;
+    },
+    get lastSequence() {
+      return sequence;
     }
   };
 }
