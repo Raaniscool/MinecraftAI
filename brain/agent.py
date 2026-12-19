@@ -22,7 +22,12 @@ from .encoder import (
 from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 8
+MODEL_VERSION = 9
+LEGACY_V8_MODEL_VERSION = 8
+LEGACY_V8_ACTION_NAMES = tuple(
+    "attack_hostile" if name == "attack_entity" else name
+    for name in ACTION_NAMES
+)
 LEGACY_V5_MODEL_VERSION = 5
 LEGACY_V6_MODEL_VERSION = 6
 LEGACY_V7_MODEL_VERSION = 7
@@ -30,8 +35,8 @@ LEGACY_V5_OBSERVATION_SCHEMA_VERSION = 5
 LEGACY_V6_OBSERVATION_SCHEMA_VERSION = 6
 LEGACY_V7_OBSERVATION_SCHEMA_VERSION = 7
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v8.pt"
-DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v8.pt"
+DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v9.pt"
+DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v9.pt"
 
 
 def _masked_distribution(
@@ -99,17 +104,53 @@ class BrainAgent:
         )
         self.model.eval()
 
+    @staticmethod
+    def _reset_legacy_entity_action_heads(state: dict[str, Any], label: str) -> None:
+        """Clear weights whose old meaning depended on hand-labelled entity classes."""
+        action_weight = state.get("policy_head.weight")
+        action_bias = state.get("policy_head.bias")
+        changed_indices = (
+            ACTION_NAMES.index("interact_entity"),
+            ACTION_NAMES.index("attack_entity"),
+        )
+        if not isinstance(action_weight, torch.Tensor) or action_weight.ndim != 2:
+            raise RuntimeError(f"{label} is missing a compatible policy action head.")
+        if action_weight.shape[0] != len(ACTION_NAMES):
+            raise RuntimeError(f"{label} has an incompatible policy action head.")
+        action_weight = action_weight.clone()
+        for index in changed_indices:
+            action_weight[index].zero_()
+        state["policy_head.weight"] = action_weight
+
+        if not isinstance(action_bias, torch.Tensor) or action_bias.ndim != 1:
+            raise RuntimeError(f"{label} is missing a compatible policy action bias.")
+        if action_bias.shape[0] != len(ACTION_NAMES):
+            raise RuntimeError(f"{label} has an incompatible policy action bias.")
+        action_bias = action_bias.clone()
+        for index in changed_indices:
+            action_bias[index].zero_()
+        state["policy_head.bias"] = action_bias
+
+        for suffix in ("weight", "bias"):
+            key = f"parameter_heads.entity_index.{suffix}"
+            value = state.get(key)
+            if not isinstance(value, torch.Tensor):
+                raise RuntimeError(f"{label} is missing the entity target head.")
+            state[key] = torch.zeros_like(value)
+
     def _validate_checkpoint(self, checkpoint: Any, label: str) -> dict[str, Any]:
         if not isinstance(checkpoint, dict):
             raise RuntimeError(f"{label} is not a valid checkpoint dictionary.")
-        if tuple(checkpoint.get("action_names", ())) != ACTION_NAMES:
+        action_names = tuple(checkpoint.get("action_names", ()))
+        if action_names not in (ACTION_NAMES, LEGACY_V8_ACTION_NAMES):
             raise RuntimeError(f"{label} action schema is incompatible.")
         if not isinstance(checkpoint.get("model_state_dict"), dict):
             raise RuntimeError(f"{label} is missing model weights.")
 
-        # Migrate v5/v6/v7 observation layouts into v8. Candidate features
-        # and memory features retain their learned weights; newly exposed path
-        # and vertical-state inputs start at zero.
+        # Migrate v5/v6/v7 observation layouts into v9. v8 uses the same
+        # 741-feature observation shape, but its old entity action semantics
+        # need a selective policy-head reset when the checkpoint says
+        # attack_hostile rather than attack_entity.
         old_base_size = (
             OBSERVATION_SIZE
             - MEMORY_FEATURE_COUNT
@@ -135,37 +176,53 @@ class BrainAgent:
             and legacy_observation_size == old_candidate_end + MEMORY_FEATURE_COUNT
             and legacy_schema == LEGACY_V7_OBSERVATION_SCHEMA_VERSION
         )
-        if is_v5 or is_v6 or is_v7:
+        is_v8 = (
+            legacy_version == LEGACY_V8_MODEL_VERSION
+            and legacy_observation_size == OBSERVATION_SIZE
+            and legacy_schema == OBSERVATION_SCHEMA_VERSION
+        )
+        if is_v5 or is_v6 or is_v7 or is_v8:
             state = dict(checkpoint["model_state_dict"])
-            first_layer = state.get("trunk.0.weight")
-            if (
-                not isinstance(first_layer, torch.Tensor)
-                or first_layer.ndim != 2
-                or first_layer.shape[1] != legacy_observation_size
-            ):
-                raise RuntimeError(f"{label} has incompatible legacy input weights.")
-            widened = torch.zeros(
-                (first_layer.shape[0], OBSERVATION_SIZE),
-                dtype=first_layer.dtype,
-                device=first_layer.device,
-            )
-            if is_v5:
-                widened[:, :old_base_size] = first_layer[:, :old_base_size]
-            elif is_v6:
-                widened[:, :old_base_size] = first_layer[:, :old_base_size]
-                widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_base_size:]
-            else:
-                widened[:, :old_candidate_end] = first_layer[:, :old_candidate_end]
-                widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_candidate_end:]
-            state["trunk.0.weight"] = widened
+            if is_v5 or is_v6 or is_v7:
+                first_layer = state.get("trunk.0.weight")
+                if (
+                    not isinstance(first_layer, torch.Tensor)
+                    or first_layer.ndim != 2
+                    or first_layer.shape[1] != legacy_observation_size
+                ):
+                    raise RuntimeError(f"{label} has incompatible legacy input weights.")
+                widened = torch.zeros(
+                    (first_layer.shape[0], OBSERVATION_SIZE),
+                    dtype=first_layer.dtype,
+                    device=first_layer.device,
+                )
+                if is_v5:
+                    widened[:, :old_base_size] = first_layer[:, :old_base_size]
+                elif is_v6:
+                    widened[:, :old_base_size] = first_layer[:, :old_base_size]
+                    widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_base_size:]
+                else:
+                    widened[:, :old_candidate_end] = first_layer[:, :old_candidate_end]
+                    widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_candidate_end:]
+                state["trunk.0.weight"] = widened
+
+            legacy_entity_semantics = action_names == LEGACY_V8_ACTION_NAMES
+            if legacy_entity_semantics:
+                self._reset_legacy_entity_action_heads(state, label)
 
             migrated = dict(checkpoint)
             migrated["model_version"] = MODEL_VERSION
             migrated["observation_size"] = OBSERVATION_SIZE
             migrated["observation_schema_version"] = OBSERVATION_SCHEMA_VERSION
+            migrated["action_names"] = ACTION_NAMES
             migrated["model_state_dict"] = state
-            migrated.pop("training_state", None)
-            migrated["_migrated_observation_schema"] = True
+            if is_v5 or is_v6 or is_v7:
+                migrated["_migrated_observation_schema"] = True
+            if legacy_entity_semantics:
+                migrated.pop("training_state", None)
+                migrated["_migrated_policy_semantics"] = True
+            if is_v5 or is_v6 or is_v7:
+                migrated.pop("training_state", None)
             return migrated
 
         if checkpoint.get("model_version") != MODEL_VERSION:
@@ -173,6 +230,8 @@ class BrainAgent:
                 f"{label} model architecture version is incompatible. "
                 "The previous checkpoint is preserved; use a new path."
             )
+        if action_names != ACTION_NAMES:
+            raise RuntimeError(f"{label} action schema is incompatible.")
         if checkpoint.get("observation_size") != OBSERVATION_SIZE:
             raise RuntimeError(f"{label} observation input size is incompatible.")
         if checkpoint.get("observation_schema_version") != OBSERVATION_SCHEMA_VERSION:
@@ -194,7 +253,7 @@ class BrainAgent:
             self.checkpoint_path.with_name(
                 self.checkpoint_path.name.replace("_v8.pt", f"_v{version}.pt")
             )
-            for version in (7, 6, 5)
+            for version in (8, 7, 6, 5)
         ]
         source_path = next((
             candidate for candidate in [self.checkpoint_path, *legacy_paths]
@@ -205,13 +264,13 @@ class BrainAgent:
                 source_path, map_location="cpu", weights_only=True
             )
             checkpoint = self._validate_checkpoint(checkpoint, "Baseline checkpoint")
-            migrated = bool(checkpoint.get("_migrated_observation_schema"))
+            migrated = bool(\n                checkpoint.get("_migrated_observation_schema")\n                or checkpoint.get("_migrated_policy_semantics")\n            )
             self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
             if migrated:
                 self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
                 logging.info(
-                    "Imported legacy baseline weights into v8; new path/vertical inputs start at zero."
+                    "Imported legacy baseline weights into v9; new inputs start at zero and legacy entity-action weights were reset when needed."
                 )
                 return "migrated_legacy_baseline"
             return "loaded_untrained_baseline"
@@ -260,15 +319,15 @@ class BrainAgent:
             source_path, map_location="cpu", weights_only=True
         )
         checkpoint = self._validate_checkpoint(checkpoint, "PPO checkpoint")
-        migrated = bool(checkpoint.get("_migrated_candidate_schema"))
+        migrated = bool(\n            checkpoint.get("_migrated_candidate_schema")\n            or checkpoint.get("_migrated_observation_schema")\n            or checkpoint.get("_migrated_policy_semantics")\n        )
         self.model.load_state_dict(checkpoint["model_state_dict"], strict=True)
 
         training_state = checkpoint.get("training_state")
-        if isinstance(training_state, dict) and self.trainer is not None:
+        if isinstance(training_state, dict) and self.trainer is not None and not migrated:
             self.trainer.load_state_dict(training_state)
         elif migrated:
             logging.warning(
-                "Loaded legacy policy weights; PPO optimizer state was reset for the expanded navigation inputs."
+                "Loaded migrated policy weights; PPO optimizer state was reset for changed observation or action semantics."
             )
             self.save_trained_checkpoint()
         return "loaded"
