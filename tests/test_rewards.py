@@ -52,7 +52,7 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertAlmostEqual(components["health_loss"], -0.2)
         self.assertAlmostEqual(components["hunger_loss"], -0.02)
 
-    def test_verified_neural_actions_receive_bounded_task_reward(self) -> None:
+    def test_successful_action_labels_do_not_receive_intrinsic_reward(self) -> None:
         start = self.observation(0, 0)
         self.reward.observe_initial(start)
         self.reward.observe_event({
@@ -63,8 +63,8 @@ class ExplorationRewardTests(unittest.TestCase):
             "observation_sequence": 7,
         }, expected_observation_sequence=7)
         value, components = self.reward.step_reward(start, self.observation(1, 1))
-        self.assertAlmostEqual(value, 0.54)
-        self.assertAlmostEqual(components["task_outcome"], 0.55)
+        self.assertAlmostEqual(value, -0.01)
+        self.assertAlmostEqual(components["task_outcome"], 0.0)
 
     def test_user_or_scheduled_actions_do_not_train_the_neural_policy(self) -> None:
         self.reward.observe_event({
@@ -99,7 +99,7 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertAlmostEqual(value, -0.01)
         self.assertEqual(components["task_outcome"], 0.0)
 
-    def test_failed_neural_action_gets_small_penalty(self) -> None:
+    def test_failed_action_label_does_not_receive_intrinsic_penalty(self) -> None:
         self.reward.observe_event({
             "event_type": "neural_action_outcome",
             "source": "neural_policy",
@@ -109,8 +109,8 @@ class ExplorationRewardTests(unittest.TestCase):
         }, expected_observation_sequence=7)
         start = self.observation(0, 0)
         value, components = self.reward.step_reward(start, self.observation(1, 1))
-        self.assertAlmostEqual(value, -0.09)
-        self.assertAlmostEqual(components["task_outcome"], -0.08)
+        self.assertAlmostEqual(value, -0.01)
+        self.assertAlmostEqual(components["task_outcome"], 0.0)
 
     def test_stale_action_outcome_is_not_attached_to_a_later_decision(self) -> None:
         self.reward.observe_event({
