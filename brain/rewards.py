@@ -32,25 +32,9 @@ class ExplorationReward:
     LOW_HEALTH_STEP_COST = 0.10
     LOW_HUNGER_STEP_COST = 0.06
     DEATH_PENALTY = 8.0
-    ACTION_REWARDS = {
-        "gather_resource": 0.45,
-        "craft_item": 0.55,
-        "eat_food": 0.25,
-        "interact_entity": 0.20,
-        "activate_block": 0.15,
-        "open_interactable": 0.15,
-        "window_click": 0.08,
-        "window_close": 0.03,
-        "inventory_equip": 0.05,
-        "inventory_unequip": 0.02,
-        "inventory_select_hotbar": 0.02,
-    }
-    MAX_PENDING_TASK_REWARD = 0.8
-
     def __init__(self) -> None:
         self.visited_cells: set[tuple[int, int]] = set()
         self.initialized = False
-        self.pending_task_reward = 0.0
 
     @staticmethod
     def _valid_scalar(value: Any) -> bool:
@@ -87,33 +71,13 @@ class ExplorationReward:
         *,
         expected_observation_sequence: int | None,
     ) -> None:
-        """Attach an outcome only to the exact still-pending policy decision."""
-        if not isinstance(event, dict):
-            return
-        if event.get("event_type") != "neural_action_outcome":
-            return
-        if event.get("source") != "neural_policy":
-            return
-        event_sequence = event.get("observation_sequence")
-        if (
-            expected_observation_sequence is None
-            or isinstance(expected_observation_sequence, bool)
-            or not isinstance(expected_observation_sequence, int)
-            or isinstance(event_sequence, bool)
-            or not isinstance(event_sequence, int)
-            or event_sequence != expected_observation_sequence
-        ):
-            return
+        """Keep action telemetry separate from intrinsic reward.
 
-        action_name = event.get("action_name")
-        base = self.ACTION_REWARDS.get(action_name)
-        if base is None:
-            return
-        delta = base if event.get("success") is True else -min(0.08, base * 0.25)
-        self.pending_task_reward = max(
-            -0.2,
-            min(self.MAX_PENDING_TASK_REWARD, self.pending_task_reward + delta),
-        )
+        A command succeeding is not inherently good: the selected action may
+        have had a poor consequence. Reward is derived from observed state
+        changes and terminal outcomes, never from the action's name or status.
+        """
+        return
 
     def step_reward(
         self,
@@ -131,11 +95,6 @@ class ExplorationReward:
             "low_hunger_state": 0.0,
             "task_outcome": 0.0,
         }
-
-        task_outcome = self.pending_task_reward
-        self.pending_task_reward = 0.0
-        reward += task_outcome
-        components["task_outcome"] = task_outcome
 
         cell = self._cell(current)
         if cell not in self.visited_cells:
@@ -184,15 +143,7 @@ class ExplorationReward:
         return reward, components
 
     def terminal_reward(self, event_type: str) -> tuple[float, dict[str, float]]:
-        task_outcome = self.pending_task_reward
-        self.pending_task_reward = 0.0
         if event_type == "death":
             penalty = -self.DEATH_PENALTY
-            return penalty + task_outcome, {
-                "death": penalty,
-                "task_outcome": task_outcome,
-            }
-        return task_outcome, {
-            "terminal": 0.0,
-            "task_outcome": task_outcome,
-        }
+            return penalty, {"death": penalty}
+        return 0.0, {"terminal": 0.0}
