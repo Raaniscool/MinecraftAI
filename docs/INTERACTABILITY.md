@@ -1,142 +1,59 @@
-# MINEBRAIN Interactability Layer
+# Neural Inventory, Entity, and Block Interaction
 
-## Goal
+## Authority boundary
 
-Give the neural policy a reusable set of ways to inspect and interact with its own inventory and nearby Minecraft blocks. The body exposes observations, affordances, and low-level API calls. It does not choose what to store, craft, equip, or process.
+The neural policy chooses which action to take and which observed target or inventory slot to use. The body adapter exposes current observations and available operations, validates the exact selected target against live Minecraft state, executes the requested API call, and records the result. It does not decide what MINEBRAIN should equip, craft, store, eat, attack, or interact with.
 
-The first slice adds inventory actions and generic container interaction. It is not yet a complete workstation system.
+## Policy actions
 
-## Current architecture
+The current 22-action ActorCritic policy exposes:
+- Inventory selection, equip, and unequip.
+- Container/window opening, slot clicks, and closing.
+- Block activation and generic block interaction operations.
+- `gather_resource` and `craft_item` with policy-selected candidate indices.
+- `eat_food` with a policy-selected inventory slot.
+- `interact_entity` and `attack_entity` with a policy-selected nearby entity index.
+- `investigate` with a policy-selected curiosity-question index.
 
-```text
-Minecraft / Mineflayer state
-        |
-        v
-Node body observation
-  - player inventory snapshot
-  - up to 8 nearby entities and safe entity affordances
-  - nearest hostile mob features
-  - up to 8 nearby interactable blocks
-  - persistent curiosity/question summary
-  - active window type, slots, cursor item
-        |
-        v
-Python observation encoder (schema v5)
-  - body state
-  - 46 player inventory slots
-  - interactable target features
-  - up to 90 active-window slots
-        |
-        v
-Neural ActorCritic
-  - 22 action choices
-  - conditional parameter heads
-        |
-        v
-SQLite + PPO transition
-  - operation
-  - selected parameters
-  - observation / outcome
-        |
-        v
-Node body adapter
-  - re-validates target and slot
-  - executes the Mineflayer operation
-  - records result
-```
+Dynamic masks report which parameter indices are currently available. They are validity checks, not preferences or priorities. The model chooses among the available actions and parameters.
 
-The policy chooses the operation and any required parameters. Dynamic masks only remove options that are unavailable in the current observation. The Node adapter validates them again against the live game state.
+## Entity interactions and attacks
 
-## Implemented in this slice
+Nearby entities are exposed using their registry type ID, name, type, relative position, and distance. There is no hard-coded hostile/safe entity label in the policy observation. The interaction and attack actions can target any nearby non-player entity in range. Player entities are excluded as a basic multiplayer boundary.
 
-### Player inventory
+The adapters recheck that the selected entity still exists, is within reach, and is visible. They then call the corresponding Mineflayer API. They do not select a different entity, choose a weapon, equip an item, or decide whether an interaction is strategically useful. Some entity types will not support a particular API operation; that failure is recorded for the policy and evaluation.
 
-- Existing 46-slot inventory snapshot is retained.
-- The neural input now includes per-slot item registry ID, stack count, and durability fraction where relevant.
-- The policy can select one of nine hotbar slots.
-- The policy can request equipping an observed, occupied main-inventory or hotbar slot into one of the six equipment destinations.
-- The policy can request unequipping one of the six equipment destinations.
-- The policy can use an ordinary left or right click on an inventory slot.
+Attacking currently confirms that the attack command was issued, not that the target took damage. Reliable target-health or damage-event confirmation is still needed before combat outcomes can be accurately measured.
 
-### Containers
+## Gathering and crafting
 
-- Detects nearby chests, trapped chests, and barrels.
-- Observes up to eight nearby interactables in distance order.
-- Opens a supported container after checking that it is still present, visible, and within 4.5 blocks.
-- Observes the container window type, slot count, slot contents, player-inventory region, and cursor item.
-- Exposes ordinary left/right slot clicks and window close.
-- Slot clicks can be repeated as separate neural decisions to pick up an item and place it into another slot.
-- Shift-click, number-key click, drop click, drag click, and double click are not exposed in this first slice.
+The block sensor supplies up to eight candidates from its current common-block catalog. The policy chooses the target index; the adapter revalidates and executes that exact target.
 
-### World and curiosity actions
+The crafting sensor discovers currently craftable outputs from the supported output catalog and supplies up to eight candidates. The policy chooses the output index; the adapter revalidates the selected recipe and verifies inventory changes. This is not a general learned recipe system: the current catalog and candidate limit restrict what the policy can choose.
 
-- Activates visible buttons, levers, doors, trapdoors, fence gates, bells, and note blocks through a bounded `activate_block` action.
-- Interacts with visible nearby allowlisted peaceful entities through `interact_entity`. Player entities and recognized hostile mobs are excluded by a second body-side validation.
-- Requests a recipe-aware crafting cycle through `craft_item`. The existing crafting controller checks version-matched recipes and verifies the resulting inventory output.
-- Requests one bounded safe resource-gathering action through `gather_resource`. The existing block controller protects utility/structural blocks, checks tool requirements, verifies removal, and attempts nearby drop pickup.
-- Uses an allowlisted food item through `eat_food` when hunger is low, a known food item is available, and no nearby recognized hostile is present.
-- Uses one defensive `attack_hostile` action against a recognized hostile Minecraft mob within 4.5 blocks and in view. The body never targets players or peaceful entities, revalidates the mob immediately before the action, applies an attack cooldown, and temporarily equips/restores a known sword or axe when one is in inventory.
-- Selects a persistent open question through `investigate`. In opt-in `curious` mode, a separate scheduler also attempts one bounded investigation after spawn and then every 15 seconds. The curiosity ledger stores questions about first-seen blocks, entities, items, and environment patterns, then records experiment outcomes and evidence. Failed questions are retried after a cooldown and can eventually be parked instead of being asserted as facts. Exploration-pattern questions remain open until a later observation provides more evidence.
-- All world actions are disabled while a container or entity interaction window is open. The body rechecks range, visibility, target allowlist, and current world state immediately before execution.
-- No player-versus-player action is exposed to the neural policy. Defensive combat is restricted to recognized hostile mobs only.
+No autonomous resource-priority or recipe-priority controller is used by the normal policy path. Manual console commands remain a separate operator-control path and may use helpers to fulfil a direct instruction. Manual outcomes are not neural-policy training examples.
 
-### Neural decision model
+## Eating and survival
 
-- Observation schema v5 has 524 input features.
-- The action vocabulary has 22 choices: nine movement actions, six inventory/container operations, and seven world/curiosity operations.
-- A shared neural trunk produces operation logits, value estimates, and conditional parameter logits.
-- Parameter heads cover nearby container target, nearby block-activation target, nearby safe entity, window slot, mouse button, inventory slot, equipment destination, and hotbar slot.
-- PPO recomputes the masked joint log probability of the selected operation and its selected parameters.
-- Model checkpoints use v5 filenames. Existing v3 and v4 checkpoint files are preserved and are not silently loaded into the new architecture because the action and observation schemas changed.
-- Selected action parameters are persisted with decisions and transitions. SQLite schema v4 stores parameter JSON columns and migrates older databases in place; the v5 neural observation/action schema does not require a database schema bump.
+Recognized food inventory slots are exposed as available parameters. The policy chooses a slot through `eat_food`; the adapter verifies that the same item remains in that slot and checks whether hunger increased. There is no automatic hunger threshold that decides when to eat.
 
-## Catalog and support status
+The food catalog is currently hand-maintained and finite. Items absent from it are not offered as food candidates yet. Expanding the food metadata is a perception improvement, not a reason to hard-code when MINEBRAIN should eat.
 
-The catalog now exposes bounded open or activate adapters for more workstation families. “Supported” means the body can call the matching Mineflayer interaction method and verify that a window or activation request was accepted. It does **not** mean MINEBRAIN has a complete recipe, smelting, enchanting, brewing, or workstation strategy.
+## Curiosity
 
-| Block family | Adapter exposed |
-|---|---|
-| Chest, trapped chest, barrel | Open, inspect, click, close |
-| Crafting table, stonecutter, loom, cartography table, grindstone, brewing stand, smithing table, lectern | Generic block-window open, inspect, click, close |
-| Furnace, blast furnace, smoker | Furnace-window open, inspect, click, close |
-| Anvil | Anvil-window open, inspect, click, close |
-| Enchanting table | Enchantment-window open, inspect, click, close |
-| Bed, campfire, composter, cauldron | Bounded block activation request |
-| Buttons, levers, doors, trapdoors, fence gates, bells, note blocks | Bounded block activation request |
+The curiosity sensor records observed blocks, entities, items, regions, and environmental patterns, then stores questions derived from those discoveries. Up to eight open questions are exposed. The policy chooses which question to attend to through `investigate`.
 
-A runtime capability check rejects an operation when the installed Mineflayer method is unavailable. The neural action mask only exposes nearby candidates whose adapter is marked implemented and currently in range.
+At present, selecting a question records attention only. It does not start a scripted experiment, navigate to a location, or choose a follow-up interaction. The policy must use its ordinary actions to gather further evidence.
 
-## What this does not claim
+## Manual commands
 
-- A randomly initialized policy does not know how to manage inventory or use a chest. The network has the action vocabulary and can sample valid actions, but useful behavior must be learned.
-- PPO still uses spatial novelty as its baseline objective. The current feature branch adds small, bounded shaping rewards for successful neural action outcomes, including gathering, crafting, eating, investigation, and selected interactions. These rewards indicate successful adapter outcomes, not task mastery or proof of improved behavior.
-- Some workstation adapters only open a window or issue a basic activation request. Input/fuel management, crafting recipes at workstations, smelting goals, brewing, enchanting, and other specialized strategies still need dedicated controllers and live testing.
-- The item and block registry IDs are currently encoded as normalized numeric identifiers. A learned categorical embedding or token encoder would be a stronger representation.
-- The interaction catalog is not a learned concept system. It is a bounded list of game affordances that the body can currently expose. Curiosity questions are a persistent symbolic research queue, not proof of human-like understanding.
-- No live Minecraft 1.21.11 field test has been completed for this new interaction slice. Unit tests and CI cannot prove that every container interaction works in the live server.
+The terminal can accept explicit user instructions such as stop, resume, gather a specified resource category, find food, craft, eat, or investigate. Bounded helpers may execute those direct requests. They are not autonomous policy decisions, and their outcomes are kept separate from neural-policy training.
 
-The curiosity navigator, crafting controller, and block-autonomy controller remain symbolic body-side systems. The neural policy can request bounded capabilities, but the symbolic controllers still choose the concrete recipe/resource operation. The experiment ledger distinguishes an action succeeding from a question being answered; environmental-pattern questions collect repeated route-arrival evidence and can become `evidence_ready` without being marked answered.
+## Current limitations
 
-## Validation
-
-Run the complete JavaScript test suite:
-
-    npm test
-
-Run the Python policy and memory tests:
-
-    .\.venv\Scripts\python.exe -m unittest discover -s tests_python -v
-
-Focused JavaScript tests:
-
-    node --test .\tests\interactability.test.js .\tests\interaction_action_adapter.test.js
-
-For the first live field test, use a simple test area with one chest, one barrel, and a few distinct item stacks. Verify that MINEBRAIN can observe the items, open the container, pick up a stack with one click, place it in a different slot with a second click, observe the changed inventory/window state, and close the window. Check the SQLite decision, interaction, and next-observation records. Keep a copy of the existing database and checkpoints before the first schema/model upgrade.
-
-## Next work
-
-1. Complete live Minecraft 1.21.11 testing for chest, barrel, crafting-table, furnace-family, generic workstation, and activation adapters.
-2. Add verified input/output workflows for furnace-family blocks and specialized workstation strategies.
-3. Add richer outcome checks for inventory clicks, equip/unequip operations, and workstation state changes.
-4. Compare shaped-policy checkpoints against the frozen baseline across repeated, comparable runs. Do not treat rising reward alone as evidence of learning.
-5. Improve the neural representation with learned item/block embeddings and a learned model of action consequences. Keep strategy decisions in the neural system.
+- The observation and parameter heads expose at most eight resource, recipe, curiosity, or nearby-entity candidates. Candidate generation and truncation can bias what the policy sees.
+- Resource, crafting-output, and food catalogs are finite and hand-maintained.
+- Some Mineflayer interactions may not work for every entity or workstation type; adapters record failures instead of substituting another action.
+- The `investigate` action records attention only. The model must independently choose subsequent actions.
+- Attack execution does not yet confirm actual target damage.
+- A working adapter is not proof of a learned skill. Compare frozen untrained and trained checkpoints across repeated held-out scenarios and measure real outcomes.
