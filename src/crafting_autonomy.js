@@ -399,7 +399,7 @@ function createCraftingAutonomy(bot, options = {}) {
 
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) return { success: false, action: "idle", reason: "crafting_busy" };
-    const decision = plannedDecision || (trigger === "neural_policy" ? null : chooseDecision());
+    const decision = plannedDecision || (trigger === "user_command" ? chooseDecision() : null);
     if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
     recordEvent("crafting_decision", {
       trigger,
