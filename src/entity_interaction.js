@@ -1,28 +1,10 @@
 "use strict";
 
-const INTERACTABLE_ENTITY_NAMES = new Set([
-  "allay",
-  "armadillo",
-  "camel",
-  "cat",
-  "chicken",
-  "cow",
-  "fox",
-  "goat",
-  "horse",
-  "donkey",
-  "mule",
-  "llama",
-  "trader_llama",
-  "pig",
-  "sheep",
-  "sniffer",
-  "villager",
-  "wandering_trader",
-]);
-
 const MAX_INTERACTION_DISTANCE = 4.5;
-const MAX_INTERACTABLE_ENTITIES = 8;
+
+function isInteractableEntity(entity) {
+  return Boolean(entity && !entity.username && entity.type !== "player");
+}
 
 function distanceBetween(a, b) {
   if (!a || !b) return Infinity;
@@ -37,47 +19,7 @@ function distanceBetween(a, b) {
   return Number.isFinite(distance) ? distance : Infinity;
 }
 
-function isSafeInteractableEntity(entity) {
-  if (!entity || entity.username || entity.type === "player") return false;
-  return INTERACTABLE_ENTITY_NAMES.has(String(entity.name || "").toLowerCase());
-}
-
-function findSafeInteractableEntities(bot, options = {}) {
-  if (!bot || !bot.entity || !bot.entity.position || !bot.entities) return [];
-
-  const maxDistance = Number.isFinite(Number(options.maxDistance))
-    ? Math.max(1, Math.min(MAX_INTERACTION_DISTANCE, Number(options.maxDistance)))
-    : MAX_INTERACTION_DISTANCE;
-  const maxCount = Number.isInteger(options.maxCount)
-    ? Math.max(1, Math.min(MAX_INTERACTABLE_ENTITIES, options.maxCount))
-    : MAX_INTERACTABLE_ENTITIES;
-
-  return Object.values(bot.entities)
-    .filter(entity => isSafeInteractableEntity(entity) && entity.position)
-    .map(entity => ({
-      entity,
-      distance: distanceBetween(entity.position, bot.entity.position)
-    }))
-    .filter(entry => entry.distance <= maxDistance)
-    .filter(entry => typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entry.entity))
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, maxCount)
-    .map((entry, index) => ({
-      index,
-      entity_id: entry.entity.id,
-      name: entry.entity.name,
-      type: entry.entity.type || "unknown",
-      position: {
-        x: Number(entry.entity.position.x),
-        y: Number(entry.entity.position.y),
-        z: Number(entry.entity.position.z)
-      },
-      distance: Number(entry.distance.toFixed(2)),
-      interactable: true
-    }));
-}
-
-async function activateSafeEntity(bot, entityOrId, options = {}) {
+async function activateEntity(bot, entityOrId, options = {}) {
   const entity = entityOrId && typeof entityOrId === "object"
     ? entityOrId
     : bot && bot.entities
@@ -88,8 +30,8 @@ async function activateSafeEntity(bot, entityOrId, options = {}) {
   if (!bot || !bot.entity || !bot.entity.position) {
     return { success: false, reason: "bot_not_ready" };
   }
-  if (!isSafeInteractableEntity(entity)) {
-    return { success: false, reason: "entity_not_allowlisted" };
+  if (!isInteractableEntity(entity)) {
+    return { success: false, reason: "entity_not_interactable" };
   }
   if (!entity.position) {
     return { success: false, reason: "entity_position_unavailable" };
@@ -113,21 +55,26 @@ async function activateSafeEntity(bot, entityOrId, options = {}) {
     return { success: false, reason: "entity_activation_unavailable" };
   }
 
-  await bot.activateEntity(entity);
-  return {
-    success: true,
-    entity_id: entity.id,
-    entity_name: entity.name,
-    distance: Number(distance.toFixed(2))
-  };
+  try {
+    await bot.activateEntity(entity);
+    return {
+      success: true,
+      entity_id: entity.id,
+      entity_name: entity.name || "unknown",
+      distance: Number(distance.toFixed(2))
+    };
+  } catch (error) {
+    return {
+      success: false,
+      reason: "entity_activation_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+  }
 }
 
 module.exports = {
-  INTERACTABLE_ENTITY_NAMES,
   MAX_INTERACTION_DISTANCE,
-  MAX_INTERACTABLE_ENTITIES,
+  activateEntity,
   distanceBetween,
-  isSafeInteractableEntity,
-  findSafeInteractableEntities,
-  activateSafeEntity
+  isInteractableEntity
 };
