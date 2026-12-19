@@ -285,7 +285,7 @@ class InteractionPolicyTests(unittest.TestCase):
         observation["nearby_entities"][0]["username"] = "another-player"
         observation["nearby_entities"][0]["type"] = "player"
         attack = build_action_masks(observation, action_name="attack_entity")
-        self.assertTrue(attack["entity_index"][0])
+        self.assertFalse(attack["entity_index"][0])
         self.assertTrue(attack["entity_index"][1])
 
         observation["nearby_entities"][1]["distance"] = 6.0
@@ -307,7 +307,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(eat["inventory_slot"][37])
         self.assertFalse(eat["inventory_slot"][36])
         self.assertTrue(attack["entity_index"][1])
-        self.assertFalse(attack["entity_index"][0])
+        self.assertTrue(attack["entity_index"][0])
 
     def test_food_action_availability_is_not_hardcoded_to_a_hunger_threshold(self) -> None:
         observation = make_observation(window_open=False)
