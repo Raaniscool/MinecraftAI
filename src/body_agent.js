@@ -1335,9 +1335,6 @@ async function runManualFoodSearchStep() {
       }
       return;
     }
-    if (navigator && !navigator.isControlling()) {
-      navigator.stop("user_food_search_no_candidate");
-    }
     return;
   }
   command.searchAttempts = 0;
@@ -1472,9 +1469,6 @@ async function runManualGatherStep() {
         navigator.stop("user_gather_search_limit");
       }
       return;
-    }
-    if (navigator && !navigator.isControlling()) {
-      navigator.stop("user_gather_search_no_candidate");
     }
     return;
   }
@@ -1749,12 +1743,7 @@ function startBody() {
         }
       });
     }
-    try {
-      // No automatic navigation goal: the neural policy chooses movement.
-    } catch (error) {
-      console.error("[MINEBRAIN PLANNER] Could not start goal navigation:", error.message);
-      recordEvent("navigation_start_failed", { message: error.message });
-    }
+    // The pathfinder remains idle until a concrete destination is explicitly supplied.
 
     previousHealth = Number.isFinite(bot.health) ? bot.health : null;
     previousFood = Number.isFinite(bot.food) ? bot.food : null;
