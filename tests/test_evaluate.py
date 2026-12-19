@@ -64,7 +64,11 @@ class EvaluationTests(unittest.TestCase):
                     "event_type": "block_break_verified",
                     "block_name": "oak_log",
                 })
-                send("event", 6, {"event_type": "run_ended"})
+                send("event", 6, {
+                    "event_type": "block_placement_completed",
+                    "item_name": "oak_planks",
+                })
+                send("event", 7, {"event_type": "run_ended"})
 
                 decision = {
                     "action_name": "forward",
@@ -113,6 +117,7 @@ class EvaluationTests(unittest.TestCase):
                     {"attempts": 1, "successes": 1, "failures": 0},
                 )
                 self.assertEqual(summary["event_counts"]["block_break_verified"], 1)
+                self.assertEqual(summary["event_counts"]["block_placement_completed"], 1)
             finally:
                 connection.close()
 
