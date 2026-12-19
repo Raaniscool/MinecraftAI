@@ -195,7 +195,7 @@ function runCuriosityObservation(trigger = "scheduled") {
   }
 }
 
-async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
+async function runCraftingCycle(trigger = "neural_policy", plannedDecision = null) {
   if (
     !bot ||
     !bot.entity ||
@@ -212,7 +212,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
   }
 
 
-  const decision = plannedDecision || (trigger === "neural_policy" ? null : craftingAutonomy.chooseDecision());
+  const decision = plannedDecision || (trigger === "user_command" ? craftingAutonomy.chooseDecision() : null);
   if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
   if (decision.action === "idle") {
     const result = await craftingAutonomy.runCycle(trigger, decision);
@@ -249,7 +249,7 @@ async function runCraftingCycle(trigger = "scheduled", plannedDecision = null) {
     worldActionBusy = false;
   }
 }
-async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = null) {
+async function runAutonomousBlockCycle(trigger = "neural_policy", plannedDecision = null) {
   if (
     !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown || userPaused ||
     (Number.isFinite(bot.health) && bot.health <= 0)
@@ -258,7 +258,7 @@ async function runAutonomousBlockCycle(trigger = "scheduled", plannedDecision = 
     return { success: false, action: "idle", reason: "interaction_window_open" };
   }
 
-  const decision = plannedDecision || (trigger === "neural_policy" ? null : blockAutonomy.chooseDecision());
+  const decision = plannedDecision || (trigger === "user_command" ? blockAutonomy.chooseDecision() : null);
   if (!decision) return { success: false, action: "idle", reason: "neural_resource_target_required" };
   if (trigger === "neural_policy" && decision.action !== "break") {
     return { success: false, action: "idle", reason: "no_gatherable_resource_available" };
