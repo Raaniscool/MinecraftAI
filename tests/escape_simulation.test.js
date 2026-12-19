@@ -90,7 +90,7 @@ test("escape routing never selects a traversable direction that moves toward a h
   assert.equal(evades + recoveryProbes, 1000);
 });
 
-test("escape routing uses a safe lateral or retreat route instead of a jump when available", () => {
+test("escape recovery is used when the only clear route is not actually away from the hostile", () => {
   const paths = {
     forward: { status: "clear" },
     left: { status: "blocked" },
@@ -100,6 +100,7 @@ test("escape routing uses a safe lateral or retreat route instead of a jump when
   const observation = makeObservation(0, { x: 0, z: -1 }, paths, 2);
   const override = selectSafetyOverride("idle", observation);
 
-  assert.equal(override.kind, "evade");
-  assert.equal(override.direction, "right");
+  assert.equal(override.kind, "recovery");
+  assert.equal(override.action_name, "jump");
+  assert.equal(override.reason, "hostile_no_away_route_jump_probe");
 });
