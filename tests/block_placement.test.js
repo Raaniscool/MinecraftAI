@@ -79,7 +79,7 @@ test("perception offers adjacent empty positions supported by visible solid bloc
   ));
 });
 
-test("inventory perception exposes full solid block items, not arbitrary items", () => {
+test("inventory perception exposes registry-backed block items, including non-full blocks", () => {
   const bot = makeBot();
   const candidates = findPlaceableInventoryCandidates(bot);
 
@@ -89,6 +89,12 @@ test("inventory perception exposes full solid block items, not arbitrary items",
       item_name: "oak_planks",
       item_type: 5,
       count: 8
+    },
+    {
+      slot: 37,
+      item_name: "torch",
+      item_type: 50,
+      count: 4
     },
     {
       slot: 45,
