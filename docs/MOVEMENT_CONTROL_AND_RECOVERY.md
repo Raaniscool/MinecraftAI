@@ -1,61 +1,36 @@
-# MINEBRAIN Movement Control and Recovery
+# Movement Control and Recovery
 
-## Purpose
+## Authority rule
 
-MINEBRAIN has several independent sources of action: the neural policy, A* navigation, reactive safety overrides, and bounded world-action routines. This update makes locomotion ownership explicit and adds recovery when pathfinding stops making progress.
+The neural policy owns normal autonomous movement. It receives position, velocity, orientation, nearby entities, health, hunger, and short-range terrain affordances. It chooses the next primitive movement action. The body adapter executes that action and records the result; it does not replace it with a flee, dodge, jump, or directional command.
 
-The objective is not to script a fixed behavior for every situation. MINEBRAIN's policy continues to choose actions; the runtime provides one active locomotion owner, rejects conflicting requests, and reserves overrides for situations the safety layer classifies as urgent.
+The old strategic safety selector has been removed. Mob classification and terrain scanning are observations only. There is no safety-override movement owner, and the movement-authority module rejects attempts to register one.
 
-## Movement ownership
+## Movement owners
 
-`src/movement_authority.js` assigns a priority lease to the active locomotion controller:
-
-| Controller | Priority | Role |
+| Owner | Priority | Responsibility |
 |---|---:|---|
-| Neural policy | 40 | Short, bounded movement actions selected by the policy |
-| Pathfinder | 60 | A* route execution while a navigation goal is active |
-| Safety override | 90 | Reactive movement when the safety layer replaces an unsafe policy action |
+| Neural policy | 40 | Normal autonomous movement selected by the model |
+| Pathfinder | 60 | Execute one concrete destination supplied by an explicit operator command |
 
-Only the current lease holder may release its lease. This prevents a stale action timer from releasing a newer controller's ownership. Higher-priority controllers can preempt lower-priority ones. A* claims ownership before activating a route; it releases ownership when stopped, suspended, or when recovery is exhausted.
+Only these two owners are authorized. The pathfinder cannot start a route by itself. Its public navigation API accepts a specific position through `goTo(position)`; it has no autonomous `start`, waypoint-provider, direction-cycle, or threat-suspension method.
 
-Bounded inventory, crafting, and interaction operations still use the existing exclusive `worldActionBusy` guard and stop navigation before executing. That guard remains distinct from locomotion ownership because those operations do not continuously steer the player.
+The `explore` and `resume` console commands now return control to the neural policy. They do not launch an A* route or select a direction. The pathfinder is used only for direct destinations in explicit manual commands, such as approaching a resource named by a gather command. Once that destination is reached or its bounded route attempts fail, it releases movement.
 
-The body records `movement_control_acquired`, `movement_control_released`, `movement_control_rejected`, and `movement_control_preempted`. A change-only `movement_control_state` event also summarizes the current owner, navigation target, active combat state, and nearby hostile count for the Dashboard event stream. Observations expose the current controller and whether pathfinding is active.
+## Pathfinding as an execution capability
 
-## Navigation recovery
+A* remains useful when an operator command has already supplied a destination. The pathfinder may calculate a route to that point, but it does not choose what MINEBRAIN should want to do next.
 
-The navigator checks player position during normal observation cycles. Because its goals are horizontal X/Z destinations, progress is horizontal movement of at least 0.18 blocks; vertical bobbing or jumping in place does not count. If a goal remains active but the player has not made that progress for 5.5 seconds, it records `navigation_stuck_detected` and retries the same goal.
+For those explicit routes, the adapter configures conservative movement constraints: it cannot dig, build towers, place scaffolding, open doors, or fall more than one block. Lava and fire blocks are excluded, and hostile entities are assigned a path cost/avoidance rule for this operator-directed route. These are path-execution constraints, not autonomous survival priorities.
 
-There are at most two recovery attempts:
+The navigator retries the same selected destination after bounded `noPath`, timeout, or stuck results. Horizontal progress of at least 0.18 blocks resets the stuck timer; vertical bobbing does not count as progress. After the configured retry budget is exhausted, the navigator clears the destination and releases movement rather than inventing a new goal.
 
-1. Replan the same target using the existing conservative movement profile.
-2. Reconfigure the pathfinder with parkour and sprinting enabled, then replan the same target.
+## What the policy sees
 
-Recovery does not enable block digging, scaffolding/tower building, or drops greater than one block. Lava, fire, and hostile-entity avoidance remain in place. Movement progress resets the retry count and returns the movement profile to its normal conservative configuration. Repeated A* `noPath` and `timeout` results use the same bounded retry budget.
+The observation includes four relative terrain affordance scans: forward, left, right, and back. Each reports whether the sampled route is clear, requires a step-up, is blocked, contains lava, has a drop, or is unknown. Nearby hostile entities, distances, positions, and counts are also observation data.
 
-After recovery is exhausted, the navigator clears its target, releases pathfinder ownership, and records `navigation_goal_failed` with `stuck_timeout`, `no_path`, or `timeout`. This gives the policy an opportunity to select a different action instead of leaving A* in control indefinitely.
+The body does not translate those observations into a strategic response. It does not force retreat when a hostile is close, veto movement because of a mob-distance threshold, suspend the policy's attack decision, or interrupt a selected mining action solely because a mob entered a radius. The policy must learn what actions tend to produce useful outcomes from the observations and feedback.
 
-## Hostile encounters
+## Validation
 
-A successful policy-selected attack starts a short-lived combat-engagement state. While that state is active, ordinary proximity-based evasion no longer cancels movement merely because a hostile is close. Before an engagement is established, two or more hostiles within 4.5 blocks trigger a group-pressure retreat unless the policy selects an attack. The safety layer can still interrupt an active engagement for immediate contact, critical health, or a low-health group encounter.
-
-The state remains active while hostiles continue to be observed, and ends after three seconds with no hostile detected. It is exposed in observations and recorded through `combat_engagement_started` and `combat_engagement_ended`.
-
-When MINEBRAIN selects a recognized weapon for an attack, the weapon remains equipped during the encounter instead of being swapped back to a previous mining tool after every strike. This avoids repeated equip/restore oscillation. A successful API attack request is still not proof that damage was dealt; the current combat event reports `damage_confirmed: false` until reliable target-health or entity-disappearance verification is implemented.
-
-## Bounded no-route behavior
-
-If the short-range safety scan cannot find any usable direction, it no longer converts the situation into an indefinite idle response. It issues a six-tick jump probe, records the reason, and lets the next observation reassess the surroundings. This is a limited recovery attempt, not proof that an escape route exists.
-
-## Validation and remaining limits
-
-Automated tests cover controller priority and stale leases, A* no-progress recovery, no-path and timeout retries, recovery-mode boundaries, combat-engagement hysteresis, emergency retreat, and bounded jump probes.
-
-The tests cannot establish how Mineflayer behaves against every real block layout or mob group. Live testing is still required in the user's Minecraft 1.21.11 world. In particular:
-
-- Test a one-block obstacle, narrow passage, corner, and a genuinely enclosed area.
-- Test one hostile and a group with a diamond sword, including a low-health case.
-- Confirm that the sword stays equipped throughout an engagement.
-- Inspect movement-controller and navigation-recovery events if MINEBRAIN remains stationary.
-
-This is a control and recovery milestone, not a claim that MINEBRAIN has learned general combat or universal navigation.
+Unit tests cover explicit-destination-only pathfinding, one-shot completion, bounded retries, stuck detection, terrain scanning, and the absence of the old safety-selector API. They do not prove that MINEBRAIN has learned navigation or survival. Live Minecraft testing and comparisons between frozen untrained and trained checkpoints are still required.
