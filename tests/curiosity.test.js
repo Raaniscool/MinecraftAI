@@ -81,20 +81,15 @@ test("persists discovered features and visited regions across restarts", () => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
-test("selects exploration goals from multiple underexplored directions", () => {
+test("curiosity records observations but does not expose a scripted movement goal selector", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-curiosity-"));
   const curiosity = createCuriosity(makeBot(), {
     statePath: path.join(directory, "curiosity.json")
   });
-  const origin = new Vec3(0, 64, 0);
 
-  const first = curiosity.chooseGoal(origin);
-  const second = curiosity.chooseGoal(origin);
-
-  assert.ok(first);
-  assert.ok(second);
-  assert.notEqual(first.direction, second.direction);
-  assert.ok(Math.abs(first.x) + Math.abs(first.z) > 0);
+  assert.equal(typeof curiosity.observe, "function");
+  assert.equal(typeof curiosity.chooseGoal, "undefined");
+  assert.equal(typeof curiosity.summary, "function");
 
   fs.rmSync(directory, { recursive: true, force: true });
 });
