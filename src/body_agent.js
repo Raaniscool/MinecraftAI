@@ -31,6 +31,11 @@ const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const { scanNavigation } = require("./navigation_sensors");
+const {
+  findPlaceableInventoryCandidates,
+  findPlacementCandidates,
+  placeSelectedBlock
+} = require("./block_placement");
 
 const CONTROL_NAMES = [
   "forward",
@@ -438,6 +443,99 @@ async function runInteractionAction(action, policy, observationSequence, observa
   }
 }
 
+async function runPlaceBlockAction(
+  observationSequence,
+  placementIndex,
+  inventorySlot,
+  observationSnapshot
+) {
+  if (
+    !bot || !bot.entity || !bot.inventory ||
+    worldActionBusy || shuttingDown || userPaused ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) {
+    return { success: false, reason: "block_placement_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+
+  const placementObservation = observationSnapshot && observationSnapshot.placement;
+  const placementCandidates = placementObservation &&
+    Array.isArray(placementObservation.candidates)
+    ? placementObservation.candidates
+    : [];
+  const observedCandidate = placementCandidates[placementIndex];
+  const observedInventoryCandidates = placementObservation &&
+    Array.isArray(placementObservation.inventory_candidates)
+    ? placementObservation.inventory_candidates
+    : [];
+  const observedInventoryCandidate = observedInventoryCandidates.find(entry =>
+    entry && entry.slot === inventorySlot
+  );
+  const inventorySlots = observationSnapshot && observationSnapshot.inventory &&
+    Array.isArray(observationSnapshot.inventory.slots)
+    ? observationSnapshot.inventory.slots
+    : [];
+  const observedSlot = inventorySlots.find(entry => entry && entry.slot === inventorySlot);
+  const currentItem = bot.inventory.slots[inventorySlot];
+
+  if (
+    !observedCandidate ||
+    !observedInventoryCandidate ||
+    !observedSlot ||
+    !observedSlot.item ||
+    !matchesItemIdentity(observedSlot.item, currentItem) ||
+    observedSlot.item.name !== observedInventoryCandidate.item_name ||
+    Number(observedSlot.item.count) <= 0
+  ) {
+    return { success: false, reason: "selected_placement_or_inventory_target_changed" };
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_policy_place_block");
+  recordEvent("block_placement_started", {
+    observation_sequence: observationSequence,
+    placement_index: placementIndex,
+    inventory_slot: inventorySlot,
+    item_name: observedSlot.item.name,
+    target_position: observedCandidate.target_position,
+    support_position: observedCandidate.support_position,
+    face_vector: observedCandidate.face_vector
+  });
+
+  try {
+    const result = await placeSelectedBlock(
+      bot,
+      inventorySlot,
+      observedCandidate
+    );
+    recordEvent(
+      result.success ? "block_placement_completed" : "block_placement_rejected",
+      { ...result, observation_sequence: observationSequence, placement_index: placementIndex }
+    );
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      reason: "block_placement_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("block_placement_failed", {
+      ...result,
+      observation_sequence: observationSequence,
+      placement_index: placementIndex,
+      inventory_slot: inventorySlot
+    });
+    return result;
+  } finally {
+    worldActionBusy = false;
+  }
+}
+
 async function runEntityAttackAction(observationSequence, entityIndex, observationSnapshot) {
   if (
     !bot || !bot.entity || !entityAttack ||
@@ -793,6 +891,12 @@ function applyAction(action, policy, observationSequence) {
       const decision = blockAutonomy && blockAutonomy.decisionForCandidate(candidate);
       return runAutonomousBlockCycle("neural_policy", decision);
     },
+    place_block: () => runPlaceBlockAction(
+      observationSequence,
+      action.target_index,
+      action.inventory_slot,
+      policyObservation
+    ),
     eat_food: () => {
       const slots = policyObservation.inventory && policyObservation.inventory.slots;
       const selectedSlot = Array.isArray(slots)
@@ -1044,6 +1148,10 @@ function getObservation() {
     },
 
     inventory: createInventorySnapshot(bot),
+    placement: {
+      candidates: findPlacementCandidates(bot),
+      inventory_candidates: findPlaceableInventoryCandidates(bot)
+    },
     interaction: interactability
       ? interactability.observe()
       : {
