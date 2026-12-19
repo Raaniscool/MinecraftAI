@@ -252,7 +252,7 @@ class BrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old_size = OBSERVATION_SIZE - CANDIDATE_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
-            old_model = ActorCritic(observation_size=old_size)
+            old_model = ActorCritic(observation_size=old_size, action_count=len(LEGACY_V9_ACTION_NAMES))
             old_path = root / "minebrain_actor_critic_v6.pt"
             new_path = root / "minebrain_actor_critic_v10.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
@@ -297,7 +297,7 @@ class BrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old_size = OBSERVATION_SIZE - NAVIGATION_FEATURE_COUNT - PLACEMENT_CANDIDATE_FEATURE_COUNT
-            old_model = ActorCritic(observation_size=old_size)
+            old_model = ActorCritic(observation_size=old_size, action_count=len(LEGACY_V9_ACTION_NAMES))
             old_path = root / "minebrain_actor_critic_v7.pt"
             new_path = root / "minebrain_actor_critic_v10.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
@@ -356,7 +356,7 @@ class BrainTests(unittest.TestCase):
             torch.save(
                 {
                     "model_version": 8,
-                    "observation_size": OBSERVATION_SIZE,
+                    "observation_size": OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
                     "observation_schema_version": 8,
                     "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": False,
@@ -485,7 +485,10 @@ class BrainTests(unittest.TestCase):
             baseline = root / "minebrain_actor_critic_v10.pt"
             trained_v8 = root / "minebrain_ppo_v8.pt"
             migrated_v9 = root / "minebrain_ppo_v10.pt"
-            old_model = ActorCritic()
+            old_model = ActorCritic(
+                observation_size=OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
+                action_count=len(LEGACY_V9_ACTION_NAMES),
+            )
             with torch.no_grad():
                 old_model.policy_head.weight.fill_(1.0)
                 old_model.policy_head.bias.fill_(1.0)
@@ -494,7 +497,7 @@ class BrainTests(unittest.TestCase):
             torch.save(
                 {
                     "model_version": 8,
-                    "observation_size": OBSERVATION_SIZE,
+                    "observation_size": OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT,
                     "observation_schema_version": 8,
                     "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": True,
