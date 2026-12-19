@@ -11,6 +11,10 @@ from brain.actions import ACTION_NAMES, build_action_masks
 from brain.agent import BrainAgent
 from brain.encoder import (
     CANDIDATE_FEATURE_COUNT,
+    LEGACY_CANDIDATE_FEATURE_COUNT,
+    PLACEMENT_CANDIDATE_FEATURE_COUNT,
+    PLACEMENT_FEATURES_PER_TARGET,
+    PLACEMENT_TARGET_COUNT,
     CURIOSITY_FEATURE_COUNT,
     ENTITY_FEATURES_PER_TARGET,
     RESERVED_LEGACY_ENTITY_FEATURE_COUNT,
@@ -141,6 +145,20 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "distance": 2.0, "has_compatible_tool": True,
             }],
         },
+        "placement": {
+            "candidates": [{
+                "index": 0,
+                "target_position": {"x": 2.0, "y": 72.0, "z": 1.0},
+                "support_position": {"x": 1.0, "y": 72.0, "z": 1.0},
+                "support_block_name": "stone",
+                "support_block_type": 1,
+                "face_vector": {"x": 1, "y": 0, "z": 0},
+                "distance": 1.0,
+            }],
+            "inventory_candidates": [{
+                "slot": 36, "item_name": "oak_planks", "item_type": 5, "count": 8,
+            }],
+        },
         "navigation": {
             "paths": {
                 "forward": {"status": "clear", "distance": None},
@@ -196,11 +214,11 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v8_encodes_navigation_candidates_entities_inventory_and_window(self) -> None:
+    def test_schema_v9_encodes_placement_navigation_candidates_entities_inventory_and_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 8)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 9)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
@@ -219,6 +237,14 @@ class InteractionPolicyTests(unittest.TestCase):
         candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
         candidate_end = candidate_start + CANDIDATE_FEATURE_COUNT
         self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:candidate_end]))
+        legacy_candidate_end = candidate_start + LEGACY_CANDIDATE_FEATURE_COUNT
+        placement_start = legacy_candidate_end
+        placement_end = placement_start + PLACEMENT_CANDIDATE_FEATURE_COUNT
+        self.assertEqual(
+            placement_end - placement_start,
+            PLACEMENT_TARGET_COUNT * PLACEMENT_FEATURES_PER_TARGET,
+        )
+        self.assertTrue(any(value != 0.0 for value in encoded[placement_start:placement_end]))
         navigation_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
         self.assertEqual(encoded[navigation_start + 3], 1.0)
         self.assertEqual(encoded[navigation_start + 3 + 7 + 1], 1.0)
@@ -249,6 +275,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("investigate")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
 
     def test_open_action_mask_accepts_implemented_workstation_adapters(self) -> None:
         observation = make_observation(window_open=False)
@@ -278,6 +305,14 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(masks["action"][ACTION_NAMES.index("investigate")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("place_block")])
+
+        placement_masks = build_action_masks(
+            make_observation(window_open=False), action_name="place_block"
+        )
+        self.assertTrue(placement_masks["target_index"][0])
+        self.assertTrue(placement_masks["inventory_slot"][36])
+        self.assertFalse(placement_masks["inventory_slot"][37])
 
     def test_attack_target_mask_allows_non_players_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
@@ -306,6 +341,7 @@ class InteractionPolicyTests(unittest.TestCase):
         investigate = build_action_masks(observation, action_name="investigate")
         eat = build_action_masks(observation, action_name="eat_food")
         attack = build_action_masks(observation, action_name="attack_entity")
+        placement = build_action_masks(observation, action_name="place_block")
 
         self.assertTrue(craft["target_index"][0])
         self.assertTrue(gather["target_index"][0])
@@ -314,6 +350,8 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(eat["inventory_slot"][36])
         self.assertTrue(attack["entity_index"][1])
         self.assertTrue(attack["entity_index"][0])
+        self.assertTrue(placement["target_index"][0])
+        self.assertTrue(placement["inventory_slot"][36])
 
     def test_food_action_availability_is_not_hardcoded_to_a_hunger_threshold(self) -> None:
         observation = make_observation(window_open=False)
