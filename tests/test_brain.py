@@ -8,7 +8,7 @@ from pathlib import Path
 
 import torch
 
-from brain.agent import BrainAgent
+from brain.agent import BrainAgent, LEGACY_V8_ACTION_NAMES, MODEL_VERSION
 from brain.actions import build_action_masks
 from brain.encoder import (
     CANDIDATE_FEATURE_COUNT,
@@ -218,14 +218,14 @@ class BrainTests(unittest.TestCase):
             old_size = OBSERVATION_SIZE - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
             old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v5.pt"
-            new_path = root / "minebrain_actor_critic_v8.pt"
+            new_path = root / "minebrain_actor_critic_v9.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
             torch.save(
                 {
                     "model_version": 5,
                     "observation_size": old_size,
                     "observation_schema_version": 5,
-                    "action_names": ACTION_NAMES,
+                    "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": False,
                     "model_state_dict": old_model.state_dict(),
                 },
@@ -235,7 +235,7 @@ class BrainTests(unittest.TestCase):
             migrated = BrainAgent(
                 seed=17,
                 checkpoint_path=new_path,
-                trained_checkpoint_path=root / "minebrain_ppo_v8.pt",
+                trained_checkpoint_path=root / "minebrain_ppo_v9.pt",
             )
             self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
             self.assertTrue(new_path.exists())
@@ -252,7 +252,7 @@ class BrainTests(unittest.TestCase):
             old_size = OBSERVATION_SIZE - CANDIDATE_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
             old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v6.pt"
-            new_path = root / "minebrain_actor_critic_v8.pt"
+            new_path = root / "minebrain_actor_critic_v9.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
             base_size = old_size - MEMORY_FEATURE_COUNT
             torch.save(
@@ -260,7 +260,7 @@ class BrainTests(unittest.TestCase):
                     "model_version": 6,
                     "observation_size": old_size,
                     "observation_schema_version": 6,
-                    "action_names": ACTION_NAMES,
+                    "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": False,
                     "model_state_dict": old_model.state_dict(),
                 },
@@ -270,7 +270,7 @@ class BrainTests(unittest.TestCase):
             migrated = BrainAgent(
                 seed=21,
                 checkpoint_path=new_path,
-                trained_checkpoint_path=root / "minebrain_ppo_v8.pt",
+                trained_checkpoint_path=root / "minebrain_ppo_v9.pt",
             )
             self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
             self.assertTrue(new_path.exists())
@@ -297,7 +297,7 @@ class BrainTests(unittest.TestCase):
             old_size = OBSERVATION_SIZE - NAVIGATION_FEATURE_COUNT
             old_model = ActorCritic(observation_size=old_size)
             old_path = root / "minebrain_actor_critic_v7.pt"
-            new_path = root / "minebrain_actor_critic_v8.pt"
+            new_path = root / "minebrain_actor_critic_v9.pt"
             old_weight = old_model.trunk[0].weight.detach().clone()
             candidate_end = old_size - MEMORY_FEATURE_COUNT
             torch.save(
@@ -305,7 +305,7 @@ class BrainTests(unittest.TestCase):
                     "model_version": 7,
                     "observation_size": old_size,
                     "observation_schema_version": 7,
-                    "action_names": ACTION_NAMES,
+                    "action_names": LEGACY_V8_ACTION_NAMES,
                     "trained": False,
                     "model_state_dict": old_model.state_dict(),
                 },
@@ -315,7 +315,7 @@ class BrainTests(unittest.TestCase):
             migrated = BrainAgent(
                 seed=23,
                 checkpoint_path=new_path,
-                trained_checkpoint_path=root / "minebrain_ppo_v8.pt",
+                trained_checkpoint_path=root / "minebrain_ppo_v9.pt",
             )
             self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
             self.assertTrue(new_path.exists())
@@ -334,6 +334,108 @@ class BrainTests(unittest.TestCase):
                 new_weight[:, -MEMORY_FEATURE_COUNT:],
                 old_weight[:, candidate_end:],
             ))
+
+    def test_v8_legacy_entity_action_weights_are_reset_during_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_model = ActorCritic()
+            with torch.no_grad():
+                old_model.policy_head.weight.fill_(1.5)
+                old_model.policy_head.bias.fill_(2.5)
+                old_model.parameter_heads["entity_index"].weight.fill_(3.5)
+                old_model.parameter_heads["entity_index"].bias.fill_(4.5)
+
+            old_path = root / "minebrain_actor_critic_v8.pt"
+            new_path = root / "minebrain_actor_critic_v9.pt"
+            torch.save(
+                {
+                    "model_version": 8,
+                    "observation_size": OBSERVATION_SIZE,
+                    "observation_schema_version": 8,
+                    "action_names": LEGACY_V8_ACTION_NAMES,
+                    "trained": False,
+                    "model_state_dict": old_model.state_dict(),
+                },
+                old_path,
+            )
+
+            migrated = BrainAgent(
+                seed=29,
+                checkpoint_path=new_path,
+                trained_checkpoint_path=root / "minebrain_ppo_v9.pt",
+            )
+            self.assertEqual(MODEL_VERSION, 9)
+            self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
+            self.assertTrue(new_path.exists())
+            payload = torch.load(new_path, map_location="cpu", weights_only=True)
+            self.assertEqual(payload["model_version"], 9)
+            self.assertEqual(tuple(payload["action_names"]), ACTION_NAMES)
+
+            for name in ("interact_entity", "attack_entity"):
+                index = ACTION_NAMES.index(name)
+                self.assertTrue(torch.equal(
+                    migrated.model.policy_head.weight[index],
+                    torch.zeros_like(migrated.model.policy_head.weight[index]),
+                ))
+                self.assertEqual(float(migrated.model.policy_head.bias[index]), 0.0)
+
+            craft_index = ACTION_NAMES.index("craft_item")
+            self.assertTrue(torch.equal(
+                migrated.model.policy_head.weight[craft_index],
+                torch.full_like(migrated.model.policy_head.weight[craft_index], 1.5),
+            ))
+            self.assertTrue(torch.equal(
+                migrated.model.parameter_heads["entity_index"].weight,
+                torch.zeros_like(migrated.model.parameter_heads["entity_index"].weight),
+            ))
+            self.assertTrue(torch.equal(
+                migrated.model.parameter_heads["entity_index"].bias,
+                torch.zeros_like(migrated.model.parameter_heads["entity_index"].bias),
+            ))
+
+    def test_legacy_v8_trained_checkpoint_resets_optimizer_and_preserves_original(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline = root / "minebrain_actor_critic_v9.pt"
+            trained_v8 = root / "minebrain_ppo_v8.pt"
+            migrated_v9 = root / "minebrain_ppo_v9.pt"
+            old_model = ActorCritic()
+            with torch.no_grad():
+                old_model.policy_head.weight.fill_(1.0)
+                old_model.policy_head.bias.fill_(1.0)
+                old_model.parameter_heads["entity_index"].weight.fill_(1.0)
+                old_model.parameter_heads["entity_index"].bias.fill_(1.0)
+            torch.save(
+                {
+                    "model_version": 8,
+                    "observation_size": OBSERVATION_SIZE,
+                    "observation_schema_version": 8,
+                    "action_names": LEGACY_V8_ACTION_NAMES,
+                    "trained": True,
+                    "model_state_dict": old_model.state_dict(),
+                    "training_state": {"legacy_optimizer": True},
+                },
+                trained_v8,
+            )
+
+            agent = BrainAgent(
+                seed=31,
+                checkpoint_path=baseline,
+                trained_checkpoint_path=migrated_v9,
+            )
+            self.assertEqual(agent.checkpoint_status, "loaded_trained")
+            self.assertTrue(trained_v8.exists())
+            self.assertTrue(migrated_v9.exists())
+            migrated_payload = torch.load(
+                migrated_v9, map_location="cpu", weights_only=True
+            )
+            self.assertEqual(migrated_payload["model_version"], 9)
+            self.assertNotIn("legacy_optimizer", migrated_payload["training_state"])
+            self.assertEqual(agent.trainer.update_count, 0)
+            original_payload = torch.load(
+                trained_v8, map_location="cpu", weights_only=True
+            )
+            self.assertEqual(tuple(original_payload["action_names"]), LEGACY_V8_ACTION_NAMES)
 
     def test_trained_checkpoint_can_be_loaded_frozen_for_evaluation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
