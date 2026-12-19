@@ -2,7 +2,7 @@
 
 ## Core rule
 
-The neural policy is the autonomous gameplay decision-maker. It chooses whether to move, eat, gather, craft, investigate, attack an entity, interact with an entity, or do nothing. Adapters may expose available information, validate a selected action, execute it, and report the outcome. They must not replace the policy's choice with a different gameplay decision.
+The neural policy is the autonomous gameplay decision-maker. It chooses whether to move, eat, gather, craft, investigate, attack an entity, interact with an entity, place a block, or do nothing. Adapters may expose available information, validate a selected action, execute it, and report the outcome. They must not replace the policy's choice with a different gameplay decision.
 
 ## Component responsibilities
 
@@ -39,10 +39,10 @@ The policy receives:
 - Health, hunger, position, orientation, velocity, ground state, inventory, and equipment.
 - Nearby entity registry IDs, relative positions, and distances. The network is not told which entity types are dangerous.
 - Generic entity interaction and attack candidate masks that exclude players. This is a multiplayer identity boundary, not a mob danger judgment.
-- Visible resource candidates, craftable recipe candidates, open curiosity questions, and short-range terrain affordances.
+- Visible resource candidates, craftable recipe candidates, open curiosity questions, placement candidates with support/face geometry, and short-range terrain affordances.
 - Statistical memory features derived from past entity-associated health changes and recalled episodes.
 
-The policy's action vocabulary contains 23 actions, and model checkpoints now use model version 10 with observation schema v9 (805 features). The action vocabulary includes place_block, with conditional parameters for a candidate placement position and an inventory slot. The placement sensor supplies up to eight nearby empty positions supported by visible solid blocks, plus full-block inventory slots. The policy chooses both; the adapter revalidates the exact slot, support block, target position, face, and live reach before attempting placement. The 64 new placement features are zero-initialized when migrating older checkpoints, and the new action logit row is also zero-initialized. Older v8 checkpoints that used the former hard-coded entity semantics additionally have the old interact/attack rows and shared entity-index head reset.
+The policy's action vocabulary contains 23 actions, and model checkpoints use model version 10 with observation schema v9 (805 features). The action vocabulary includes place_block, with conditional parameters for a candidate placement position and an inventory slot. The placement sensor supplies up to eight nearby empty positions adjacent to visible solid support blocks, plus inventory slots 9 through 45 containing items with matching block registry entries. That includes some non-full items such as torches. The policy chooses both the material slot and position; the adapter revalidates the exact slot, support block, target position, face, and live reach before attempting placement. The 64 new placement features are zero-initialized when migrating older checkpoints, and the new action logit row is also zero-initialized. Older v8 checkpoints that used the former hard-coded entity semantics additionally have the old interact/attack rows and shared entity-index head reset.
 
 ## Explicit operator commands
 
@@ -57,7 +57,7 @@ A working executor is not proof that the policy has learned a skill. Compare a f
 ## Known limitations
 
 - The policy still sees bounded candidate slots. Resource, recipe, curiosity, and placement candidate lists are curated by perception and currently expose at most eight targets each.
-- Resource, food, supported crafting, and placeable-block catalogs are finite. Placement currently exposes full-collision blocks and nearby empty positions adjacent to visible support blocks; it is not yet a general building planner.
+- Resource, food, supported crafting, and placeable-block catalogs are finite. Placement currently exposes visible empty positions adjacent to solid support blocks; some material/face combinations may be rejected by Minecraft and recorded as failed attempts.
 - The investigate action currently records attention to a selected question; the model must use ordinary actions to gather evidence afterward.
 - The attack and interaction capabilities reject player targets. This guard is intentionally retained to prevent the bot from issuing those actions against other players.
 - Entity harm memory is statistical, not causal. Several nearby entities can share credit for a health change, and the policy must learn what associations are useful.
