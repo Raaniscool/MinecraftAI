@@ -59,6 +59,10 @@ def make_observation(*, window_open: bool = True) -> dict:
         "slot": 37,
         "item": {"name": "bread", "type": 297, "count": 2},
     }
+    inventory_slots[45] = {
+        "slot": 45,
+        "item": {"name": "oak_planks", "type": 5, "count": 4},
+    }
 
     candidates = [
         {
@@ -155,9 +159,10 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "face_vector": {"x": 1, "y": 0, "z": 0},
                 "distance": 1.0,
             }],
-            "inventory_candidates": [{
-                "slot": 36, "item_name": "oak_planks", "item_type": 5, "count": 8,
-            }],
+            "inventory_candidates": [
+                {"slot": 36, "item_name": "oak_planks", "item_type": 5, "count": 8},
+                {"slot": 45, "item_name": "oak_planks", "item_type": 5, "count": 4},
+            ],
         },
         "navigation": {
             "paths": {
@@ -196,7 +201,7 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "chestplate": None,
                 "leggings": None,
                 "boots": None,
-                "offhand": None,
+                "offhand": {"name": "oak_planks", "type": 5, "count": 4},
             },
         },
         "interaction": {
@@ -313,6 +318,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(placement_masks["target_index"][0])
         self.assertTrue(placement_masks["inventory_slot"][36])
         self.assertFalse(placement_masks["inventory_slot"][37])
+        self.assertTrue(placement_masks["inventory_slot"][45])
 
     def test_placement_mask_rejects_invalid_geometry_and_stale_inventory_identity(self) -> None:
         observation = make_observation(window_open=False)
@@ -432,13 +438,13 @@ class InteractionPolicyTests(unittest.TestCase):
                     head.weight.zero_()
                     head.bias.fill_(-20.0)
                 agent.model.parameter_heads["target_index"].bias[0] = 20.0
-                agent.model.parameter_heads["inventory_slot"].bias[36] = 20.0
+                agent.model.parameter_heads["inventory_slot"].bias[45] = 20.0
 
             decision = agent.choose_action(observation)
             self.assertEqual(decision["action_name"], "place_block")
             self.assertEqual(
                 decision["action_parameters"],
-                {"target_index": 0, "inventory_slot": 36},
+                {"target_index": 0, "inventory_slot": 45},
             )
 
     def test_place_block_is_unavailable_without_a_real_candidate_or_block_slot(self) -> None:
