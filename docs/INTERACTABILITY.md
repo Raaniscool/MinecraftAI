@@ -6,16 +6,23 @@ The neural policy chooses which action to take and which observed target or inve
 
 ## Policy actions
 
-The current 22-action ActorCritic policy exposes:
+The current 23-action ActorCritic policy exposes:
 - Inventory selection, equip, and unequip.
 - Container/window opening, slot clicks, and closing.
 - Block activation and generic block interaction operations.
 - `gather_resource` and `craft_item` with policy-selected candidate indices.
+- `place_block` with a policy-selected nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks, and only full-block inventory items are offered.
 - `eat_food` with a policy-selected inventory slot.
 - `interact_entity` and `attack_entity` with a policy-selected nearby entity index.
 - `investigate` with a policy-selected curiosity-question index.
 
 Dynamic masks report which parameter indices are currently available. They are validity checks, not preferences or priorities. The model chooses among the available actions and parameters.
+
+## Block placement
+
+The placement sensor reports candidate target coordinates, supporting block type and position, face direction, and distance. It separately reports which inventory slots contain full-block items. The policy chooses a target index and inventory slot. The adapter does not decide where to build or which material to use. It rechecks that the support block is unchanged, the target is still empty, the same block item remains in the selected slot, the face geometry matches the target, and the target remains within reach. It then attempts that exact placement and checks the resulting block type.
+
+This is a primitive placement capability, not a house-building planner. It does not choose a building design, build sequence, wall shape, shelter location, or strategic purpose. Those decisions must emerge from the neural policy using the observations and available placement actions.
 
 ## Entity interactions and attacks
 
@@ -51,8 +58,8 @@ The terminal can accept explicit user instructions such as stop, resume, gather 
 
 ## Current limitations
 
-- The observation and parameter heads expose at most eight resource, recipe, curiosity, or nearby-entity candidates. Candidate generation and truncation can bias what the policy sees.
-- Resource, crafting-output, and food catalogs are finite and hand-maintained.
+- The observation and parameter heads expose at most eight resource, recipe, curiosity, placement, or nearby-entity candidates. Candidate generation and truncation can bias what the policy sees.
+- Resource, crafting-output, and food catalogs are finite and hand-maintained. Placement exposes only inventory items whose block definition has a full-block collision shape.
 - Some Mineflayer interactions may not work for every entity or workstation type; adapters record failures instead of substituting another action.
 - The `investigate` action records attention only. The model must independently choose subsequent actions.
 - Attack execution does not yet confirm actual target damage.
