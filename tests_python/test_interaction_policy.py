@@ -13,7 +13,7 @@ from brain.encoder import (
     CANDIDATE_FEATURE_COUNT,
     CURIOSITY_FEATURE_COUNT,
     ENTITY_FEATURES_PER_TARGET,
-    HOSTILE_FEATURE_COUNT,
+    NEAREST_ENTITY_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
     NAVIGATION_FEATURE_COUNT,
     NEARBY_ENTITY_COUNT,
@@ -114,7 +114,6 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "position": {"x": 2.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
                 "interactable": True,
-                "attackable_hostile": False,
             },
             {
                 "entity_id": 99,
@@ -123,7 +122,6 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "position": {"x": 3.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
                 "interactable": False,
-                "attackable_hostile": True,
             }
         ],
         "environment": {"block_below": "grass_block", "block_below_type_id": 2},
@@ -150,13 +148,12 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "right": {"status": "blocked", "distance": 1.25},
                 "back": {"status": "drop", "distance": 2.25},
             },
-            "attackable_hostile_count": 1,
-            "nearest_attackable_hostile": {
-                "entity_id": 99,
-                "entity_type_id": 54,
-                "name": "zombie",
-                "attackable_hostile": True,
-                "position": {"x": 3.0, "y": 64.0, "z": 1.0},
+            "entity_count": 2,
+            "nearest_entity": {
+                "entity_id": 33,
+                "entity_type_id": 120,
+                "name": "villager",
+                "position": {"x": 2.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
             },
         },
@@ -199,7 +196,7 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v8_encodes_navigation_candidates_hostiles_inventory_and_window(self) -> None:
+    def test_schema_v8_encodes_navigation_candidates_entities_inventory_and_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
@@ -207,12 +204,12 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
-            len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
+            len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - NEAREST_ENTITY_FEATURE_COUNT - WINDOW_META_FEATURES
         )
-        hostile_features_start = window_metadata_start + WINDOW_META_FEATURES
+        entity_features_start = window_metadata_start + WINDOW_META_FEATURES
         self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
         self.assertGreater(encoded[window_metadata_start], 0.0)
-        self.assertGreater(encoded[hostile_features_start], 0.0)
+        self.assertGreater(encoded[entity_features_start], 0.0)
         candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
         candidate_end = candidate_start + CANDIDATE_FEATURE_COUNT
         self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:candidate_end]))
@@ -245,7 +242,7 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("gather_resource")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("investigate")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
-        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
 
     def test_open_action_mask_accepts_implemented_workstation_adapters(self) -> None:
         observation = make_observation(window_open=False)
@@ -274,18 +271,26 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(masks["action"][ACTION_NAMES.index("gather_resource")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("investigate")])
         self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
-        self.assertTrue(masks["action"][ACTION_NAMES.index("attack_hostile")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
 
-    def test_hostile_attack_is_not_available_for_non_hostile_targets(self) -> None:
+    def test_attack_target_mask_allows_non_players_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
-        observation["nearby_entities"][1]["attackable_hostile"] = False
         masks = build_action_masks(observation)
-        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
 
-        observation["nearby_entities"][1]["attackable_hostile"] = True
+        attack = build_action_masks(observation, action_name="attack_entity")
+        self.assertTrue(attack["entity_index"][0])
+        self.assertTrue(attack["entity_index"][1])
+
+        observation["nearby_entities"][0]["username"] = "another-player"
+        observation["nearby_entities"][0]["type"] = "player"
+        attack = build_action_masks(observation, action_name="attack_entity")
+        self.assertTrue(attack["entity_index"][0])
+        self.assertTrue(attack["entity_index"][1])
+
         observation["nearby_entities"][1]["distance"] = 6.0
         masks = build_action_masks(observation)
-        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_hostile")])
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
 
     def test_policy_parameter_masks_expose_exact_targets_for_strategy_actions(self) -> None:
         observation = make_observation(window_open=False)
@@ -294,7 +299,7 @@ class InteractionPolicyTests(unittest.TestCase):
         gather = build_action_masks(observation, action_name="gather_resource")
         investigate = build_action_masks(observation, action_name="investigate")
         eat = build_action_masks(observation, action_name="eat_food")
-        attack = build_action_masks(observation, action_name="attack_hostile")
+        attack = build_action_masks(observation, action_name="attack_entity")
 
         self.assertTrue(craft["target_index"][0])
         self.assertTrue(gather["target_index"][0])
