@@ -42,7 +42,7 @@ The policy receives:
 - Visible resource candidates, craftable recipe candidates, open curiosity questions, and short-range terrain affordances.
 - Statistical memory features derived from past entity-associated health changes and recalled episodes.
 
-The policy's action vocabulary contains 22 actions, and model checkpoints now use model version 9 with observation schema v8. Its action output and parameter-head dimensions are unchanged by renaming attack_hostile to attack_entity. The observation schema remains v8 at 741 features. Six former hostile-summary input positions are retained as zero-filled compatibility slots so old checkpoint weights at those positions have no effect; the actual nearby entities are already represented individually in the generic eight-entity observation slots.
+The policy's action vocabulary contains 23 actions, and model checkpoints now use model version 10 with observation schema v9 (805 features). The action vocabulary includes place_block, with conditional parameters for a candidate placement position and an inventory slot. The placement sensor supplies up to eight nearby empty positions supported by visible solid blocks, plus full-block inventory slots. The policy chooses both; the adapter revalidates the exact slot, support block, target position, face, and live reach before attempting placement. The 64 new placement features are zero-initialized when migrating older checkpoints, and the new action logit row is also zero-initialized. Older v8 checkpoints that used the former hard-coded entity semantics additionally have the old interact/attack rows and shared entity-index head reset.
 
 ## Explicit operator commands
 
@@ -56,8 +56,8 @@ A working executor is not proof that the policy has learned a skill. Compare a f
 
 ## Known limitations
 
-- The policy still sees bounded candidate slots. Resource, recipe, and curiosity candidate lists are curated by the perception layer and currently expose at most eight targets each.
-- Resource, food, and supported crafting catalogs are finite. The policy cannot select an object or operation that perception does not expose.
+- The policy still sees bounded candidate slots. Resource, recipe, curiosity, and placement candidate lists are curated by perception and currently expose at most eight targets each.
+- Resource, food, supported crafting, and placeable-block catalogs are finite. Placement currently exposes full-collision blocks and nearby empty positions adjacent to visible support blocks; it is not yet a general building planner.
 - The investigate action currently records attention to a selected question; the model must use ordinary actions to gather evidence afterward.
 - The attack and interaction capabilities reject player targets. This guard is intentionally retained to prevent the bot from issuing those actions against other players.
 - Entity harm memory is statistical, not causal. Several nearby entities can share credit for a health change, and the policy must learn what associations are useful.
