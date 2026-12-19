@@ -299,6 +299,16 @@ async function runAutonomousBlockCycle(trigger = "neural_policy", plannedDecisio
     worldActionBusy = false;
   }
 }
+function matchesItemIdentity(expected, actual) {
+  if (expected === null || expected === undefined) return !actual;
+  return Boolean(
+    expected &&
+    actual &&
+    expected.name === actual.name &&
+    Number(expected.type) === Number(actual.type)
+  );
+}
+
 async function runInteractionAction(action, policy, observationSequence, observationSnapshot) {
   if (!interactability || !bot || !bot.entity || shuttingDown) {
     const rejected = { success: false, reason: "interactability_not_ready" };
@@ -319,6 +329,46 @@ async function runInteractionAction(action, policy, observationSequence, observa
 
 
   const executionAction = { ...action };
+  const inventoryObservation = observationSnapshot && observationSnapshot.inventory;
+  const inventorySlots = inventoryObservation && Array.isArray(inventoryObservation.slots)
+    ? inventoryObservation.slots
+    : [];
+  if (action.name === "inventory_equip") {
+    const observedSlot = inventorySlots.find(entry => entry && entry.slot === action.inventory_slot);
+    const currentItem = bot.inventory && Array.isArray(bot.inventory.slots)
+      ? bot.inventory.slots[action.inventory_slot]
+      : null;
+    if (!observedSlot || !matchesItemIdentity(observedSlot.item, currentItem)) {
+      return { success: false, reason: "inventory_slot_changed_since_policy_observation" };
+    }
+  } else if (action.name === "inventory_unequip") {
+    const equipmentKeys = ["main_hand", "helmet", "chestplate", "leggings", "boots", "offhand"];
+    const equipmentKey = equipmentKeys[action.equipment_destination];
+    const expectedItem = equipmentKey && inventoryObservation &&
+      inventoryObservation.equipment
+      ? inventoryObservation.equipment[equipmentKey]
+      : undefined;
+    const currentEquipment = createInventorySnapshot(bot).equipment;
+    if (!equipmentKey || !matchesItemIdentity(expectedItem, currentEquipment[equipmentKey])) {
+      return { success: false, reason: "equipment_slot_changed_since_policy_observation" };
+    }
+  } else if (action.name === "window_click") {
+    const windowObservation = observationSnapshot && observationSnapshot.interaction &&
+      observationSnapshot.interaction.window;
+    const sourceSlots = windowObservation && windowObservation.is_open
+      ? windowObservation.slots
+      : inventorySlots;
+    const observedSlot = Array.isArray(sourceSlots)
+      ? sourceSlots.find(entry => entry && entry.slot === action.window_slot)
+      : null;
+    const currentWindow = bot.currentWindow || bot.inventory;
+    const currentItem = currentWindow && Array.isArray(currentWindow.slots)
+      ? currentWindow.slots[action.window_slot]
+      : null;
+    if (!observedSlot || !matchesItemIdentity(observedSlot.item, currentItem)) {
+      return { success: false, reason: "window_slot_changed_since_policy_observation" };
+    }
+  }
   if (action.name === "open_interactable") {
     const candidate = observationSnapshot && observationSnapshot.interaction &&
       Array.isArray(observationSnapshot.interaction.candidates)
@@ -515,7 +565,12 @@ async function runEntityInteraction(entityIndex, observationSequence, observatio
   }
 }
 
-async function runEatFoodAction(observationSequence, trigger = "neural_policy", requestedSlot = null) {
+async function runEatFoodAction(
+  observationSequence,
+  trigger = "neural_policy",
+  requestedSlot = null,
+  expectedFoodName = null
+) {
   if (!bot || !bot.entity || !bot.inventory || worldActionBusy || shuttingDown) {
     return { success: false, reason: "eating_unavailable" };
   }
@@ -530,7 +585,10 @@ async function runEatFoodAction(observationSequence, trigger = "neural_policy", 
   const availableFoods = (Array.isArray(items) ? items : [])
     .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
   const food = Number.isInteger(requestedSlot)
-    ? availableFoods.find(item => item.slot === requestedSlot)
+    ? availableFoods.find(item =>
+        item.slot === requestedSlot &&
+        (!expectedFoodName || item.name === expectedFoodName)
+      )
     : trigger === "user_command" ? availableFoods[0] : null;
   if (!food) return {
     success: false,
@@ -764,7 +822,21 @@ function applyAction(action, policy, observationSequence) {
       const decision = blockAutonomy && blockAutonomy.decisionForCandidate(candidate);
       return runAutonomousBlockCycle("neural_policy", decision);
     },
-    eat_food: () => runEatFoodAction(observationSequence, "neural_policy", action.inventory_slot),
+    eat_food: () => {
+      const slots = policyObservation.inventory && policyObservation.inventory.slots;
+      const selectedSlot = Array.isArray(slots)
+        ? slots.find(entry => entry && entry.slot === action.inventory_slot)
+        : null;
+      const expectedFoodName = selectedSlot && selectedSlot.item
+        ? selectedSlot.item.name
+        : null;
+      return runEatFoodAction(
+        observationSequence,
+        "neural_policy",
+        action.inventory_slot,
+        expectedFoodName
+      );
+    },
     interact_entity: () => runEntityInteraction(action.entity_index, observationSequence, policyObservation),
     investigate: () => runCuriosityExperiment(observationSequence, "neural_policy", action.target_index, policyObservation),
     attack_hostile: () => runHostileDefenseAction(observationSequence, action.entity_index, policyObservation)
