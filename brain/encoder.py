@@ -40,10 +40,18 @@ RECIPE_TARGET_COUNT = 8
 RECIPE_FEATURES_PER_TARGET = 6
 QUESTION_TARGET_COUNT = 8
 QUESTION_FEATURES_PER_TARGET = 5
-CANDIDATE_FEATURE_COUNT = (
+PLACEMENT_TARGET_COUNT = 8
+PLACEMENT_FEATURES_PER_TARGET = 8
+LEGACY_CANDIDATE_FEATURE_COUNT = (
     RESOURCE_TARGET_COUNT * RESOURCE_FEATURES_PER_TARGET
     + RECIPE_TARGET_COUNT * RECIPE_FEATURES_PER_TARGET
     + QUESTION_TARGET_COUNT * QUESTION_FEATURES_PER_TARGET
+)
+PLACEMENT_CANDIDATE_FEATURE_COUNT = (
+    PLACEMENT_TARGET_COUNT * PLACEMENT_FEATURES_PER_TARGET
+)
+CANDIDATE_FEATURE_COUNT = (
+    LEGACY_CANDIDATE_FEATURE_COUNT + PLACEMENT_CANDIDATE_FEATURE_COUNT
 )
 NAVIGATION_DIRECTION_NAMES = ("forward", "left", "right", "back")
 NAVIGATION_PATH_STATUS_NAMES = ("clear", "step_up", "blocked", "drop", "lava", "unknown")
@@ -67,7 +75,7 @@ OBSERVATION_SIZE = (
     + NAVIGATION_FEATURE_COUNT
     + MEMORY_FEATURE_COUNT
 )
-OBSERVATION_SCHEMA_VERSION = 8
+OBSERVATION_SCHEMA_VERSION = 9
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -331,6 +339,34 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
             _clamp(_number(question.get("attempts")) / 10.0, 0.0, 1.0),
             _clamp(len(evidence) / 8.0, 0.0, 1.0) if isinstance(evidence, list) else 0.0,
             1.0 if question.get("status") == "open" else 0.0,
+        ])
+
+    placement = observation.get("placement")
+    if not isinstance(placement, dict):
+        placement = {}
+    placement_candidates = placement.get("candidates")
+    if not isinstance(placement_candidates, list):
+        placement_candidates = []
+    for index in range(PLACEMENT_TARGET_COUNT):
+        candidate = placement_candidates[index] if index < len(placement_candidates) else None
+        if not isinstance(candidate, dict):
+            features.extend([0.0] * PLACEMENT_FEATURES_PER_TARGET)
+            continue
+        target_position = candidate.get("target_position")
+        if not isinstance(target_position, dict):
+            target_position = {}
+        face = candidate.get("face_vector")
+        if not isinstance(face, dict):
+            face = {}
+        features.extend([
+            _clamp((_number(target_position.get("x")) - _number(position.get("x"))) / 8.0, -1.0, 1.0),
+            _clamp((_number(target_position.get("y")) - _number(position.get("y"))) / 4.0, -1.0, 1.0),
+            _clamp((_number(target_position.get("z")) - _number(position.get("z"))) / 8.0, -1.0, 1.0),
+            _clamp(_number(candidate.get("support_block_type")) / 16384.0, 0.0, 1.0),
+            _clamp(_number(face.get("x")), -1.0, 1.0),
+            _clamp(_number(face.get("y")), -1.0, 1.0),
+            _clamp(_number(face.get("z")), -1.0, 1.0),
+            _clamp(_number(candidate.get("distance"), 6.0) / 6.0, 0.0, 1.0),
         ])
 
     # Movement affordances are measurements, not instructions. The policy
