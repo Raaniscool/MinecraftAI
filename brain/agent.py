@@ -308,7 +308,7 @@ class BrainAgent:
             state["trunk.0.weight"] = widened
             self._expand_legacy_action_head(state, label)
 
-            legacy_entity_semantics = is_v8
+            legacy_entity_semantics = action_names == LEGACY_V8_ACTION_NAMES
             if legacy_entity_semantics:
                 self._reset_legacy_entity_action_heads(state, label)
 
