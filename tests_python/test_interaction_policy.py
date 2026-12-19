@@ -13,7 +13,7 @@ from brain.encoder import (
     CANDIDATE_FEATURE_COUNT,
     CURIOSITY_FEATURE_COUNT,
     ENTITY_FEATURES_PER_TARGET,
-    NEAREST_ENTITY_FEATURE_COUNT,
+    RESERVED_LEGACY_ENTITY_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
     NAVIGATION_FEATURE_COUNT,
     NEARBY_ENTITY_COUNT,
@@ -206,10 +206,16 @@ class InteractionPolicyTests(unittest.TestCase):
         window_metadata_start = (
             len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - NEAREST_ENTITY_FEATURE_COUNT - WINDOW_META_FEATURES
         )
-        entity_features_start = window_metadata_start + WINDOW_META_FEATURES
+        reserved_entity_features_start = window_metadata_start + WINDOW_META_FEATURES
+        reserved_entity_features_end = (
+            reserved_entity_features_start + RESERVED_LEGACY_ENTITY_FEATURE_COUNT
+        )
         self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
         self.assertGreater(encoded[window_metadata_start], 0.0)
-        self.assertGreater(encoded[entity_features_start], 0.0)
+        self.assertEqual(
+            encoded[reserved_entity_features_start:reserved_entity_features_end],
+            [0.0] * RESERVED_LEGACY_ENTITY_FEATURE_COUNT,
+        )
         candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
         candidate_end = candidate_start + CANDIDATE_FEATURE_COUNT
         self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:candidate_end]))
