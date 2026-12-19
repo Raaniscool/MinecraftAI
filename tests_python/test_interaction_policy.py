@@ -15,6 +15,7 @@ from brain.encoder import (
     ENTITY_FEATURES_PER_TARGET,
     HOSTILE_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
+    NAVIGATION_FEATURE_COUNT,
     NEARBY_ENTITY_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
@@ -102,8 +103,8 @@ def make_observation(*, window_open: bool = True) -> dict:
         "health": 20,
         "hunger": 10,
         "orientation": {"yaw": 0.2},
-        "position": {"x": 1.0, "y": 64.0, "z": 1.0},
-        "velocity": {"x": 0.01, "y": 0.0, "z": -0.02},
+        "position": {"x": 1.0, "y": 72.0, "z": 1.0},
+        "velocity": {"x": 0.01, "y": -0.12, "z": -0.02},
         "on_ground": True,
         "nearby_entities": [
             {
@@ -125,7 +126,7 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "attackable_hostile": True,
             }
         ],
-        "environment": {"block_below": "grass_block"},
+        "environment": {"block_below": "grass_block", "block_below_type_id": 2},
         "crafting": {
             "available": True,
             "candidates": [{
@@ -143,6 +144,12 @@ def make_observation(*, window_open: bool = True) -> dict:
             }],
         },
         "navigation": {
+            "paths": {
+                "forward": {"status": "clear", "distance": None},
+                "left": {"status": "step_up", "distance": 1.25},
+                "right": {"status": "blocked", "distance": 1.25},
+                "back": {"status": "drop", "distance": 2.25},
+            },
             "attackable_hostile_count": 1,
             "nearest_attackable_hostile": {
                 "entity_id": 99,
@@ -192,22 +199,31 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v7_encodes_candidates_hostiles_entities_inventory_and_open_window(self) -> None:
+    def test_schema_v8_encodes_navigation_candidates_hostiles_inventory_and_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 7)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 8)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
-            len(encoded) - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
+            len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - HOSTILE_FEATURE_COUNT - WINDOW_META_FEATURES
         )
         hostile_features_start = window_metadata_start + WINDOW_META_FEATURES
         self.assertGreater(encoded[inventory_start + 36 * 3], 0.0)
         self.assertGreater(encoded[window_metadata_start], 0.0)
         self.assertGreater(encoded[hostile_features_start], 0.0)
-        candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
-        self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:-MEMORY_FEATURE_COUNT]))
+        candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
+        candidate_end = candidate_start + CANDIDATE_FEATURE_COUNT
+        self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:candidate_end]))
+        navigation_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
+        self.assertEqual(encoded[navigation_start + 3], 1.0)
+        self.assertEqual(encoded[navigation_start + 3 + 7 + 1], 1.0)
+        self.assertEqual(encoded[navigation_start + 3 + 2 * 7 + 2], 1.0)
+        self.assertEqual(encoded[navigation_start + 3 + 3 * 7 + 3], 1.0)
+        self.assertNotEqual(encoded[navigation_start], 0.0)
+        self.assertNotEqual(encoded[navigation_start + 1], 0.0)
+        self.assertNotEqual(encoded[navigation_start + 2], 0.0)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
 
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
