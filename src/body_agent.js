@@ -683,23 +683,14 @@ async function runCuriosityExperiment(
       subject: question.subject,
       reason: "selected_by_neural_policy"
     });
-    // Selecting a question does not trigger a scripted experiment. The policy
-    // must choose the follow-up world action from the next observation.
-    const recorded = curiosity.recordQuestionResult(question.id, {
-      success: true,
-      answered: false,
-      terminal: false,
-      reason: "question_selected_for_policy_followup"
-    });
-    if (!recorded) {
-      return { success: false, reason: "selected_question_is_stale" };
-    }
+    // Selecting a question records attention only. It must not count as an
+    // experiment attempt or alter the question's evidence/status.
     return {
       success: true,
       answered: false,
       reason: "question_selected_for_policy_followup",
       question_id: question.id,
-      attempts: recorded.attempts
+      attempts: Number(question.attempts) || 0
     };
   } finally {
     curiosityExperimentBusy = false;
