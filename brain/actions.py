@@ -26,6 +26,7 @@ ACTION_NAMES = (
     "eat_food",
     "investigate",
     "attack_entity",
+    "place_block",
 )
 
 PARAMETER_HEAD_SIZES = {
@@ -48,6 +49,7 @@ ACTION_PARAMETER_HEADS = {
     "activate_block": ("activate_target_index",),
     "interact_entity": ("entity_index",),
     "attack_entity": ("entity_index",),
+    "place_block": ("target_index", "inventory_slot"),
     "eat_food": ("inventory_slot",),
     "craft_item": ("target_index",),
     "gather_resource": ("target_index",),
@@ -255,6 +257,39 @@ def build_action_masks(
 
     hotbar_mask = [True] * PARAMETER_HEAD_SIZES["hotbar_slot"]
     mouse_button_mask = [True] * PARAMETER_HEAD_SIZES["mouse_button"]
+
+    placement = observation.get("placement")
+    if not isinstance(placement, dict):
+        placement = {}
+    placement_candidates = _as_list(placement.get("candidates"))
+    placement_inventory_candidates = _as_list(placement.get("inventory_candidates"))
+    placement_inventory_mask = [False] * PARAMETER_HEAD_SIZES["inventory_slot"]
+    for candidate in placement_inventory_candidates:
+        if not isinstance(candidate, dict):
+            continue
+        slot = candidate.get("slot")
+        count = candidate.get("count")
+        if (
+            isinstance(slot, int)
+            and 9 <= slot <= 44
+            and isinstance(count, (int, float))
+            and math.isfinite(float(count))
+            and count > 0
+        ):
+            placement_inventory_mask[slot] = True
+
+    action_mask[ACTION_NAMES.index("place_block")] = (
+        not is_open
+        and any(isinstance(candidate, dict) for candidate in placement_candidates[:8])
+        and any(placement_inventory_mask)
+    )
+    if action_name == "place_block":
+        target_mask = [
+            index < min(8, len(placement_candidates))
+            and isinstance(placement_candidates[index], dict)
+            for index in range(PARAMETER_HEAD_SIZES["target_index"])
+        ]
+        inventory_slot_mask = placement_inventory_mask
 
     crafting = observation.get("crafting")
     if not isinstance(crafting, dict):
