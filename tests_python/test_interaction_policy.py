@@ -314,6 +314,23 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertTrue(placement_masks["inventory_slot"][36])
         self.assertFalse(placement_masks["inventory_slot"][37])
 
+    def test_placement_mask_rejects_invalid_geometry_and_stale_inventory_identity(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["placement"]["candidates"][0]["face_vector"] = {
+            "x": 1, "y": 1, "z": 0,
+        }
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
+        placement = build_action_masks(observation, action_name="place_block")
+        self.assertFalse(placement["target_index"][0])
+
+        observation = make_observation(window_open=False)
+        observation["placement"]["inventory_candidates"][0]["item_type"] = 50
+        masks = build_action_masks(observation)
+        self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
+        placement = build_action_masks(observation, action_name="place_block")
+        self.assertFalse(placement["inventory_slot"][36])
+
     def test_attack_target_mask_allows_non_players_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
         masks = build_action_masks(observation)
