@@ -1,143 +1,60 @@
-# General Curiosity, Inventory, and Crafting
+# Curiosity, Inventory, Crafting, and Policy Control
 
-## Enable
+## Core rule
 
-This is an opt-in mode. Start the Minecraft server and Python brain as usual. In the body-agent PowerShell window:
+The neural policy makes autonomous gameplay decisions. The body adapter observes the Minecraft world, presents available affordances, executes the exact action and target chosen by the policy, and reports the result. It must not select a substitute target or decide that MINEBRAIN should eat, fight, flee, gather, craft, or explore.
 
-    cd "$HOME\Documents\MinecraftAI"
-    Remove-Item Env:MINEBRAIN_TASK -ErrorAction SilentlyContinue
-    $env:MINEBRAIN_AUTONOMY = "curious"
-    node .\src\body_agent.js
+No background food supervisor, scheduled gathering routine, crafting planner, scripted curiosity experiment, or automatic exploration route is part of the normal body loop.
 
-To stop it, press Ctrl+C. The next normal launch should clear the setting:
+## Curiosity is currently perception and memory
 
-    Remove-Item Env:MINEBRAIN_AUTONOMY -ErrorAction SilentlyContinue
-    node .\src\body_agent.js
+Every five seconds, the curiosity sensor records newly observed nearby block, entity, item, region, and environment-pattern information. It can generate persistent questions from those discoveries. This is a memory and observation process; it does not choose a movement destination.
 
-The existing \`blocks\` mode remains available. The \`curious\` mode combines bounded resource gathering, novelty-driven navigation, full inventory perception, recipe-aware crafting, and persistent question generation.
+Up to eight eligible questions are included in observations. The neural policy chooses whether to attend to a question through the `investigate` action. At present, that action records which question the policy selected. It does not launch a hidden experiment or automatically move the bot. The policy must make any follow-up movement or world interaction through its ordinary action choices.
 
-## Live command console
+The old novelty-scored waypoint selector has been removed. The curiosity module no longer chooses compass directions or asks A* to explore a region.
 
-When the body agent is started from an interactive PowerShell window, a command prompt appears after MINEBRAIN spawns:
+## Gathering
 
-    MINEBRAIN>
+The resource sensor presents a bounded set of visible supported blocks, including their type, position, distance, category, and tool affordance. The policy chooses a candidate index. The body rechecks that the same block is still at the observed position and is still supported before issuing the dig command.
 
-The current bounded command vocabulary is:
+The gather executor does not choose a different resource, equip a tool for the policy, navigate to a dropped item, or automatically pick up the drop after a policy-selected break. Those choices remain with the policy. Explicit operator commands such as `collect wood 8` are a separate manual-control path and may use a small helper to carry out the requested command. Manual-command outcomes are not used as neural-policy training examples.
 
-| Command | Behavior |
-|---|---|
-| `help` | Show recognized commands |
-| `status` | Show health, hunger, position, inventory, off-hand, pause state, and active command |
-| `explore` / `resume` | Return to curiosity-driven exploration |
-| `stop` | Pause policy/world actions, stop navigation, and cancel an active dig |
-| `collect wood [amount]` | Navigate to visible safe logs and gather until the inventory target is reached |
-| `collect stone [amount]` | Gather reachable stone when a compatible pickaxe is available |
-| `collect dirt [amount]` | Gather reachable safe terrain blocks |
-| `find food` | Search for visible ripe sweet-berry bushes, harvest them, and verify berries entered the inventory |
-| `craft tools` | Request one bounded recipe-aware crafting cycle |
-| `eat` | Request eating when hunger is low and known food is available |
-| `investigate` | Attempt the next eligible saved curiosity question |
+## Crafting
 
-Gather amounts default to eight and are clamped to 1–64. Gathering scans visible resource blocks within a bounded range, uses the existing protected-block/tool checks, and returns to exploration when the requested inventory target is met. Each manual gather command has its own 64-successful-action ceiling, separate from the 12-action background autonomy budget. It stops after 120 unsuccessful search cycles (about five minutes) if no reachable source is found. The `find food` command currently forages only ripe sweet-berry bushes (age 2 or higher), with a target of four known food items. It can follow the normal exploration route while searching, approach a visible bush, activate it, and attempt to collect its drop. It checks that the food count increased before recording a successful harvest. The search stops after 60 unsuccessful scans (about 2.5 minutes) and resumes ordinary exploration. It does not yet farm crops, forage apples, fish, or hunt animals.
+The crafting sensor finds currently craftable supported outputs and exposes up to eight candidates. The policy chooses the output index. The executor revalidates that the selected output can still be crafted and verifies the resulting inventory change.
 
-The parser intentionally rejects unsupported free-form requests rather than inventing an action.
+Crafting remains limited by the current output catalog and fixed candidate slots. It is not yet a general recipe-learning system. The explicit console `craft` command is a manual operator request and may use the manual recipe helper; it is not evidence that the neural policy learned to choose recipes.
 
-The console currently reads from the body-agent process's interactive standard input. It is not yet a Dashboard chat box and will not appear when the process is launched without a TTY.
+## Eating
 
-## Survival fallback
+Food inventory slots are included in the policy observation when their item names are recognized by the current food catalog. The policy chooses an inventory slot through `eat_food`; the adapter verifies that the item still occupies that slot and checks whether hunger increased after consumption.
 
-The legacy body-side automatic-eating supervisor is disabled by default so the neural policy owns the decision to eat. Hunger and available food remain visible to the policy, and `eat_food` remains an available learned action when the inventory contains known food. For a controlled comparison with the old behavior, explicitly set `MINEBRAIN_SURVIVAL_FALLBACK=true`; when enabled, the supervisor checks hunger every four seconds and may automatically eat at or below 8/20 hunger.
+There is no autonomous hunger-threshold supervisor that decides when MINEBRAIN must eat. The current food-name catalog is still hand-maintained, so not every edible Minecraft item is necessarily exposed yet. The explicit console `eat` command is a manual operator request and remains separate from neural-policy learning.
 
-This is a fallback, not an autonomous food-foraging system. MINEBRAIN still needs to find, collect, and store food before the supervisor can eat it.
+## Combat
 
-## General curiosity
+The policy receives nearby-entity observations and chooses a hostile target index through `attack_hostile`. It must choose and equip the item it wants to use through its inventory actions before attacking. The combat adapter validates the selected target, visibility, and reach, then issues the attack command.
 
-Curiosity is not a resource priority list. It has a persistent, bounded memory of:
+There is no automatic weapon selection, automatic attack on mob detection, proximity-based flee action, or safety layer that replaces the policy's movement choice. The current combat executor verifies that the attack command was issued, not that the target took damage. Combat learning therefore needs better outcome confirmation before its rewards can be trusted.
 
-- Horizontal regions visited, grouped into 16-by-16 block cells.
-- Block types that have actually been visible nearby.
-- Nearby entity types that have been encountered.
-- Previously observed combinations of nearby block and entity types.
-- Recent exploration destinations and direction choices.
+## Movement
 
-Every five seconds, the body performs a bounded local scan (up to ten blocks, line-of-sight checked) and records first-time discoveries. A* asks the curiosity system for its next waypoint. It favors directions and regions that have received fewer visits, and it uses eight compass directions instead of repeating a fixed four-direction loop.
+The neural policy controls ordinary movement using its movement action set. The observation includes position, velocity, orientation, nearby entities, and short-range terrain affordances. Mob detection and path scanning provide information only; they do not pick an action for the policy.
 
-This is an engineering approximation of curiosity, not a claim that the current neural policy has human-like feelings or understanding. It uses observable novelty and visit counts to decide where to go next. The persistent memory file is:
+The A* pathfinder is retained as an execution tool only for an explicit destination supplied by a manual operator command. It has no autonomous waypoint sequence or default exploration direction. The `explore` and `resume` commands return control to the neural policy rather than starting A* movement. See [Movement Control and Recovery](MOVEMENT_CONTROL_AND_RECOVERY.md).
 
-    data\minebrain_curiosity.json
+## Manual commands are a separate control path
 
-The file is local runtime state and is ignored by Git.
+The console can accept direct operator requests such as stop, resume, gather a specified resource category, find food, craft, eat, and investigate. Some of these high-level manual commands use bounded helper logic to fulfil the explicit request. They are not autonomous neural decisions and their outcomes are kept separate from neural-policy training.
 
-The curiosity memory also stores up to 64 questions generated from first-seen block types, entity types, item types, and environment patterns. In `curious` mode, the body schedules a bounded experiment after spawn and then every 15 seconds, while the neural `investigate` action can also select an eligible question. Each question tracks its priority, attempts, latest result, and up to eight evidence records. A successful action is no longer automatically treated as a correct answer. Environmental-pattern questions can attach to an existing exploration route, record a fresh bounded observation after route arrival, and become `evidence_ready` after three successful evidence samples. That status means evidence was gathered, not that a causal explanation has been proven. Questions without a safe test remain unresolved or are parked after repeated terminal failures.
+## Current limits and next research work
 
-## Inventory perception
+- Candidate observations are bounded. The policy chooses among the candidates it is shown, not every block, recipe, or question in the full world.
+- The resource catalog covers a selected set of common blocks rather than every possible block.
+- The crafting output catalog and food-name catalog are still hand-maintained and should be broadened without adding strategic priorities.
+- The `investigate` action currently records attention only. A later design should let the policy use ordinary movement and interaction actions to gather evidence itself.
+- Combat records attack issuance but does not yet confirm damage to the selected target.
+- A working capability is not proof of a learned skill. Compare frozen untrained and trained checkpoints on repeatable held-out scenarios before claiming improvement.
 
-The body sends a complete 46-slot player inventory snapshot as part of each observation and records an \`inventory_snapshot\` event when its contents change.
-
-The slot map is:
-
-| Slots | Area |
-|---|---|
-| 0 | Crafting output |
-| 1-4 | 2×2 crafting grid |
-| 5-8 | Helmet, chestplate, leggings, boots |
-| 9-35 | Main inventory |
-| 36-44 | Hotbar |
-| 45 | Offhand |
-
-The snapshot includes item names, stack counts, item IDs, metadata, durability where available, selected hotbar slot, equipped armor, main hand, offhand, and item totals.
-
-## Crafting experiments
-
-The crafting controller asks Mineflayer's version-matched recipe system which recipes are actually craftable with the current inventory. It does not assume a recipe succeeded: it checks that the expected output appears in inventory.
-
-The first recipe chain can discover planks, sticks, a crafting table, and basic non-combat tools. It can place a crafting table on a nearby safe support block when one is available, then investigate additional safe building and utility recipes. The output filter excludes combat equipment and armor. Each successful output is remembered in:
-
-    data\minebrain_crafting.json
-
-Crafting is limited to one recipe/place action per cycle and a finite action budget per process run. It pauses near recognized hostile mobs and while other world interactions are running.
-
-Mineflayer's recipe lookup is inventory-aware through \`bot.recipesFor\`, and \`bot.craft\` resolves when the inventory has been updated. See the [Mineflayer API](https://github.com/PrismarineJS/mineflayer/blob/master/docs/api.md#botrecipesforitemtype-metadata-minresultcount-craftingtable) and [crafting example](https://github.com/PrismarineJS/mineflayer/blob/master/docs/tutorial.md).
-
-## Expanded neural controls
-
-The version-5 policy adds bounded actions for:
-
-- Activating visible buttons, levers, doors, trapdoors, fence gates, bells, and note blocks.
-- Interacting with nearby allowlisted peaceful entities. Player entities and recognized hostile mobs are excluded by the body-side validator.
-- Requesting one recipe-aware crafting cycle, a safe resource-gathering cycle, or eating from a known-food allowlist when hunger is low.
-- Selecting an open curiosity question for a bounded experiment.
-
-Container operations and inventory selection/equipment remain available. World actions are masked while an interaction window is open. The action mask also requires current visible targets and controller-reported availability for parameterized actions.
-
-The body-side controllers validate every operation again at execution time. Block activation checks the current block, visibility, and reach. Entity interaction checks an allowlist, visibility, and reach. Crafting verifies output in inventory; gathering verifies block removal and pickup evidence; eating verifies the hunger change. These controls make operations selectable, but do not imply that the policy has learned when each operation is useful.
-
-Version 5 uses separate checkpoint files:
-
-    checkpoints\\minebrain_actor_critic_v5.pt
-    checkpoints\\minebrain_ppo_v5.pt
-
-Existing version-3 checkpoints are deliberately left unchanged. The larger observation vector and expanded action/parameter heads are schema-incompatible with v3. The baseline PPO objective still rewards spatial novelty and penalizes health loss, hunger loss, and death. This feature branch also adds small, bounded shaping rewards from neural action outcome events for gathering, crafting, eating, investigation, and selected inventory/world interactions. Only outcomes attributed to the neural policy are used for that shaping reward; user commands and autonomous body-side schedules do not train the policy. These signals are early training scaffolding, not proof that the policy has learned useful skills. Compare trained checkpoints with the frozen baseline over multiple comparable runs. See [Interactability Layer](INTERACTABILITY.md) for workstation support and its limitations.
-
-Likewise, the current resource-break controller remains a bounded hand-authored policy. After a verified break, it makes a bounded attempt to approach a nearby item-drop entity and confirms collection from the `playerCollect` event or an inventory increase plus entity disappearance. The pickup scan now extends to 16 blocks for this post-break attempt, with a capped path timeout. The manual `collect` commands can repeat safe gather cycles toward an inventory target, but the symbolic selector still chooses the exact resource block. This is not yet a general long-distance resource expedition planner.
-
-## Timings
-
-- Initial block-action scan: six seconds after spawn; then every 20 seconds.
-- Curiosity perception: immediately after spawn; then every five seconds.
-- First crafting decision: 12 seconds after spawn; then every 30 seconds.
-- Inventory signature check: once per existing one-second observation cycle.
-- Curiosity experiment scheduler: first attempt after 10 seconds; then every 15 seconds.
-- Survival fallback: disabled by default; set `MINEBRAIN_SURVIVAL_FALLBACK=true` to opt into automatic eating at or below 8/20 hunger.
-
-## Tests
-
-Run the focused tests:
-
-    node --test .\tests\inventory_perception.test.js .\tests\curiosity.test.js .\tests\crafting_autonomy.test.js .\tests\goal_navigation.test.js
-
-Run the full suite:
-
-    npm test
-
-A passing unit suite is not a substitute for a live field test on the local Minecraft 1.21.11 server. Confirm that curiosity selects different exploration headings, inventory snapshots show occupied and empty slots correctly, and crafted outputs are actually present after crafting.
+These limitations should be addressed by expanding what the policy can observe and what actions it can request, not by adding another scripted controller that makes gameplay decisions.
