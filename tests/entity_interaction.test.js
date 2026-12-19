@@ -3,70 +3,58 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const {
-  activateSafeEntity,
-  findSafeInteractableEntities,
-  isSafeInteractableEntity
-} = require("../src/entity_interaction");
+const { activateEntity, isInteractableEntity } = require("../src/entity_interaction");
 
 function makeBot() {
-  const villager = {
-    id: 7,
-    name: "villager",
-    type: "mob",
-    position: { x: 2, y: 64, z: 0, distanceTo(other) {
+  const makePosition = (x, y, z) => ({
+    x, y, z,
+    distanceTo(other) {
       return Math.hypot(this.x - other.x, this.y - other.y, this.z - other.z);
-    } }
-  };
+    }
+  });
+  const villager = { id: 7, name: "villager", type: "mob", position: makePosition(2, 64, 0) };
   const player = {
-    id: 8,
-    name: "player",
-    username: "another-player",
-    type: "player",
-    position: { x: 1, y: 64, z: 0, distanceTo() { return 1; } }
+    id: 8, name: "player", username: "another-player", type: "player",
+    position: makePosition(1, 64, 0)
   };
-  const zombie = {
-    id: 9,
-    name: "zombie",
-    type: "mob",
-    position: { x: 1, y: 64, z: 0, distanceTo() { return 1; } }
-  };
-  const bot = {
-    entity: { position: { x: 0, y: 64, z: 0 } },
+  const zombie = { id: 9, name: "zombie", type: "mob", position: makePosition(1, 64, 0) };
+  return {
+    entity: { position: makePosition(0, 64, 0) },
     entities: { 7: villager, 8: player, 9: zombie },
     activated: null,
     canSeeEntity: () => true,
     async activateEntity(entity) { this.activated = entity.id; }
   };
-  return bot;
 }
 
-test("only allowlisted non-hostile non-player entities are interactable", () => {
+test("interaction eligibility does not use a peaceful-mob or hostile-mob list", () => {
   const bot = makeBot();
-  assert.equal(isSafeInteractableEntity(bot.entities[7]), true);
-  assert.equal(isSafeInteractableEntity(bot.entities[8]), false);
-  assert.equal(isSafeInteractableEntity(bot.entities[9]), false);
+  assert.equal(isInteractableEntity(bot.entities[7]), true);
+  assert.equal(isInteractableEntity(bot.entities[9]), true);
+  assert.equal(isInteractableEntity(bot.entities[8]), false);
 });
 
-test("lists safe entities in range and excludes players and hostile mobs", () => {
+test("executes the exact entity selected by the policy", async () => {
   const bot = makeBot();
-  const candidates = findSafeInteractableEntities(bot);
-  assert.deepEqual(candidates.map(entry => entry.entity_id), [7]);
-  assert.equal(candidates[0].interactable, true);
-});
-
-test("activates a visible allowlisted entity", async () => {
-  const bot = makeBot();
-  const result = await activateSafeEntity(bot, 7);
+  const result = await activateEntity(bot, 9);
   assert.equal(result.success, true);
-  assert.equal(bot.activated, 7);
+  assert.equal(result.entity_id, 9);
+  assert.equal(bot.activated, 9);
 });
 
-test("refuses player and hostile entity activation", async () => {
+test("refuses players, invisible targets, and targets outside reach", async () => {
   const bot = makeBot();
-  const player = await activateSafeEntity(bot, 8);
-  const zombie = await activateSafeEntity(bot, 9);
-  assert.equal(player.success, false);
-  assert.equal(zombie.success, false);
+  assert.equal((await activateEntity(bot, 8)).reason, "entity_not_interactable");
+  bot.canSeeEntity = entity => entity.id !== 7;
+  assert.equal((await activateEntity(bot, 7)).reason, "entity_not_visible");
+  bot.canSeeEntity = () => true;
+  bot.entities[9].position = { x: 8, y: 64, z: 0, distanceTo() { return 8; } };
+  assert.equal((await activateEntity(bot, 9)).reason, "entity_too_far");
   assert.equal(bot.activated, null);
+});
+
+test("reports activation API absence without selecting another entity", async () => {
+  const bot = makeBot();
+  delete bot.activateEntity;
+  assert.equal((await activateEntity(bot, 7)).reason, "entity_activation_unavailable");
 });
