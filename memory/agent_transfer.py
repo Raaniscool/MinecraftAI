@@ -269,7 +269,7 @@ def export_memory_bundle(
     return bundle
 
 
-def _validate_bundle(bundle: Any) -> tuple[str, str, list[dict[str, Any]]]:
+def _validate_bundle(bundle: Any) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:
     if not isinstance(bundle, dict):
         raise ValueError("transfer bundle must be an object.")
     if bundle.get("format_version") != TRANSFER_FORMAT_VERSION:
@@ -340,7 +340,57 @@ def _validate_bundle(bundle: Any) -> tuple[str, str, list[dict[str, Any]]]:
             "representative_memory_ids": examples,
             "evidence_basis": evidence_basis,
         })
-    return source_agent_id, expected_hash, clean_clusters
+
+    raw_semantic = bundle.get("semantic_associations", [])
+    if (
+        not isinstance(raw_semantic, list)
+        or len(raw_semantic) > MAX_SEMANTIC_ASSOCIATIONS_PER_BUNDLE
+    ):
+        raise ValueError("semantic_associations must be a list within the bundle limit.")
+    clean_semantic: list[dict[str, Any]] = []
+    seen_semantic: set[tuple[str, str]] = set()
+    for raw in raw_semantic:
+        if not isinstance(raw, dict):
+            raise ValueError("each semantic association must be an object.")
+        concept_a = _nonempty(raw.get("concept_a"), "concept_a", 128)
+        concept_b = _nonempty(raw.get("concept_b"), "concept_b", 128)
+        if concept_a >= concept_b:
+            raise ValueError("semantic concepts must be in canonical sorted order.")
+        pair = (concept_a, concept_b)
+        if pair in seen_semantic:
+            raise ValueError("duplicate semantic association in transfer bundle.")
+        seen_semantic.add(pair)
+        support = raw.get("support_count")
+        run_count = raw.get("distinct_run_count")
+        context_count = raw.get("distinct_context_count")
+        for name, value in (
+            ("support_count", support),
+            ("distinct_run_count", run_count),
+            ("distinct_context_count", context_count),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer.")
+        if run_count > support or context_count > support:
+            raise ValueError("semantic association support counts are inconsistent.")
+        label = raw.get("evidence_label")
+        if label not in ("co_occurrence_only", "repeated_observed_association"):
+            raise ValueError("unsupported semantic evidence label.")
+        qualifies = support >= 5 and run_count >= 3 and context_count >= 2
+        if label == "repeated_observed_association" and not qualifies:
+            raise ValueError("semantic association label overstates its evidence.")
+        if raw.get("causal_claim_allowed") is not False:
+            raise ValueError("causal claims are prohibited in transferred semantic associations.")
+        clean_semantic.append({
+            "concept_a": concept_a,
+            "concept_b": concept_b,
+            "support_count": support,
+            "distinct_run_count": run_count,
+            "distinct_context_count": context_count,
+            "evidence_label": (
+                "repeated_observed_association" if qualifies else "co_occurrence_only"
+            ),
+        })
+    return source_agent_id, expected_hash, clean_clusters, clean_semantic
 
 
 def import_memory_bundle(
