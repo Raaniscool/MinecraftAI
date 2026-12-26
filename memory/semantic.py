@@ -253,6 +253,130 @@ def initialize_semantic_memory_schema(connection: sqlite3.Connection) -> None:
         )
 
 
+def preview_semantic_associations(
+    connection: sqlite3.Connection,
+    agent_id: str,
+    *,
+    episode_limit: int = MAX_EPISODES_PER_PASS,
+    pair_limit: int = 64,
+) -> dict[str, Any]:
+    """Read-only preview of semantic pair support without creating tables."""
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise ValueError("agent_id must be a non-empty string.")
+    if (
+        isinstance(episode_limit, bool)
+        or not isinstance(episode_limit, int)
+        or not 1 <= episode_limit <= 10000
+    ):
+        raise ValueError("episode_limit must be an integer from 1 to 10000.")
+    if (
+        isinstance(pair_limit, bool)
+        or not isinstance(pair_limit, int)
+        or not 1 <= pair_limit <= 256
+    ):
+        raise ValueError("pair_limit must be an integer from 1 to 256.")
+
+    tables = {
+        row["name"] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    if not {"important_episodes", "records"}.issubset(tables):
+        raise RuntimeError("Database is missing important_episodes or records.")
+
+    record_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(records)")
+    }
+    compressed = "r.payload_zlib" if "payload_zlib" in record_columns else "NULL AS payload_zlib"
+    codec = "r.payload_codec" if "payload_codec" in record_columns else "NULL AS payload_codec"
+    rows = connection.execute(
+        f"""
+        SELECT episode.memory_id, episode.run_id, episode.sequence,
+               r.sent_at_ms, r.payload_json, {compressed}, {codec}
+        FROM important_episodes AS episode
+        JOIN records AS r
+          ON r.agent_id = episode.agent_id
+         AND r.run_id = episode.run_id
+         AND r.sequence = episode.sequence
+         AND r.message_type = 'observation'
+        WHERE episode.agent_id = ?
+        ORDER BY episode.memory_id
+        LIMIT ?
+        """,
+        (agent_id, episode_limit),
+    ).fetchall()
+
+    evidence: dict[tuple[str, str], dict[str, Any]] = {}
+    episodes_with_concepts = 0
+    total_pairs = 0
+    for row in rows:
+        payload = _decode_payload(row)
+        nodes = extract_concept_nodes(payload)
+        pairs = list(itertools.combinations(sorted(nodes), 2))[:MAX_PAIRS_PER_EPISODE]
+        if not pairs:
+            continue
+        episodes_with_concepts += 1
+        context_key = _context_key(payload)
+        for concept_a, concept_b in pairs:
+            total_pairs += 1
+            key = (concept_a, concept_b)
+            item = evidence.setdefault(
+                key,
+                {
+                    "concept_a": concept_a,
+                    "concept_b": concept_b,
+                    "support_count": 0,
+                    "runs": set(),
+                    "contexts": set(),
+                },
+            )
+            item["support_count"] += 1
+            item["runs"].add(str(row["run_id"]))
+            item["contexts"].add(context_key)
+
+    ranked = sorted(
+        evidence.values(),
+        key=lambda item: (
+            -item["support_count"],
+            -len(item["runs"]),
+            -len(item["contexts"]),
+            item["concept_a"],
+            item["concept_b"],
+        ),
+    )
+    preview = []
+    for item in ranked[:pair_limit]:
+        support = int(item["support_count"])
+        runs = len(item["runs"])
+        contexts = len(item["contexts"])
+        qualifies = (
+            support >= PROMOTION_MINIMUM_SUPPORT
+            and runs >= PROMOTION_MINIMUM_RUNS
+            and contexts >= PROMOTION_MINIMUM_CONTEXTS
+        )
+        preview.append({
+            "concept_a": item["concept_a"],
+            "concept_b": item["concept_b"],
+            "support_count": support,
+            "distinct_run_count": runs,
+            "distinct_context_count": contexts,
+            "evidence_label": (
+                "repeated_observed_association" if qualifies else "co_occurrence_only"
+            ),
+            "causal_claim_allowed": False,
+        })
+
+    return {
+        "episodes_scanned": len(rows),
+        "episodes_with_concepts": episodes_with_concepts,
+        "unique_pairs": len(evidence),
+        "episode_pair_observations": total_pairs,
+        "top_associations": preview,
+        "read_only": True,
+        "causal_claims_created": 0,
+    }
+
+
 def mine_semantic_associations(
     connection: sqlite3.Connection,
     agent_id: str,
