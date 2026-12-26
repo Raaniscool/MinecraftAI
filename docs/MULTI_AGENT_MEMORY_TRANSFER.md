@@ -14,7 +14,8 @@ A transfer bundle contains:
 - episode support count and mean observed outcomes,
 - visible entity support counts,
 - a short list of representative source memory IDs,
-- an evidence-basis label and explicit causal_claim_allowed=false.
+- semantic concept-pair associations with episode/run/context support,
+- evidence labels and explicit causal_claim_allowed=false.
 
 It does not contain raw observation payloads, world saves, authentication tokens,
 model checkpoints, or optimizer state.
@@ -54,8 +55,9 @@ actions.
   Minecraft versions/registries.
 - Context matching currently uses dimension, biome, and visible entity-type overlap.
 - There is no trust/reputation system for source agents yet.
-- The receiver must explicitly call retrieval and decide how to expose the imported
-  feature to learning. The brain server and PPO encoder are not changed by this module.
+- The receiver must explicitly call context-summary or semantic-association retrieval
+  and decide how to expose the imported feature to learning. The brain server and
+  PPO encoder are not changed by this module.
 
 ## Verification
 
