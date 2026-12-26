@@ -92,6 +92,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
 - `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — neural movement authority, explicit-destination pathfinding, and terrain sensing.
 - `docs/HIERARCHICAL_MEMORY.md` — working, episodic, semantic, and procedural memory, compact consolidation, and v5-to-v6 migration.
+- `docs/EPISODIC_CONSOLIDATION.md` — read-only episode ranking, context-diverse consolidation, compact cluster recall, safety guarantees, and limitations.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — resource perception, neural-selected block actions, explicit manual commands, limits, and tests.
 - `docs/CURIOSITY_AND_CRAFTING.md` — curiosity, crafting, entity interaction, policy authority, and current limitations.
