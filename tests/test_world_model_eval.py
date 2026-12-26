@@ -1,0 +1,177 @@
+"""Tests for read-only chronological evaluation of the outcome model."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+from memory.store import open_database, record_message
+from memory.world_model_eval import (
+    evaluate_transition_model,
+    _load_transition_samples,
+)
+
+
+BASE_TIME = 1_798_000_000_000
+
+
+class WorldModelEvaluationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.connection = open_database(Path(self.temp_dir.name) / "evaluation.sqlite3")
+        self.agent_id = "evaluation-agent"
+
+    def tearDown(self):
+        self.connection.close()
+        self.temp_dir.cleanup()
+
+    def add_transition(self, index: int, *, override: bool = False) -> None:
+        run_id = f"run-{index:03d}"
+        previous = {
+            "health": 20.0,
+            "hunger": 18.0,
+            "dimension": "overworld",
+            "biome": "plains",
+            "nearby_entities": [{"entity_type_id": 731}],
+            "position": {"x": float(index), "y": 64.0, "z": 0.0},
+        }
+        current = {
+            **previous,
+            "health": 19.0 + (index % 2) * 0.1,
+            "hunger": 17.0,
+            "position": {"x": float(index) + 1.0, "y": 64.0, "z": 0.0},
+        }
+        for sequence, payload in ((1, previous), (2, current)):
+            record_message(
+                self.connection,
+                {
+                    "protocol_version": 1,
+                    "message_type": "observation",
+                    "agent_id": self.agent_id,
+                    "run_id": run_id,
+                    "sequence": sequence,
+                    "sent_at_ms": BASE_TIME + index * 10000 + sequence,
+                    "payload": payload,
+                },
+            )
+        if override:
+            record_message(
+                self.connection,
+                {
+                    "protocol_version": 1,
+                    "message_type": "event",
+                    "agent_id": self.agent_id,
+                    "run_id": run_id,
+                    "sequence": 3,
+                    "sent_at_ms": BASE_TIME + index * 10000 + 3,
+                    "payload": {
+                        "event_type": "control_override",
+                        "observation_sequence": 1,
+                    },
+                },
+            )
+        self.connection.execute(
+            """
+            INSERT INTO transitions(
+                agent_id, run_id, observation_sequence, next_observation_sequence,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            ) VALUES (?, ?, 1, 2, 0, 'move_forward', '{}', -0.5, 0.1, ?, ?, 0, ?)
+            """,
+            (
+                self.agent_id,
+                run_id,
+                0.25 + (index % 3) * 0.05,
+                json.dumps({"health_loss": -1.0, "hunger_loss": -1.0}),
+                "2026-12-25T00:00:00.000+00:00",
+            ),
+        )
+        self.connection.commit()
+
+    def test_chronological_split_and_predictions_are_reported(self):
+        for index in range(22):
+            self.add_transition(index)
+        report = evaluate_transition_model(self.connection, self.agent_id)
+        self.assertEqual(report["usable_transitions"], 22)
+        self.assertEqual(report["training_transitions"], 15)
+        self.assertEqual(report["evaluation_transitions"], 7)
+        self.assertGreater(report["contextual_predictions"], 0)
+        self.assertEqual(report["global_baseline_predictions"], 0)
+        self.assertIn("chronological_70_percent", report["evaluation_method"])
+
+    def test_logged_overridden_actions_are_excluded(self):
+        for index in range(20):
+            self.add_transition(index, override=(index in (2, 7, 12)))
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 17)
+        self.assertEqual(excluded, 3)
+        self.assertEqual(invalid, 0)
+
+    def test_evaluation_does_not_mutate_database(self):
+        for index in range(15):
+            self.add_transition(index)
+        before_records = self.connection.execute(
+            "SELECT COUNT(*) FROM records"
+        ).fetchone()[0]
+        before_transitions = self.connection.execute(
+            "SELECT COUNT(*) FROM transitions"
+        ).fetchone()[0]
+        before_tables = {
+            row["name"] for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        evaluate_transition_model(self.connection, self.agent_id)
+        after_records = self.connection.execute(
+            "SELECT COUNT(*) FROM records"
+        ).fetchone()[0]
+        after_transitions = self.connection.execute(
+            "SELECT COUNT(*) FROM transitions"
+        ).fetchone()[0]
+        after_tables = {
+            row["name"] for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        self.assertEqual(before_records, after_records)
+        self.assertEqual(before_transitions, after_transitions)
+        self.assertEqual(before_tables, after_tables)
+
+    def test_evaluator_reads_compressed_record_payloads(self):
+        for index in range(14):
+            self.add_transition(index)
+        self.connection.execute("ALTER TABLE records ADD COLUMN payload_zlib BLOB")
+        self.connection.execute("ALTER TABLE records ADD COLUMN payload_codec TEXT")
+        rows = self.connection.execute(
+            "SELECT record_id, payload_json FROM records"
+        ).fetchall()
+        for row in rows:
+            compressed = zlib.compress(row["payload_json"].encode("utf-8"), level=6)
+            self.connection.execute(
+                """
+                UPDATE records
+                SET payload_json = '{}', payload_zlib = ?, payload_codec = 'zlib-json-v1'
+                WHERE record_id = ?
+                """,
+                (compressed, row["record_id"]),
+            )
+        self.connection.commit()
+        report = evaluate_transition_model(self.connection, self.agent_id)
+        self.assertEqual(report["usable_transitions"], 14)
+        self.assertEqual(report["invalid_or_unpaired_transitions"], 0)
+
+    def test_invalid_fraction_and_agent_id_are_rejected(self):
+        with self.assertRaises(ValueError):
+            evaluate_transition_model(self.connection, "", train_fraction=0.7)
+        with self.assertRaises(ValueError):
+            evaluate_transition_model(self.connection, self.agent_id, train_fraction=1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
