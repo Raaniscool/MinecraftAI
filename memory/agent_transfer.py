@@ -283,13 +283,29 @@ def import_memory_bundle(
         for cluster in clusters:
             cursor = connection.execute(
                 """
-                INSERT OR IGNORE INTO transferred_memory_clusters(
+                INSERT INTO transferred_memory_clusters(
                     target_agent_id, source_agent_id, source_cluster_key,
                     transfer_hash, episode_count, mean_score, mean_reward,
                     mean_health_loss, mean_hunger_loss, death_fraction,
                     context_json, entity_support_json, representative_memory_ids_json,
                     evidence_basis, causal_claim_allowed, imported_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(target_agent_id, source_agent_id, source_cluster_key)
+                DO UPDATE SET
+                    transfer_hash = excluded.transfer_hash,
+                    episode_count = excluded.episode_count,
+                    mean_score = excluded.mean_score,
+                    mean_reward = excluded.mean_reward,
+                    mean_health_loss = excluded.mean_health_loss,
+                    mean_hunger_loss = excluded.mean_hunger_loss,
+                    death_fraction = excluded.death_fraction,
+                    context_json = excluded.context_json,
+                    entity_support_json = excluded.entity_support_json,
+                    representative_memory_ids_json = excluded.representative_memory_ids_json,
+                    evidence_basis = excluded.evidence_basis,
+                    imported_at = excluded.imported_at
+                WHERE excluded.transfer_hash != transferred_memory_clusters.transfer_hash
+                  AND excluded.episode_count >= transferred_memory_clusters.episode_count
                 """,
                 (
                     target_agent_id, source_agent_id, cluster["cluster_key"],
