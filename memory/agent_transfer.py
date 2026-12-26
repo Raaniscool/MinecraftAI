@@ -17,6 +17,7 @@ from typing import Any
 
 TRANSFER_FORMAT_VERSION = 1
 MAX_CLUSTERS_PER_BUNDLE = 256
+MAX_SEMANTIC_ASSOCIATIONS_PER_BUNDLE = 512
 MAX_BUNDLE_BYTES = 1024 * 1024
 
 
@@ -101,6 +102,27 @@ def initialize_transfer_schema(connection: sqlite3.Connection) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_transferred_memory_target
                 ON transferred_memory_clusters(target_agent_id, source_agent_id, episode_count DESC);
+
+            CREATE TABLE IF NOT EXISTS transferred_semantic_associations (
+                target_agent_id TEXT NOT NULL,
+                source_agent_id TEXT NOT NULL,
+                concept_a TEXT NOT NULL,
+                concept_b TEXT NOT NULL,
+                transfer_hash TEXT NOT NULL,
+                support_count INTEGER NOT NULL CHECK (support_count > 0),
+                distinct_run_count INTEGER NOT NULL CHECK (distinct_run_count > 0),
+                distinct_context_count INTEGER NOT NULL CHECK (distinct_context_count > 0),
+                evidence_label TEXT NOT NULL,
+                causal_claim_allowed INTEGER NOT NULL DEFAULT 0
+                    CHECK (causal_claim_allowed = 0),
+                imported_at TEXT NOT NULL,
+                PRIMARY KEY (target_agent_id, source_agent_id, concept_a, concept_b),
+                CHECK (concept_a < concept_b),
+                FOREIGN KEY (target_agent_id) REFERENCES agents(agent_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_transferred_semantic_target
+                ON transferred_semantic_associations(target_agent_id, source_agent_id, support_count DESC);
             """
         )
 
