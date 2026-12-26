@@ -30,7 +30,10 @@ model checkpoints, or optimizer state.
 
 Imports require an existing target agent identity. Self-transfer is rejected.
 Bundles are capped at 256 clusters and 1 MiB. A SHA-256 integrity digest is checked
-before any imported row is written.
+before any imported row is written. This digest detects changes to the bundle, but
+it is **not an author signature** and does not prove that the claimed source agent
+created it. Source identity is self-asserted in the bundle. Only import bundles
+received through a trusted channel or otherwise authenticated out of band.
 
 ## Provenance and separation
 
