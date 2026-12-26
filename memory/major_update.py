@@ -136,10 +136,11 @@ def run_major_update(
     if not isinstance(apply, bool) or not isinstance(evaluate_world_model, bool):
         raise ValueError("apply and evaluate_world_model must be booleans.")
 
-    uri = database.resolve().as_uri()
-    if not apply:
-        uri += "?mode=ro"
-    connection = sqlite3.connect(uri, uri=not apply, timeout=10.0)
+    if apply:
+        connection = sqlite3.connect(str(database.resolve()), timeout=10.0)
+    else:
+        uri = database.resolve().as_uri() + "?mode=ro"
+        connection = sqlite3.connect(uri, uri=True, timeout=10.0)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
