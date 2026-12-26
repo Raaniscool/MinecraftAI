@@ -12,8 +12,10 @@ from memory.agent_transfer import (
     import_memory_bundle,
     initialize_transfer_schema,
     retrieve_transferred_memories,
+    retrieve_transferred_semantic_associations,
 )
 from memory.consolidation import initialize_consolidation_schema
+from memory.semantic import initialize_semantic_memory_schema
 from memory.store import open_database, record_message
 
 
@@ -24,6 +26,23 @@ class AgentTransferTests(unittest.TestCase):
         self.create_agent("agent-source")
         self.create_agent("agent-target")
         initialize_consolidation_schema(self.connection)
+        initialize_semantic_memory_schema(self.connection)
+        self.connection.execute(
+            """
+            INSERT INTO semantic_associations(
+                agent_id, concept_a, concept_b, support_count, distinct_run_count,
+                distinct_context_count, first_seen_ms, last_seen_ms, evidence_label,
+                causal_claim_allowed, updated_at
+            ) VALUES (?, ?, ?, 6, 4, 2, 100, 500,
+                      'repeated_observed_association', 0, ?)
+            """,
+            (
+                "agent-source",
+                "entity:zombie",
+                "item:iron_ingot",
+                "2026-12-25T00:00:00.000+00:00",
+            ),
+        )
         self.connection.execute(
             """
             INSERT INTO consolidated_memory_clusters(
@@ -82,17 +101,36 @@ class AgentTransferTests(unittest.TestCase):
         self.assertAlmostEqual(cluster["mean_reward"], -1.0)
         self.assertAlmostEqual(cluster["mean_health_loss"], 1.5)
         self.assertFalse(cluster["causal_claim_allowed"])
+        self.assertEqual(len(bundle["semantic_associations"]), 1)
+        association = bundle["semantic_associations"][0]
+        self.assertEqual(association["support_count"], 6)
+        self.assertEqual(association["distinct_run_count"], 4)
+        self.assertEqual(association["evidence_label"], "repeated_observed_association")
+        self.assertFalse(association["causal_claim_allowed"])
         self.assertNotIn("raw_observations", bundle)
 
     def test_import_keeps_shared_memory_separate_from_local_memory(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
         result = import_memory_bundle(self.connection, "agent-target", bundle)
         self.assertEqual(result["clusters_imported"], 1)
+        self.assertEqual(result["semantic_associations_imported"], 1)
         self.assertEqual(
             self.connection.execute(
                 "SELECT COUNT(*) FROM consolidated_memory_clusters WHERE agent_id = 'agent-target'"
             ).fetchone()[0],
             0,
+        )
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT COUNT(*) FROM semantic_associations WHERE agent_id = 'agent-target'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT COUNT(*) FROM transferred_semantic_associations WHERE target_agent_id = 'agent-target'"
+            ).fetchone()[0],
+            1,
         )
         self.assertEqual(
             self.connection.execute(
@@ -108,6 +146,8 @@ class AgentTransferTests(unittest.TestCase):
         self.assertEqual(first["clusters_imported"], 1)
         self.assertEqual(second["clusters_imported"], 0)
         self.assertEqual(second["clusters_skipped"], 1)
+        self.assertEqual(second["semantic_associations_imported"], 0)
+        self.assertEqual(second["semantic_associations_skipped"], 1)
 
     def test_retrieval_preserves_source_identity(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
@@ -123,6 +163,36 @@ class AgentTransferTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["source_agent_id"], "agent-source")
         self.assertEqual(results[0]["memory_origin"], "transferred_observational_summary")
+        self.assertFalse(results[0]["causal_claim_allowed"])
+
+    def test_transferred_semantic_retrieval_keeps_source_provenance(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        import_memory_bundle(self.connection, "agent-target", bundle)
+        results = retrieve_transferred_semantic_associations(
+            self.connection,
+            "agent-target",
+            {
+                "nearby_entities": [
+                    {"name": "zombie", "type": "mob", "distance": 2.0}
+                ],
+                "inventory": {
+                    "slots": [
+                        {"slot": 9, "item": {"name": "iron_ingot", "count": 2}}
+                    ]
+                },
+            },
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["source_agent_id"], "agent-source")
+        self.assertEqual(results[0]["related_concepts"], [])
+        self.assertEqual(
+            set(results[0]["matched_concepts"]),
+            {"entity:zombie", "item:iron_ingot"},
+        )
+        self.assertEqual(
+            results[0]["memory_origin"],
+            "transferred_semantic_association",
+        )
         self.assertFalse(results[0]["causal_claim_allowed"])
 
     def test_unrelated_context_is_not_recalled(self):
@@ -159,6 +229,18 @@ class AgentTransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "causal claims are prohibited"):
             import_memory_bundle(self.connection, "agent-target", bundle)
 
+    def test_transferred_semantic_causal_claim_is_rejected(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        bundle["semantic_associations"][0]["causal_claim_allowed"] = True
+        unsigned = {key: value for key, value in bundle.items() if key != "bundle_sha256"}
+        bundle["bundle_sha256"] = hashlib.sha256(
+            json.dumps(
+                unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
+        with self.assertRaisesRegex(ValueError, "causal claims are prohibited"):
+            import_memory_bundle(self.connection, "agent-target", bundle)
+
     def test_newer_source_summary_refreshes_existing_import(self):
         first_bundle = export_memory_bundle(self.connection, "agent-source")
         import_memory_bundle(self.connection, "agent-target", first_bundle)
@@ -170,6 +252,16 @@ class AgentTransferTests(unittest.TestCase):
                 death_count = 1
             WHERE agent_id = 'agent-source'
               AND cluster_key = 'cluster-plains-zombie'
+            """
+        )
+        self.connection.execute(
+            """
+            UPDATE semantic_associations
+            SET support_count = 7, distinct_run_count = 5,
+                distinct_context_count = 3
+            WHERE agent_id = 'agent-source'
+              AND concept_a = 'entity:zombie'
+              AND concept_b = 'item:iron_ingot'
             """
         )
         self.connection.commit()
@@ -186,6 +278,16 @@ class AgentTransferTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(row["episode_count"], 4)
         self.assertAlmostEqual(row["mean_reward"], -0.5)
+        semantic_row = self.connection.execute(
+            """
+            SELECT support_count, distinct_run_count, distinct_context_count
+            FROM transferred_semantic_associations
+            WHERE target_agent_id = 'agent-target' AND source_agent_id = 'agent-source'
+            """
+        ).fetchone()
+        self.assertEqual(semantic_row["support_count"], 7)
+        self.assertEqual(semantic_row["distinct_run_count"], 5)
+        self.assertEqual(semantic_row["distinct_context_count"], 3)
         repeated = import_memory_bundle(self.connection, "agent-target", updated_bundle)
         self.assertEqual(repeated["clusters_imported"], 0)
         self.assertEqual(repeated["clusters_skipped"], 1)
