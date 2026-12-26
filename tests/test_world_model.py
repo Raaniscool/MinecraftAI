@@ -68,7 +68,7 @@ class TransitionOutcomeModelTests(unittest.TestCase):
         before = observation()
         after = observation(health=19.0, hunger=18.0, x=1.0)
         self.assertTrue(
-            model.observe_transition(before, "move_forward", after, reward=0.5)
+            model.observe_transition(before, "move_forward", after, reward=0.5, policy_action_executed=True)
         )
         self.assertIsNone(model.predict(before, "move_forward"))
 
@@ -79,11 +79,13 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             before, "move_forward",
             observation(health=19.0, hunger=18.0, x=1.0),
             reward=1.0,
+            policy_action_executed=True,
         )
         model.observe_transition(
             before, "move_forward",
             observation(health=18.0, hunger=17.0, x=2.0),
             reward=3.0,
+            policy_action_executed=True,
         )
         prediction = model.predict(before, "move_forward")
         self.assertIsNotNone(prediction)
@@ -107,6 +109,7 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             model.observe_transition(
                 plains, "move_forward",
                 observation(health=19.0), reward=value,
+                policy_action_executed=True,
             )
         action_prediction = model.predict(forest, "move_forward")
         self.assertEqual(action_prediction["source_level"], "action")
@@ -114,9 +117,21 @@ class TransitionOutcomeModelTests(unittest.TestCase):
         model.observe_transition(
             forest, "attack_entity",
             observation(biome="forest", health=18.0), reward=-2.0,
+            policy_action_executed=True,
         )
         global_prediction = model.predict(observation(biome="desert"), "unknown_action")
         self.assertEqual(global_prediction["source_level"], "global")
+
+    def test_action_is_not_assumed_executed_by_default(self):
+        model = TransitionOutcomeModel(minimum_global_samples=1)
+        accepted = model.observe_transition(
+            observation(),
+            "move_forward",
+            observation(x=1.0),
+            reward=1.0,
+        )
+        self.assertFalse(accepted)
+        self.assertEqual(model._global.count, 0)
 
     def test_unexecuted_or_overridden_policy_action_is_excluded(self):
         model = TransitionOutcomeModel(minimum_global_samples=1)
@@ -139,6 +154,7 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             before,
             reward=0.0,
             death_observed=False,
+            policy_action_executed=True,
         )
         prediction = model.predict(before, "wait")
         self.assertAlmostEqual(prediction["death_probability"], 0.25)
@@ -147,14 +163,14 @@ class TransitionOutcomeModelTests(unittest.TestCase):
         model = TransitionOutcomeModel(maximum_contexts=2)
         for index, biome in enumerate(("plains", "forest", "desert")):
             before = observation(biome=biome)
-            model.observe_transition(before, "wait", before, reward=float(index))
+            model.observe_transition(before, "wait", before, reward=float(index), policy_action_executed=True)
         self.assertEqual(len(model._by_context), 2)
 
     def test_state_dict_round_trip_preserves_predictions(self):
         model = TransitionOutcomeModel(minimum_context_samples=2)
         before = observation()
-        model.observe_transition(before, "wait", observation(health=19.0), reward=-1.0)
-        model.observe_transition(before, "wait", observation(health=18.0), reward=1.0)
+        model.observe_transition(before, "wait", observation(health=19.0), reward=-1.0, policy_action_executed=True)
+        model.observe_transition(before, "wait", observation(health=18.0), reward=1.0, policy_action_executed=True)
         restored = TransitionOutcomeModel.from_state_dict(model.state_dict())
         self.assertEqual(
             restored.predict(before, "wait"),
