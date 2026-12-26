@@ -54,9 +54,11 @@ class ConsolidationTests(unittest.TestCase):
         previous = {
             "health": 20,
             "hunger": 18,
-            "dimension": "overworld",
-            "biome": biome,
-            "block_below": "minecraft:grass_block",
+            "environment": {
+                "dimension": "overworld",
+                "biome": biome,
+                "block_below": "minecraft:grass_block",
+            },
             "position": {"x": x, "y": 64, "z": 3},
             "nearby_entities": [
                 {"entity_type_id": entity_type_id, "distance": 4.0}
@@ -277,8 +279,7 @@ class ConsolidationTests(unittest.TestCase):
             self.connection,
             self.agent_id,
             {
-                "dimension": "overworld",
-                "biome": "plains",
+                "environment": {"dimension": "overworld", "biome": "plains"},
                 "nearby_entities": [{"entity_type_id": 731}],
             },
         )
@@ -296,8 +297,7 @@ class ConsolidationTests(unittest.TestCase):
             self.connection,
             self.agent_id,
             {
-                "dimension": "the_end",
-                "biome": "end_barrens",
+                "environment": {"dimension": "the_end", "biome": "end_barrens"},
                 "nearby_entities": [{"entity_type_id": 9999}],
             },
         )
