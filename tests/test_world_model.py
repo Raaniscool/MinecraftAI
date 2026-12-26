@@ -43,6 +43,22 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             context_key_for_observation(observation(biome="forest")),
         )
 
+    def test_nested_environment_schema_matches_flat_legacy_context(self):
+        flat = observation(biome="forest")
+        nested = {
+            "health": flat["health"],
+            "hunger": flat["hunger"],
+            "nearby_entities": flat["nearby_entities"],
+            "environment": {
+                "dimension": "overworld",
+                "biome": "forest",
+            },
+        }
+        self.assertEqual(
+            context_key_for_observation(flat),
+            context_key_for_observation(nested),
+        )
+
     def test_prediction_requires_minimum_support(self):
         model = TransitionOutcomeModel(
             minimum_context_samples=2,
