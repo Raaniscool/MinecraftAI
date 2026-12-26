@@ -27,9 +27,10 @@ and biome are read from the body's nested environment object, with flat-field
 compatibility. The model never uses the post-transition state to construct the
 context used for that same sample.
 
-Only transitions whose policy action actually executed are accepted. A generic
-terminal flag is not interpreted as death; callers must explicitly identify an
-observed death event. This prevents a normal run termination from being mislabeled.
+The model rejects samples by default unless the caller explicitly confirms that
+the policy action executed. A generic terminal flag is not interpreted as death;
+callers must explicitly identify an observed death event. This prevents a normal
+run termination from being mislabeled.
 
 This is an empirical conditional forecaster, not a causal simulator. In-game data
 is observational and may contain confounding variables. It cannot tell us what
