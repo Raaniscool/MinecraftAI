@@ -140,6 +140,33 @@ class SemanticMemoryTests(unittest.TestCase):
         self.assertIn("item:iron_ingot", nodes)
         self.assertNotIn("entity:player", nodes)
 
+    def test_extractor_uses_interaction_crafting_and_curiosity_concepts(self):
+        nodes = extract_concept_nodes({
+            "environment": {"dimension": "overworld"},
+            "interaction": {
+                "candidates": [{"block_name": "chest"}],
+            },
+            "block_autonomy": {
+                "candidates": [{"block_name": "oak_log"}],
+            },
+            "crafting": {
+                "candidates": [{"output": "oak_planks"}],
+            },
+            "curiosity": {
+                "visible_block_types": ["stone"],
+                "new_block_types": ["deepslate"],
+                "new_entity_types": ["skeleton"],
+                "new_item_types": ["diamond"],
+            },
+        })
+        self.assertIn("block:chest", nodes)
+        self.assertIn("block:oak_log", nodes)
+        self.assertIn("item:oak_planks", nodes)
+        self.assertIn("block:stone", nodes)
+        self.assertIn("block:deepslate", nodes)
+        self.assertIn("entity:skeleton", nodes)
+        self.assertIn("item:diamond", nodes)
+
     def test_repeated_association_requires_support_across_runs_and_contexts(self):
         for index in range(5):
             self.add_episode(index, biome="plains" if index < 3 else "forest")
