@@ -21,9 +21,11 @@ Prediction uses the most specific bucket with sufficient support, then backs off
 action-level and global estimates. Every prediction reports sample support,
 uncertainty, the source level, and causal_claim_allowed=false.
 
-The context is built only from the previous observation: dimension, biome, coarse
-health/hunger bands, and up to eight visible entity registry IDs. The model never
-uses the post-transition state to construct the context used for that same sample.
+The context is built only from the previous observation: dimension and biome,
+coarse health/hunger bands, and up to eight visible entity registry IDs. Dimension
+and biome are read from the body's nested environment object, with flat-field
+compatibility. The model never uses the post-transition state to construct the
+context used for that same sample.
 
 Only transitions whose policy action actually executed are accepted. A generic
 terminal flag is not interpreted as death; callers must explicitly identify an
