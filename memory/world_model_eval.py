@@ -335,10 +335,12 @@ def evaluate_transition_model(
         contextual.observe_transition(
             sample["previous"], sample["action_name"], sample["current"],
             reward=sample["reward"], death_observed=sample["death_observed"],
+            policy_action_executed=True,
         )
         global_baseline.observe_transition(
             sample["previous"], sample["action_name"], sample["current"],
             reward=sample["reward"], death_observed=sample["death_observed"],
+            policy_action_executed=True,
         )
 
     contextual_errors = _Errors()
@@ -365,10 +367,12 @@ def evaluate_transition_model(
         contextual.observe_transition(
             sample["previous"], sample["action_name"], sample["current"],
             reward=sample["reward"], death_observed=sample["death_observed"],
+            policy_action_executed=True,
         )
         global_baseline.observe_transition(
             sample["previous"], sample["action_name"], sample["current"],
             reward=sample["reward"], death_observed=sample["death_observed"],
+            policy_action_executed=True,
         )
 
     return {
