@@ -66,6 +66,8 @@ def extract_concept_nodes(observation: dict[str, Any]) -> tuple[str, ...]:
                 item for item in nearby
                 if isinstance(item, dict)
                 and item.get("type") != "player"
+                and item.get("type") != "item"
+                and item.get("name") != "item"
                 and not item.get("username")
             ),
             key=lambda item: (
