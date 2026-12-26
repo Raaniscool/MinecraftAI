@@ -215,7 +215,7 @@ class TransitionOutcomeModel:
         *,
         reward: float,
         death_observed: bool = False,
-        policy_action_executed: bool = True,
+        policy_action_executed: bool = False,
     ) -> bool:
         """Update statistics from a completed, observed transition.
 
