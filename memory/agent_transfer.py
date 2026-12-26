@@ -366,10 +366,15 @@ def retrieve_transferred_memories(
         prior_entities = set(context.get("entity_type_ids", []))
         union = current_entities | prior_entities
         overlap = len(current_entities & prior_entities) / len(union) if union else 0.0
+        environment = observation.get("environment")
+        if not isinstance(environment, dict):
+            environment = {}
+        dimension = observation.get("dimension") or environment.get("dimension")
+        biome = observation.get("biome") or environment.get("biome")
         similarity = 0.70 * overlap
-        if observation.get("dimension") and observation.get("dimension") == context.get("dimension"):
+        if dimension and dimension == context.get("dimension"):
             similarity += 0.20
-        if observation.get("biome") and observation.get("biome") == context.get("biome"):
+        if biome and biome == context.get("biome"):
             similarity += 0.10
         if similarity <= 0.0:
             continue
