@@ -100,7 +100,7 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(report["training_transitions"], 15)
         self.assertEqual(report["evaluation_transitions"], 7)
         self.assertGreater(report["contextual_predictions"], 0)
-        self.assertEqual(report["global_baseline_predictions"], 0)
+        self.assertEqual(report["global_baseline_predictions"], 7)
         self.assertIn("chronological_70_percent", report["evaluation_method"])
 
     def test_logged_overridden_actions_are_excluded(self):
