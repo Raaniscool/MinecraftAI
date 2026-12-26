@@ -1,0 +1,154 @@
+"""Tests for the empirical one-step outcome model."""
+from __future__ import annotations
+
+import unittest
+
+from brain.world_model import (
+    TransitionOutcomeModel,
+    context_key_for_observation,
+)
+
+
+def observation(
+    *,
+    biome: str = "plains",
+    health: float = 20.0,
+    hunger: float = 20.0,
+    entities: tuple[int, ...] = (731,),
+    x: float = 0.0,
+    z: float = 0.0,
+) -> dict:
+    return {
+        "dimension": "overworld",
+        "biome": biome,
+        "health": health,
+        "hunger": hunger,
+        "position": {"x": x, "y": 64, "z": z},
+        "nearby_entities": [
+            {"entity_type_id": entity_id} for entity_id in entities
+        ],
+    }
+
+
+class TransitionOutcomeModelTests(unittest.TestCase):
+    def test_context_key_is_stable_and_uses_coarse_observable_features(self):
+        first = observation(x=1.0, z=2.0)
+        second = observation(x=4.0, z=5.0)
+        self.assertEqual(
+            context_key_for_observation(first),
+            context_key_for_observation(second),
+        )
+        self.assertNotEqual(
+            context_key_for_observation(first),
+            context_key_for_observation(observation(biome="forest")),
+        )
+
+    def test_prediction_requires_minimum_support(self):
+        model = TransitionOutcomeModel(
+            minimum_context_samples=2,
+            minimum_action_samples=4,
+            minimum_global_samples=6,
+        )
+        before = observation()
+        after = observation(health=19.0, hunger=18.0, x=1.0)
+        self.assertTrue(
+            model.observe_transition(before, "move_forward", after, reward=0.5)
+        )
+        self.assertIsNone(model.predict(before, "move_forward"))
+
+    def test_context_prediction_reports_means_variance_and_support(self):
+        model = TransitionOutcomeModel(minimum_context_samples=2)
+        before = observation()
+        model.observe_transition(
+            before, "move_forward",
+            observation(health=19.0, hunger=18.0, x=1.0),
+            reward=1.0,
+        )
+        model.observe_transition(
+            before, "move_forward",
+            observation(health=18.0, hunger=17.0, x=2.0),
+            reward=3.0,
+        )
+        prediction = model.predict(before, "move_forward")
+        self.assertIsNotNone(prediction)
+        self.assertEqual(prediction["source_level"], "action_context")
+        self.assertEqual(prediction["support"], 2)
+        self.assertAlmostEqual(prediction["expected_reward"], 2.0)
+        self.assertAlmostEqual(prediction["expected_health_delta"], -1.5)
+        self.assertAlmostEqual(prediction["expected_hunger_delta"], -1.5)
+        self.assertAlmostEqual(prediction["expected_movement_distance"], 1.5)
+        self.assertFalse(prediction["causal_claim_allowed"])
+
+    def test_backs_off_to_action_and_then_global_statistics(self):
+        model = TransitionOutcomeModel(
+            minimum_context_samples=3,
+            minimum_action_samples=2,
+            minimum_global_samples=3,
+        )
+        plains = observation()
+        forest = observation(biome="forest")
+        for value in (1.0, 3.0):
+            model.observe_transition(
+                plains, "move_forward",
+                observation(health=19.0), reward=value,
+            )
+        action_prediction = model.predict(forest, "move_forward")
+        self.assertEqual(action_prediction["source_level"], "action")
+
+        model.observe_transition(
+            forest, "attack_entity",
+            observation(biome="forest", health=18.0), reward=-2.0,
+        )
+        global_prediction = model.predict(observation(biome="desert"), "unknown_action")
+        self.assertEqual(global_prediction["source_level"], "global")
+
+    def test_unexecuted_or_overridden_policy_action_is_excluded(self):
+        model = TransitionOutcomeModel(minimum_global_samples=1)
+        accepted = model.observe_transition(
+            observation(),
+            "move_forward",
+            observation(x=2.0),
+            reward=1.0,
+            policy_action_executed=False,
+        )
+        self.assertFalse(accepted)
+        self.assertIsNone(model.predict(observation(), "move_forward"))
+
+    def test_terminal_flag_is_not_mistaken_for_death(self):
+        model = TransitionOutcomeModel(minimum_context_samples=1)
+        before = observation()
+        model.observe_transition(
+            before,
+            "wait",
+            before,
+            reward=0.0,
+            death_observed=False,
+        )
+        prediction = model.predict(before, "wait")
+        self.assertAlmostEqual(prediction["death_probability"], 0.25)
+
+    def test_context_memory_is_bounded(self):
+        model = TransitionOutcomeModel(maximum_contexts=2)
+        for index, biome in enumerate(("plains", "forest", "desert")):
+            before = observation(biome=biome)
+            model.observe_transition(before, "wait", before, reward=float(index))
+        self.assertEqual(len(model._by_context), 2)
+
+    def test_state_dict_round_trip_preserves_predictions(self):
+        model = TransitionOutcomeModel(minimum_context_samples=2)
+        before = observation()
+        model.observe_transition(before, "wait", observation(health=19.0), reward=-1.0)
+        model.observe_transition(before, "wait", observation(health=18.0), reward=1.0)
+        restored = TransitionOutcomeModel.from_state_dict(model.state_dict())
+        self.assertEqual(
+            restored.predict(before, "wait"),
+            model.predict(before, "wait"),
+        )
+
+    def test_invalid_state_version_is_rejected(self):
+        with self.assertRaises(ValueError):
+            TransitionOutcomeModel.from_state_dict({"version": 999})
+
+
+if __name__ == "__main__":
+    unittest.main()
