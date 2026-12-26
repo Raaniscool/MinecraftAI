@@ -98,6 +98,8 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/COGNITIVE_STATE_PERSISTENCE.md` — versioned per-agent SQLite snapshots for predictor and motivation state, with optimistic revision checks.
 - `docs/SEMANTIC_ASSOCIATION_MEMORY.md` — evidence-qualified co-occurrence links between entity, item, block, biome, and dimension concepts.
 - `docs/MULTI_AGENT_MEMORY_TRANSFER.md` — provenance-preserving export/import of context summaries and semantic concept associations in separate tables.
+- `docs/MAJOR_UPDATE_WORKFLOW.md` — read-only preview and explicit opt-in episodic/semantic consolidation command.
+- `docs/MAJOR_UPDATE_STATUS.md` — verified local features versus standalone research-branch additions and remaining integration work.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — resource perception, neural-selected block actions, explicit manual commands, limits, and tests.
 - `docs/CURIOSITY_AND_CRAFTING.md` — curiosity, crafting, entity interaction, policy authority, and current limitations.
