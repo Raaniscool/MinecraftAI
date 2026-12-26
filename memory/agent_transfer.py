@@ -400,7 +400,7 @@ def import_memory_bundle(
 ) -> dict[str, int]:
     """Import a validated bundle into a provenance-separated table."""
     target_agent_id = _nonempty(target_agent_id, "target_agent_id")
-    source_agent_id, transfer_hash, clusters = _validate_bundle(bundle)
+    source_agent_id, transfer_hash, clusters, semantic_associations = _validate_bundle(bundle)
     if target_agent_id == source_agent_id:
         raise ValueError("an agent cannot import its own memory bundle.")
     initialize_transfer_schema(connection)
@@ -449,7 +449,50 @@ def import_memory_bundle(
                 imported += 1
             else:
                 skipped += 1
-    return {"clusters_received": len(clusters), "clusters_imported": imported, "clusters_skipped": skipped}
+
+        semantic_imported = 0
+        semantic_skipped = 0
+        for association in semantic_associations:
+            cursor = connection.execute(
+                """
+                INSERT INTO transferred_semantic_associations(
+                    target_agent_id, source_agent_id, concept_a, concept_b,
+                    transfer_hash, support_count, distinct_run_count,
+                    distinct_context_count, evidence_label,
+                    causal_claim_allowed, imported_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(target_agent_id, source_agent_id, concept_a, concept_b)
+                DO UPDATE SET
+                    transfer_hash = excluded.transfer_hash,
+                    support_count = excluded.support_count,
+                    distinct_run_count = excluded.distinct_run_count,
+                    distinct_context_count = excluded.distinct_context_count,
+                    evidence_label = excluded.evidence_label,
+                    causal_claim_allowed = 0,
+                    imported_at = excluded.imported_at
+                WHERE excluded.transfer_hash != transferred_semantic_associations.transfer_hash
+                  AND excluded.support_count >= transferred_semantic_associations.support_count
+                """,
+                (
+                    target_agent_id, source_agent_id, association["concept_a"],
+                    association["concept_b"], transfer_hash,
+                    association["support_count"], association["distinct_run_count"],
+                    association["distinct_context_count"], association["evidence_label"],
+                    now_text,
+                ),
+            )
+            if cursor.rowcount:
+                semantic_imported += 1
+            else:
+                semantic_skipped += 1
+    return {
+        "clusters_received": len(clusters),
+        "clusters_imported": imported,
+        "clusters_skipped": skipped,
+        "semantic_associations_received": len(semantic_associations),
+        "semantic_associations_imported": semantic_imported,
+        "semantic_associations_skipped": semantic_skipped,
+    }
 
 
 def retrieve_transferred_memories(
