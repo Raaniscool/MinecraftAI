@@ -98,6 +98,9 @@ def extract_concept_nodes(observation: dict[str, Any]) -> tuple[str, ...]:
                 item = entry.get("item")
                 if not isinstance(item, dict):
                     continue
+                count = item.get("count")
+                if isinstance(count, (int, float)) and not isinstance(count, bool) and count <= 0:
+                    continue
                 name = item.get("name")
                 normalized = _clean_identifier(name)
                 if normalized is None or normalized in seen_items:
