@@ -14,11 +14,14 @@ order. It joins each transition to the observation before the action and the nex
 observation after the action. It supports both plain JSON payloads and the
 zlib-json-v1 compressed payload columns.
 
-The default split is chronological 70/30:
-- Earlier transitions initialize the model.
-- Later transitions form the held-out evaluation stream.
+The default split is chronological 70/30 by complete run when multiple runs are
+available:
+- Earlier runs initialize the model.
+- Later runs form the held-out evaluation stream.
 - Each held-out transition is predicted before that same transition is added to
-  the model. This is prequential evaluation.
+  the model. This is prequential evaluation within the held-out run.
+- If only one run exists, the evaluator falls back to a chronological within-run
+  split and labels that limitation explicitly.
 
 The contextual model uses action/context, action-wide, and global backoff. A
 comparison model is configured to use only global statistics. Each model reports
