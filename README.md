@@ -96,6 +96,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/WORLD_MODEL_AND_MOTIVATION.md` — one-step observational outcome forecasts, homeostatic need signals, context novelty, learning progress, and current limits.
 - `docs/WORLD_MODEL_EVALUATION.md` — read-only chronological predictive evaluation against a global baseline, including override exclusions and interpretation limits.
 - `docs/COGNITIVE_STATE_PERSISTENCE.md` — versioned per-agent SQLite snapshots for predictor and motivation state, with optimistic revision checks.
+- `docs/SEMANTIC_ASSOCIATION_MEMORY.md` — evidence-qualified co-occurrence links between entity, item, block, biome, and dimension concepts.
 - `docs/MULTI_AGENT_MEMORY_TRANSFER.md` — explicit export/import of compact agent knowledge with source provenance and separate storage.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
 - `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — resource perception, neural-selected block actions, explicit manual commands, limits, and tests.
