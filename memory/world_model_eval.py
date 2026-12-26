@@ -186,6 +186,7 @@ def _load_transition_samples(
                 continue
             samples.append({
                 "transition_id": int(row["transition_id"]),
+                "run_id": run_id,
                 "previous": previous,
                 "action_name": action_name,
                 "current": current,
@@ -288,12 +289,41 @@ def evaluate_transition_model(
     samples, excluded_count, invalid_count = _load_transition_samples(
         connection, agent_id
     )
-    if len(samples) >= 2:
-        split = max(1, min(len(samples) - 1, int(len(samples) * float(train_fraction))))
+    ordered_run_ids = list(dict.fromkeys(sample["run_id"] for sample in samples))
+    if len(ordered_run_ids) >= 2:
+        split_run_count = max(
+            1,
+            min(
+                len(ordered_run_ids) - 1,
+                int(len(ordered_run_ids) * float(train_fraction)),
+            ),
+        )
+        training_run_ids = set(ordered_run_ids[:split_run_count])
+        evaluation_run_ids = set(ordered_run_ids[split_run_count:])
+        training = [
+            sample for sample in samples if sample["run_id"] in training_run_ids
+        ]
+        evaluation = [
+            sample for sample in samples if sample["run_id"] in evaluation_run_ids
+        ]
+        split_mode = "whole_run_holdout"
+    elif len(samples) >= 2:
+        # With one run available, use a chronological within-run split, but label
+        # it clearly because it does not test cross-run generalization.
+        split_count = max(
+            1, min(len(samples) - 1, int(len(samples) * float(train_fraction)))
+        )
+        training = samples[:split_count]
+        evaluation = samples[split_count:]
+        training_run_ids = {samples[0]["run_id"]}
+        evaluation_run_ids = {samples[0]["run_id"]}
+        split_mode = "within_run_fallback"
     else:
-        split = len(samples)
-    training = samples[:split]
-    evaluation = samples[split:]
+        training = samples
+        evaluation = []
+        training_run_ids = set(ordered_run_ids)
+        evaluation_run_ids = set()
+        split_mode = "insufficient_runs"
 
     contextual = TransitionOutcomeModel()
     global_baseline = TransitionOutcomeModel(
@@ -345,8 +375,13 @@ def evaluate_transition_model(
         "report_version": 1,
         "agent_id": agent_id,
         "evaluation_method": (
-            f"chronological_{round(float(train_fraction) * 100)}_percent_prequential_by_transition_id"
+            f"chronological_{round(float(train_fraction) * 100)}_percent_"
+            f"{split_mode}_prequential"
         ),
+        "split_mode": split_mode,
+        "available_runs": len(ordered_run_ids),
+        "training_runs": len(training_run_ids),
+        "evaluation_runs": len(evaluation_run_ids),
         "transitions_seen": len(samples) + excluded_count + invalid_count,
         "usable_transitions": len(samples),
         "excluded_unexecuted_or_overridden": excluded_count,
@@ -362,7 +397,8 @@ def evaluate_transition_model(
             "Predictive accuracy does not measure policy skill or survival improvement.",
             "Action-conditioned observations are not causal treatment effects.",
             "Only recorded override events are excluded; unrecorded control delegation may remain.",
-            "Evaluation is prequential and adapts after each held-out prediction.",
+            "Evaluation is prequential and adapts after each held-out prediction within the held-out run.",
+            "A whole-run split tests cross-run generalization; the one-run fallback does not.",
             "No PPO checkpoint or SQLite row is changed by this evaluator.",
         ],
     }
