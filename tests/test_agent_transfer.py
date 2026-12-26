@@ -161,6 +161,37 @@ class AgentTransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "causal claims are prohibited"):
             import_memory_bundle(self.connection, "agent-target", bundle)
 
+    def test_newer_source_summary_refreshes_existing_import(self):
+        first_bundle = export_memory_bundle(self.connection, "agent-source")
+        import_memory_bundle(self.connection, "agent-target", first_bundle)
+        self.connection.execute(
+            """
+            UPDATE consolidated_memory_clusters
+            SET episode_count = 4, score_sum = 3.2, reward_sum = -2.0,
+                health_loss_sum = 5.0, hunger_loss_sum = 2.0,
+                death_count = 1
+            WHERE agent_id = 'agent-source'
+              AND cluster_key = 'cluster-plains-zombie'
+            """
+        )
+        self.connection.commit()
+        updated_bundle = export_memory_bundle(self.connection, "agent-source")
+        result = import_memory_bundle(self.connection, "agent-target", updated_bundle)
+        self.assertEqual(result["clusters_imported"], 1)
+        row = self.connection.execute(
+            """
+            SELECT episode_count, mean_reward
+            FROM transferred_memory_clusters
+            WHERE target_agent_id = 'agent-target'
+              AND source_agent_id = 'agent-source'
+            """
+        ).fetchone()
+        self.assertEqual(row["episode_count"], 4)
+        self.assertAlmostEqual(row["mean_reward"], -0.5)
+        repeated = import_memory_bundle(self.connection, "agent-target", updated_bundle)
+        self.assertEqual(repeated["clusters_imported"], 0)
+        self.assertEqual(repeated["clusters_skipped"], 1)
+
     def test_unknown_transfer_version_is_rejected(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
         bundle["format_version"] = 999
