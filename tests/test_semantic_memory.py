@@ -11,6 +11,7 @@ from memory.semantic import (
     extract_concept_nodes,
     initialize_semantic_memory_schema,
     mine_semantic_associations,
+    preview_semantic_associations,
     recall_semantic_associations,
 )
 from memory.store import open_database, record_message
@@ -166,6 +167,30 @@ class SemanticMemoryTests(unittest.TestCase):
         self.assertIn("block:deepslate", nodes)
         self.assertIn("entity:skeleton", nodes)
         self.assertIn("item:diamond", nodes)
+
+    def test_semantic_preview_is_read_only_and_reports_support(self):
+        self.add_episode(1)
+        self.add_episode(2)
+        before_tables = {
+            row["name"] for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        result = preview_semantic_associations(
+            self.connection,
+            self.agent_id,
+            pair_limit=8,
+        )
+        after_tables = {
+            row["name"] for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        self.assertTrue(result["read_only"])
+        self.assertEqual(result["episodes_scanned"], 2)
+        self.assertGreater(result["unique_pairs"], 0)
+        self.assertEqual(before_tables, after_tables)
+        self.assertFalse(result["top_associations"][0]["causal_claim_allowed"])
 
     def test_repeated_association_requires_support_across_runs_and_contexts(self):
         for index in range(5):
