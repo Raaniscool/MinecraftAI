@@ -68,6 +68,13 @@ by it.
   refreshes.
 - Does not transfer raw records, checkpoints, optimizer state, or world saves.
 
+### Unified maintenance command
+- `python -m memory.major_update` provides one entry point for episodic and semantic maintenance.
+- Default mode is read-only and previews selected episodes and candidate semantic associations.
+- `--apply` explicitly writes only additive episodic and semantic summaries.
+- Optional `--evaluate-world-model` includes read-only chronological predictor evaluation.
+- Reports database integrity, foreign-key checks, write scope, and before/after raw record and transition counts.
+
 ### Offline predictive evaluation
 - Opens SQLite in read-only mode.
 - Supports both plain and compressed observation payloads.
