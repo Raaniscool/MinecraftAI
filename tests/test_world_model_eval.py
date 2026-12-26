@@ -99,6 +99,10 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(report["usable_transitions"], 22)
         self.assertEqual(report["training_transitions"], 15)
         self.assertEqual(report["evaluation_transitions"], 7)
+        self.assertEqual(report["split_mode"], "whole_run_holdout")
+        self.assertEqual(report["available_runs"], 22)
+        self.assertEqual(report["training_runs"], 15)
+        self.assertEqual(report["evaluation_runs"], 7)
         self.assertGreater(report["contextual_predictions"], 0)
         self.assertEqual(report["global_baseline_predictions"], 7)
         self.assertIn("chronological_70_percent", report["evaluation_method"])
@@ -165,6 +169,48 @@ class WorldModelEvaluationTests(unittest.TestCase):
         report = evaluate_transition_model(self.connection, self.agent_id)
         self.assertEqual(report["usable_transitions"], 14)
         self.assertEqual(report["invalid_or_unpaired_transitions"], 0)
+
+    def test_terminal_death_without_next_observation_has_no_fabricated_movement(self):
+        run_id = "terminal-death-run"
+        payload = {
+            "health": 0.0,
+            "hunger": 10.0,
+            "dimension": "overworld",
+            "biome": "plains",
+            "position": {"x": 1.0, "y": 64.0, "z": 1.0},
+            "nearby_entities": [],
+        }
+        record_message(
+            self.connection,
+            {
+                "protocol_version": 1,
+                "message_type": "observation",
+                "agent_id": self.agent_id,
+                "run_id": run_id,
+                "sequence": 1,
+                "sent_at_ms": BASE_TIME,
+                "payload": payload,
+            },
+        )
+        self.connection.execute(
+            """
+            INSERT INTO transitions(
+                agent_id, run_id, observation_sequence, next_observation_sequence,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            ) VALUES (?, ?, 1, NULL, 0, 'wait', '{}', -0.5, 0.1, -8.0,
+                      ?, 1, '2026-12-25T00:00:00.000+00:00')
+            """,
+            (self.agent_id, run_id, json.dumps({"death": -8.0})),
+        )
+        self.connection.commit()
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual((excluded, invalid), (0, 0))
+        self.assertEqual(len(samples), 1)
+        self.assertIsNone(samples[0]["current"].get("position"))
 
     def test_invalid_fraction_and_agent_id_are_rejected(self):
         with self.assertRaises(ValueError):
