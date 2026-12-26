@@ -201,11 +201,67 @@ def export_memory_bundle(
             "causal_claim_allowed": False,
         })
 
+    semantic_associations: list[dict[str, Any]] = []
+    if "semantic_associations" in tables:
+        semantic_rows = connection.execute(
+            """
+            SELECT concept_a, concept_b, support_count, distinct_run_count,
+                   distinct_context_count, evidence_label, causal_claim_allowed
+            FROM semantic_associations
+            WHERE agent_id = ? AND support_count >= ?
+            ORDER BY support_count DESC, distinct_run_count DESC,
+                     distinct_context_count DESC, concept_a, concept_b
+            LIMIT ?
+            """,
+            (
+                source_agent_id,
+                minimum_support,
+                MAX_SEMANTIC_ASSOCIATIONS_PER_BUNDLE,
+            ),
+        ).fetchall()
+        for row in semantic_rows:
+            concept_a = _nonempty(row["concept_a"], "concept_a", 128)
+            concept_b = _nonempty(row["concept_b"], "concept_b", 128)
+            if concept_a >= concept_b:
+                raise ValueError("semantic association concepts are not canonically ordered.")
+            support_count = int(row["support_count"])
+            run_count = int(row["distinct_run_count"])
+            context_count = int(row["distinct_context_count"])
+            if (
+                support_count < minimum_support
+                or run_count < 1
+                or context_count < 1
+                or run_count > support_count
+                or context_count > support_count
+            ):
+                raise ValueError("stored semantic association support is invalid.")
+            if int(row["causal_claim_allowed"]) != 0:
+                raise ValueError("Refusing to export a causal semantic association.")
+            evidence_label = (
+                "repeated_observed_association"
+                if (
+                    support_count >= 5
+                    and run_count >= 3
+                    and context_count >= 2
+                )
+                else "co_occurrence_only"
+            )
+            semantic_associations.append({
+                "concept_a": concept_a,
+                "concept_b": concept_b,
+                "support_count": support_count,
+                "distinct_run_count": run_count,
+                "distinct_context_count": context_count,
+                "evidence_label": evidence_label,
+                "causal_claim_allowed": False,
+            })
+
     bundle: dict[str, Any] = {
         "format_version": TRANSFER_FORMAT_VERSION,
         "source_agent_id": source_agent_id,
         "exported_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "clusters": clusters,
+        "semantic_associations": semantic_associations,
     }
     bundle["bundle_sha256"] = hashlib.sha256(_canonical(bundle).encode("utf-8")).hexdigest()
     if len(_canonical(bundle).encode("utf-8")) > MAX_BUNDLE_BYTES:
