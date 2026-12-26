@@ -169,7 +169,7 @@ def _load_transition_samples(
                     continue
                 # There is no next observation for a terminal death. Preserve the
                 # explicit death target but do not invent health/hunger deltas.
-                current = {"position": previous.get("position")}
+                current = {}
             else:
                 if row["next_record_payload_json"] is None:
                     invalid_count += 1
