@@ -22,7 +22,8 @@ fallback only when an entity has no usable name.
 1. Read the agent's important-episode references.
 2. Decode each source observation, supporting plain JSON and zlib-json-v1 payloads.
 3. Extract up to 24 stable concept identifiers from environment, nearby entities,
-   and inventory.
+   inventory, interactable blocks, resource candidates, crafting outputs, and
+   curiosity-discovered block/entity/item types.
 4. Build unordered concept pairs for that episode.
 5. Store one idempotent source link for each pair/episode combination.
 6. Recompute support, distinct run count, and distinct context count for affected
