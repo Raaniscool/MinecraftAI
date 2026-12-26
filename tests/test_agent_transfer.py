@@ -116,8 +116,7 @@ class AgentTransferTests(unittest.TestCase):
             self.connection,
             "agent-target",
             {
-                "dimension": "overworld",
-                "biome": "plains",
+                "environment": {"dimension": "overworld", "biome": "plains"},
                 "nearby_entities": [{"entity_type_id": 731}],
             },
         )
@@ -133,8 +132,7 @@ class AgentTransferTests(unittest.TestCase):
             self.connection,
             "agent-target",
             {
-                "dimension": "the_end",
-                "biome": "end_barrens",
+                "environment": {"dimension": "the_end", "biome": "end_barrens"},
                 "nearby_entities": [{"entity_type_id": 99999}],
             },
         )
