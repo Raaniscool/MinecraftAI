@@ -35,6 +35,11 @@ def context_key_for_observation(observation: dict[str, Any]) -> str:
         raise ValueError("observation must be an object.")
     health = _finite(observation.get("health"))
     hunger = _finite(observation.get("hunger"))
+    environment = observation.get("environment")
+    if not isinstance(environment, dict):
+        environment = {}
+    dimension = _label(observation.get("dimension")) or _label(environment.get("dimension"))
+    biome = _label(observation.get("biome")) or _label(environment.get("biome"))
     nearby = observation.get("nearby_entities")
     entity_ids: set[int] = set()
     if isinstance(nearby, list):
@@ -45,8 +50,8 @@ def context_key_for_observation(observation: dict[str, Any]) -> str:
             if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                 entity_ids.add(value)
     payload = {
-        "dimension": _label(observation.get("dimension")),
-        "biome": _label(observation.get("biome")),
+        "dimension": dimension,
+        "biome": biome,
         "health_band": (
             max(0, min(4, int(health // 5))) if health is not None else None
         ),
