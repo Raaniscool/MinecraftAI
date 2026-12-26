@@ -89,12 +89,12 @@ def _payload_columns(connection: sqlite3.Connection, prefix: str) -> str:
 def _load_excluded_sequences(
     connection: sqlite3.Connection, agent_id: str
 ) -> set[tuple[str, int]]:
+    payload_columns = _payload_columns(connection, "record")
     events = connection.execute(
         f"""
-        SELECT run_id, payload_json,
-               {_payload_columns(connection, "record")}
+        SELECT record.run_id, {payload_columns}
         FROM records AS record
-        WHERE agent_id = ? AND message_type = 'event'
+        WHERE record.agent_id = ? AND record.message_type = 'event'
         """,
         (agent_id,),
     ).fetchall()
@@ -122,12 +122,14 @@ def _load_transition_samples(
     agent_id: str,
 ) -> tuple[list[dict[str, Any]], int, int]:
     excluded = _load_excluded_sequences(connection, agent_id)
+    previous_columns = _payload_columns(connection, "previous_record")
+    next_columns = _payload_columns(connection, "next_record")
     query = f"""
         SELECT t.transition_id, t.run_id, t.observation_sequence,
                t.next_observation_sequence, t.action_name, t.reward,
                t.reward_components_json, t.done,
-               {_payload_columns(connection, "previous_record")},
-               {_payload_columns(connection, "next_record")}
+               {previous_columns},
+               {next_columns}
         FROM transitions AS t
         JOIN records AS previous_record
           ON previous_record.agent_id = t.agent_id
@@ -342,7 +344,9 @@ def evaluate_transition_model(
     return {
         "report_version": 1,
         "agent_id": agent_id,
-        "evaluation_method": "chronological_70_30_prequential_by_transition_id",
+        "evaluation_method": (
+            f"chronological_{round(float(train_fraction) * 100)}_percent_prequential_by_transition_id"
+        ),
         "transitions_seen": len(samples) + excluded_count + invalid_count,
         "usable_transitions": len(samples),
         "excluded_unexecuted_or_overridden": excluded_count,
