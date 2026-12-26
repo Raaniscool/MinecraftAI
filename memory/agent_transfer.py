@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import math
 import sqlite3
@@ -200,12 +201,14 @@ def _validate_bundle(bundle: Any) -> tuple[str, str, list[dict[str, Any]]]:
     clusters = bundle.get("clusters")
     if not isinstance(clusters, list) or len(clusters) > MAX_CLUSTERS_PER_BUNDLE:
         raise ValueError("clusters must be a list within the bundle limit.")
+    if len(_canonical(bundle).encode("utf-8")) > MAX_BUNDLE_BYTES:
+        raise ValueError("Transfer bundle exceeds the 1 MiB size limit.")
     expected_hash = bundle.get("bundle_sha256")
     if not isinstance(expected_hash, str) or len(expected_hash) != 64:
         raise ValueError("bundle_sha256 is missing or invalid.")
     unsigned = {key: value for key, value in bundle.items() if key != "bundle_sha256"}
     actual_hash = hashlib.sha256(_canonical(unsigned).encode("utf-8")).hexdigest()
-    if not hashlib.compare_digest(expected_hash, actual_hash):
+    if not hmac.compare_digest(expected_hash, actual_hash):
         raise ValueError("transfer bundle integrity check failed.")
     clean_clusters: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
