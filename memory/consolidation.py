@@ -113,6 +113,9 @@ def _context_signature(payload: dict[str, Any], entity_ids: tuple[int, ...]) -> 
     def clean_label(value: Any) -> str | None:
         return value.strip()[:96] if isinstance(value, str) and value.strip() else None
 
+    environment = payload.get("environment")
+    if not isinstance(environment, dict):
+        environment = {}
     position = payload.get("position")
     if not isinstance(position, dict):
         position = {}
@@ -122,9 +125,9 @@ def _context_signature(payload: dict[str, Any], entity_ids: tuple[int, ...]) -> 
         math.isfinite(x) and math.isfinite(z)
     ) else None
     context = {
-        "dimension": clean_label(payload.get("dimension")),
-        "biome": clean_label(payload.get("biome")),
-        "block_below": clean_label(payload.get("block_below")),
+        "dimension": clean_label(payload.get("dimension")) or clean_label(environment.get("dimension")),
+        "biome": clean_label(payload.get("biome")) or clean_label(environment.get("biome")),
+        "block_below": clean_label(payload.get("block_below")) or clean_label(environment.get("block_below")),
         "region_16": region,
         "entity_type_ids": list(entity_ids),
     }
@@ -577,10 +580,15 @@ def retrieve_consolidated_memories(
         }
         union = current_entities | prior_entities
         overlap = len(current_entities & prior_entities) / len(union) if union else 0.0
+        environment = observation.get("environment")
+        if not isinstance(environment, dict):
+            environment = {}
+        dimension = observation.get("dimension") or environment.get("dimension")
+        biome = observation.get("biome") or environment.get("biome")
         similarity = 0.70 * overlap
-        if observation.get("dimension") and observation.get("dimension") == context.get("dimension"):
+        if dimension and dimension == context.get("dimension"):
             similarity += 0.20
-        if observation.get("biome") and observation.get("biome") == context.get("biome"):
+        if biome and biome == context.get("biome"):
             similarity += 0.10
         if similarity <= 0.0:
             continue
