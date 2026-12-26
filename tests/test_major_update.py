@@ -161,6 +161,23 @@ class MajorUpdateMaintenanceTests(unittest.TestCase):
             [],
         )
 
+    def test_read_only_world_model_evaluation_can_be_added_to_preview(self):
+        report = run_major_update(
+            self.database,
+            self.agent_id,
+            apply=False,
+            evaluate_world_model=True,
+        )
+        self.assertIn("world_model_evaluation", report)
+        self.assertEqual(report["mode"], "preview")
+        self.assertEqual(report["write_scope"], [])
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT COUNT(*) FROM records"
+            ).fetchone()[0],
+            report["after"]["counts"]["records"],
+        )
+
     def test_invalid_database_agent_and_limits_are_rejected(self):
         with self.assertRaises(FileNotFoundError):
             run_major_update(
