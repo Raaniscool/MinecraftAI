@@ -50,7 +50,8 @@ but no health/hunger/movement deltas are invented.
 
 Only recorded override events can be excluded. If control was delegated or changed
 without a corresponding event record, the evaluator cannot know that from the
-stored data.
+stored data. The predictor itself also defaults to rejecting samples unless the
+caller explicitly confirms that the policy action actually executed.
 
 ## Run
 
