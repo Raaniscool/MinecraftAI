@@ -495,6 +495,68 @@ def import_memory_bundle(
     }
 
 
+def retrieve_transferred_semantic_associations(
+    connection: sqlite3.Connection,
+    target_agent_id: str,
+    observation: dict[str, Any],
+    *,
+    minimum_support: int = 1,
+    limit: int = 64,
+) -> list[dict[str, Any]]:
+    """Retrieve shared concept associations without merging them into local memory."""
+    target_agent_id = _nonempty(target_agent_id, "target_agent_id")
+    if isinstance(minimum_support, bool) or not isinstance(minimum_support, int) or minimum_support < 1:
+        raise ValueError("minimum_support must be a positive integer.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 256:
+        raise ValueError("limit must be an integer from 1 to 256.")
+    from memory.semantic import extract_concept_nodes
+
+    nodes = extract_concept_nodes(observation)
+    if not nodes:
+        return []
+    tables = {
+        row["name"] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    if "transferred_semantic_associations" not in tables:
+        return []
+    placeholders = ",".join("?" for _ in nodes)
+    rows = connection.execute(
+        f"""
+        SELECT source_agent_id, concept_a, concept_b, support_count,
+               distinct_run_count, distinct_context_count, evidence_label
+        FROM transferred_semantic_associations
+        WHERE target_agent_id = ? AND support_count >= ?
+          AND (concept_a IN ({placeholders}) OR concept_b IN ({placeholders}))
+        ORDER BY support_count DESC, distinct_run_count DESC,
+                 distinct_context_count DESC, source_agent_id, concept_a, concept_b
+        LIMIT ?
+        """,
+        (target_agent_id, minimum_support, *nodes, *nodes, limit),
+    ).fetchall()
+    present = set(nodes)
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        concept_a = str(row["concept_a"])
+        concept_b = str(row["concept_b"])
+        results.append({
+            "source_agent_id": str(row["source_agent_id"]),
+            "concept_a": concept_a,
+            "concept_b": concept_b,
+            "matched_concepts": sorted({concept_a, concept_b} & present),
+            "related_concepts": sorted({concept_a, concept_b} - present),
+            "support_count": int(row["support_count"]),
+            "distinct_run_count": int(row["distinct_run_count"]),
+            "distinct_context_count": int(row["distinct_context_count"]),
+            "evidence_label": str(row["evidence_label"]),
+            "memory_origin": "transferred_semantic_association",
+            "evidence_basis": "source_agent_salient_episode_co_occurrence",
+            "causal_claim_allowed": False,
+        })
+    return results
+
+
 def retrieve_transferred_memories(
     connection: sqlite3.Connection,
     target_agent_id: str,
