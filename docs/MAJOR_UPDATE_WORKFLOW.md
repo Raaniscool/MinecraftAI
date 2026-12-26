@@ -1,0 +1,65 @@
+# Major-Update Memory Maintenance Command
+
+## Purpose
+
+The maintenance command provides one entry point for the episodic and semantic
+memory tools added on this research branch.
+
+It does not start Minecraft, the brain server, training, or action selection.
+
+## Preview is the default
+
+From the repository root:
+
+```powershell
+python -m memory.major_update --db data/minebrain_memory.sqlite3 --agent-id minebrain-001
+```
+
+The default opens SQLite in read-only mode and reports:
+- integrity and foreign-key status,
+- the important episodes selected for possible consolidation,
+- score and source record/run identifiers,
+- likely semantic concept pairs,
+- how many episodes and pairs would be processed.
+
+It does not create tables or write rows.
+
+## Explicit apply
+
+First use a copied or isolated experiment database. After verifying that database
+and its backup, explicitly apply:
+
+```powershell
+python -m memory.major_update --db experiments/your-session/minebrain_memory.sqlite3 --agent-id minebrain-001 --apply
+```
+
+Apply adds or updates only:
+- episode_consolidation_links,
+- consolidated_memory_clusters,
+- semantic_episode_pairs,
+- semantic_associations.
+
+It never deletes raw records, transitions, or important-episode references. It does
+not change PRAGMA user_version or any checkpoint. The report checks raw record and
+transition counts before and after and reports foreign-key integrity.
+
+## Predictive evaluation
+
+The read-only evaluator can be included in either mode:
+
+```powershell
+python -m memory.major_update --db data/minebrain_memory.sqlite3 --agent-id minebrain-001 --evaluate-world-model
+```
+
+This evaluates prediction quality, not survival or policy skill. It does not change
+the database or checkpoints.
+
+## Limits
+
+- The command is explicit maintenance, not automatic server integration.
+- Use the correct agent ID from the database.
+- The research branch is based on an older GitHub snapshot, not the user's newer
+  local v11 checkout.
+- GitHub Actions has not been able to allocate a runner for the draft PR, so run
+  the focused test modules and full project regression in a working environment
+  before merging or applying to a live database.
