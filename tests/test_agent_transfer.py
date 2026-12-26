@@ -292,6 +292,69 @@ class AgentTransferTests(unittest.TestCase):
         self.assertEqual(repeated["clusters_imported"], 0)
         self.assertEqual(repeated["clusters_skipped"], 1)
 
+    def test_legacy_bundle_without_semantic_associations_is_accepted(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        bundle.pop("semantic_associations")
+        unsigned = {key: value for key, value in bundle.items() if key != "bundle_sha256"}
+        bundle["bundle_sha256"] = hashlib.sha256(
+            json.dumps(
+                unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
+        result = import_memory_bundle(self.connection, "agent-target", bundle)
+        self.assertEqual(result["clusters_imported"], 1)
+        self.assertEqual(result["semantic_associations_received"], 0)
+        self.assertEqual(result["semantic_associations_imported"], 0)
+
+    def test_lower_support_transfer_does_not_replace_newer_import(self):
+        first = export_memory_bundle(self.connection, "agent-source")
+        import_memory_bundle(self.connection, "agent-target", first)
+        self.connection.execute(
+            """
+            UPDATE consolidated_memory_clusters
+            SET episode_count = 2
+            WHERE agent_id = 'agent-source'
+              AND cluster_key = 'cluster-plains-zombie'
+            """
+        )
+        self.connection.execute(
+            """
+            UPDATE semantic_associations
+            SET support_count = 3, distinct_run_count = 2,
+                distinct_context_count = 1, evidence_label = 'co_occurrence_only'
+            WHERE agent_id = 'agent-source'
+              AND concept_a = 'entity:zombie'
+              AND concept_b = 'item:iron_ingot'
+            """
+        )
+        self.connection.commit()
+        reduced = export_memory_bundle(
+            self.connection, "agent-source", minimum_support=2
+        )
+        result = import_memory_bundle(self.connection, "agent-target", reduced)
+        self.assertEqual(result["clusters_imported"], 0)
+        self.assertEqual(result["semantic_associations_imported"], 0)
+        self.assertEqual(
+            self.connection.execute(
+                """
+                SELECT episode_count FROM transferred_memory_clusters
+                WHERE target_agent_id = 'agent-target'
+                  AND source_agent_id = 'agent-source'
+                """
+            ).fetchone()[0],
+            3,
+        )
+        self.assertEqual(
+            self.connection.execute(
+                """
+                SELECT support_count FROM transferred_semantic_associations
+                WHERE target_agent_id = 'agent-target'
+                  AND source_agent_id = 'agent-source'
+                """
+            ).fetchone()[0],
+            6,
+        )
+
     def test_unknown_transfer_version_is_rejected(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
         bundle["format_version"] = 999
