@@ -107,6 +107,52 @@ def extract_concept_nodes(observation: dict[str, Any]) -> tuple[str, ...]:
                 if len(nodes) >= MAX_CONCEPTS_PER_EPISODE:
                     break
 
+    interaction = observation.get("interaction")
+    if isinstance(interaction, dict):
+        candidates = interaction.get("candidates")
+        if isinstance(candidates, list):
+            for candidate in candidates:
+                if isinstance(candidate, dict):
+                    _add_node(nodes, "block", candidate.get("block_name"))
+                    if len(nodes) >= MAX_CONCEPTS_PER_EPISODE:
+                        break
+
+    block_autonomy = observation.get("block_autonomy")
+    if isinstance(block_autonomy, dict):
+        candidates = block_autonomy.get("candidates")
+        if isinstance(candidates, list):
+            for candidate in candidates:
+                if isinstance(candidate, dict):
+                    _add_node(nodes, "block", candidate.get("block_name"))
+                    if len(nodes) >= MAX_CONCEPTS_PER_EPISODE:
+                        break
+
+    crafting = observation.get("crafting")
+    if isinstance(crafting, dict):
+        candidates = crafting.get("candidates")
+        if isinstance(candidates, list):
+            for candidate in candidates:
+                if isinstance(candidate, dict):
+                    _add_node(nodes, "item", candidate.get("output"))
+                    if len(nodes) >= MAX_CONCEPTS_PER_EPISODE:
+                        break
+
+    curiosity = observation.get("curiosity")
+    if isinstance(curiosity, dict):
+        for field, kind in (
+            ("visible_block_types", "block"),
+            ("new_block_types", "block"),
+            ("new_entity_types", "entity"),
+            ("new_item_types", "item"),
+        ):
+            values = curiosity.get(field)
+            if not isinstance(values, list):
+                continue
+            for value in values:
+                _add_node(nodes, kind, value)
+                if len(nodes) >= MAX_CONCEPTS_PER_EPISODE:
+                    break
+
     return tuple(nodes)
 
 
