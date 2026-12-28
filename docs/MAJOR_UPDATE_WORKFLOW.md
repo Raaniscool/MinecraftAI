@@ -121,3 +121,13 @@ evidence to decide whether a transition belongs in predictive learning; reward,
 health/hunger changes, movement, and explicitly observed death describe the
 result. Actions rejected before dispatch or overridden by another controller
 are not counted as attempted.
+
+
+## Bounded cognitive-memory recall
+
+Consolidated and transferred cluster retrieval uses a bounded candidate scan
+(default maximum 2,048 rows per subsystem per observation). Candidates are sorted
+by support and recency before contextual similarity ranking. Each returned item
+includes `candidate_scan_capped`, which is true when the configured candidate
+limit was reached. The optional `candidate_limit` argument can lower or raise
+the cap (up to 10,000) for controlled diagnostics.
