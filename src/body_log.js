@@ -181,7 +181,8 @@ function formatBodyLog(eventType, details = {}, options = {}) {
   const isError = eventType === "adapter_error" ||
     eventType.endsWith("_failed") || eventType === "action_rejected";
   const isWarning = eventType === "kicked" || eventType === "death" ||
-    eventType === "entity_attack_rejected" || eventType === "control_override";
+    eventType === "damage_taken" || eventType === "entity_attack_rejected" ||
+    eventType === "control_override";
   const prefix = isError ? "ERROR" : isWarning ? "WARN" : "BODY";
 
   if (!verbose) return `[${time}] ${prefix} ${compactSummary(eventType, details)}`;
