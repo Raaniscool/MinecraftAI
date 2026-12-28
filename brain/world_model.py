@@ -100,7 +100,16 @@ class RunningMoments:
             raise ValueError("running-moments count must be a non-negative integer.")
         if _finite(mean) is None or _finite(m2) is None or float(m2) < -1e-9:
             raise ValueError("running-moments values must be finite and m2 non-negative.")
-        return cls(count=count, mean=float(mean), m2=max(0.0, float(m2)))
+        mean_value = float(mean)
+        m2_value = max(0.0, float(m2))
+        # Welford accumulators have exact zero mean/M2 before the first sample,
+        # and zero M2 after exactly one sample. Reject impossible persisted
+        # states instead of allowing corrupted statistics to affect forecasts.
+        if count == 0 and (abs(mean_value) > 1e-9 or m2_value > 1e-9):
+            raise ValueError("empty running-moments state must have zero mean and m2.")
+        if count == 1 and m2_value > 1e-9:
+            raise ValueError("single-sample running-moments state must have zero m2.")
+        return cls(count=count, mean=mean_value, m2=m2_value)
 
 
 @dataclass(slots=True)

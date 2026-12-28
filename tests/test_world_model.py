@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 
 from brain.world_model import (
+    RunningMoments,
     TransitionOutcomeModel,
     context_key_for_observation,
 )
@@ -176,6 +177,22 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             restored.predict(before, "wait"),
             model.predict(before, "wait"),
         )
+
+    def test_running_moments_rejects_impossible_empty_statistics(self):
+        with self.assertRaises(ValueError):
+            RunningMoments.from_dict({"count": 0, "mean": 7.0, "m2": 0.0})
+        with self.assertRaises(ValueError):
+            RunningMoments.from_dict({"count": 0, "mean": 0.0, "m2": 2.0})
+
+    def test_running_moments_rejects_nonzero_single_sample_variance(self):
+        with self.assertRaises(ValueError):
+            RunningMoments.from_dict({"count": 1, "mean": 3.0, "m2": 0.5})
+
+    def test_running_moments_accepts_valid_empty_and_single_sample_states(self):
+        empty = RunningMoments.from_dict({"count": 0, "mean": 0.0, "m2": 0.0})
+        single = RunningMoments.from_dict({"count": 1, "mean": 3.0, "m2": 0.0})
+        self.assertEqual(empty.variance, 0.0)
+        self.assertEqual(single.variance, 0.0)
 
     def test_invalid_state_version_is_rejected(self):
         with self.assertRaises(ValueError):
