@@ -558,7 +558,7 @@ class CognitiveMemoryTests(unittest.TestCase):
 
         self.assertTrue(result["death_observed"])
         self.assertTrue(result["episode_stored"])
-        self.assertEqual(result["entity_types_updated"], 0)
+        self.assertEqual(result["entity_types_updated"], 1)
         self.assertEqual(result["context_concepts_updated"], 4)
         linked_entities = self.connection.execute(
             "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
@@ -567,13 +567,16 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(linked_entities, 0)
         entity_row = self.connection.execute(
             """
-            SELECT observations, harm_count
+            SELECT observations, harm_count, death_count
             FROM entity_associations
             WHERE agent_id = ? AND entity_type_id = ?
             """,
             ("minebrain-test", 731),
         ).fetchone()
-        self.assertIsNone(entity_row)
+        self.assertIsNotNone(entity_row)
+        self.assertEqual(entity_row["observations"], 1)
+        self.assertEqual(entity_row["harm_count"], 0)
+        self.assertEqual(entity_row["death_count"], 0)
 
         concepts = {
             row["concept_key"]: row["negative_count"]
@@ -628,17 +631,19 @@ class CognitiveMemoryTests(unittest.TestCase):
 
         rows = self.connection.execute(
             """
-            SELECT entity_type_id, observations, harm_count, health_loss_total
+            SELECT entity_type_id, observations, harm_count, health_loss_total, death_count
             FROM entity_associations
             WHERE agent_id = ?
             ORDER BY entity_type_id
             """,
             ("minebrain-test",),
         ).fetchall()
-        self.assertEqual(result["entity_types_updated"], 0)
-        self.assertEqual(rows, [])
-        # A visible mob without explicit damage-source evidence is not blamed,
-        # even when a policy action happened to be dispatched.
+        self.assertEqual(result["entity_types_updated"], 2)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["harm_count"] == 0 for row in rows))
+        self.assertTrue(all(row["death_count"] == 0 for row in rows))
+        # Visible mobs receive safe exposure counts, not harm labels, without
+        # explicit damage-source evidence.
 
         self.assertGreater(result["salience"], 0.65)
         episode_links = self.connection.execute(
