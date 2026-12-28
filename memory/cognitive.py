@@ -768,7 +768,9 @@ class CognitiveMemory:
         # packet changed just before/after the observation boundary. Ordinary
         # transitions consume each event once; death may reuse it as terminal
         # evidence from the final body snapshot.
-        source_observation = previous if death else current
+        # The current frame is the newly arrived observation for an ordinary
+        # transition, and the merged final sensor snapshot for an explicit death.
+        source_observation = current
         source_age_limit = 6000 if death else 1500
         damage_source_ids, damage_source_concepts = self._damage_source_evidence(
             source_observation,
