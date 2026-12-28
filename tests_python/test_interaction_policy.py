@@ -333,9 +333,12 @@ class InteractionPolicyTests(unittest.TestCase):
         observation = make_observation(window_open=False)
         observation["placement"]["inventory_candidates"][0]["item_type"] = 50
         masks = build_action_masks(observation)
-        self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
+        # Slot 36 is stale, but slot 45 still contains a valid block stack.
+        # Placement must remain available through that independent candidate.
+        self.assertTrue(masks["action"][ACTION_NAMES.index("place_block")])
         placement = build_action_masks(observation, action_name="place_block")
         self.assertFalse(placement["inventory_slot"][36])
+        self.assertTrue(placement["inventory_slot"][45])
 
     def test_attack_target_mask_allows_non_players_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
