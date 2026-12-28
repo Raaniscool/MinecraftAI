@@ -60,6 +60,11 @@ class CognitiveMemoryTests(unittest.TestCase):
 
     def test_association_is_learned_from_outcome_not_entity_name(self) -> None:
         previous = self.observation(731, health=20.0)
+        previous["recent_damage_sources"] = [{
+            "name": "unfamiliar_registry_entry",
+            "entity_type_id": 731,
+            "type": "mob",
+        }]
         current = self.observation(731, health=18.0)
         self.record_observation(1, previous)
         self.record_observation(2, current)
@@ -104,6 +109,11 @@ class CognitiveMemoryTests(unittest.TestCase):
         entity_id = 911
         for sequence in range(1, 13):
             observation = self.observation(entity_id)
+            observation["recent_damage_sources"] = [{
+                "name": "unfamiliar_registry_entry",
+                "entity_type_id": entity_id,
+                "type": "mob",
+            }]
             self.record_observation(sequence, observation)
             self.memory.learn_transition(
                 observation,
@@ -120,6 +130,11 @@ class CognitiveMemoryTests(unittest.TestCase):
 
     def test_semantic_association_survives_memory_recreation(self) -> None:
         previous = self.observation(812, health=20.0)
+        previous["recent_damage_sources"] = [{
+            "name": "unfamiliar_registry_entry",
+            "entity_type_id": 812,
+            "type": "mob",
+        }]
         current = self.observation(812, health=18.0)
         self.record_observation(1, previous)
         self.record_observation(2, current)
@@ -142,6 +157,11 @@ class CognitiveMemoryTests(unittest.TestCase):
 
     def test_death_is_preserved_as_a_compact_episode_reference(self) -> None:
         previous = self.observation(731, health=1.0)
+        previous["recent_damage_sources"] = [{
+            "name": "unfamiliar_registry_entry",
+            "entity_type_id": 731,
+            "type": "mob",
+        }]
         self.record_observation(1, previous)
         result = self.memory.learn_transition(
             previous,
@@ -508,7 +528,7 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertTrue(result["death_observed"])
         self.assertTrue(result["episode_stored"])
         self.assertEqual(result["entity_types_updated"], 0)
-        self.assertEqual(result["context_concepts_updated"], 3)
+        self.assertEqual(result["context_concepts_updated"], 4)
         linked_entities = self.connection.execute(
             "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
             ("minebrain-test",),
@@ -586,6 +606,8 @@ class CognitiveMemoryTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual(result["entity_types_updated"], 0)
         self.assertEqual(rows, [])
+        # A visible mob without explicit damage-source evidence is not blamed,
+        # even when a policy action happened to be dispatched.
 
         self.assertGreater(result["salience"], 0.65)
         episode_links = self.connection.execute(
