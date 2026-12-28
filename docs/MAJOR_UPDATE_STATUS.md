@@ -81,8 +81,8 @@ by it.
 ### Offline predictive evaluation
 - Opens SQLite in read-only mode.
 - Supports both plain and compressed observation payloads.
-- Requires matching body telemetry confirming that the selected policy action
-  was attempted for the same run, observation sequence, and action name.
+- Requires a matching immediate `neural_action_attempted` event, or compatible
+  legacy attempt evidence, for the same run, observation sequence, and action name.
 - Treats task success separately from execution: a failed but attempted action
   remains a valid observed outcome for learning.
 - Excludes recorded overrides, explicit not-attempted events, and transitions
@@ -199,3 +199,12 @@ before concatenation. It does not select actions, change rewards, mutate the
 cognitive models, or change the research branch's PPO/checkpoint dimensions.
 See `docs/COGNITIVE_FEATURE_SCHEMA.md` for the exact order and the required v11
 checkpoint migration steps.
+
+
+## Terminal transitions without a next observation
+
+When a death or run-end event closes a pending transition without a subsequent
+observation, the cognitive runtime receives an empty next-state object rather than
+the previous observation repeated. It may learn the transition reward and explicit
+death evidence, but health, hunger, and movement deltas remain unknown. This avoids
+creating false zero-change samples from missing terminal observations.

@@ -40,8 +40,11 @@ evaluation transition counts.
 ## Exclusion rules
 
 Transitions linked to logged safety overrides, control overrides, action
-rejections, or rejected movement actions are excluded because the intended policy
-action was not executed.
+rejections, or rejected movement actions are excluded. The evaluator otherwise
+requires a matching immediate `neural_action_attempted` event (or compatible
+legacy attempt evidence) for the same run, observation sequence, and action.
+A failed task outcome with a confirmed attempt is included as useful negative
+experience; actions never issued by the body are not.
 
 A generic terminal flag is not treated as death. Death is recognized only when
 the recorded reward components explicitly identify a death penalty. A terminal
@@ -50,8 +53,8 @@ but no health/hunger/movement deltas are invented.
 
 Only recorded override events can be excluded. If control was delegated or changed
 without a corresponding event record, the evaluator cannot know that from the
-stored data. The predictor itself also defaults to rejecting samples unless the
-caller explicitly confirms that the policy action actually executed.
+stored data. The online predictor also rejects samples unless the caller confirms
+that the policy action was attempted.
 
 ## Run
 

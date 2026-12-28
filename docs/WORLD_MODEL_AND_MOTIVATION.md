@@ -1,7 +1,9 @@
 # Predictive Outcome Model and Intrinsic Motivation Signals
 
-This phase adds two small, independently testable cognitive components. Neither is
-wired into the server's action selection or PPO reward yet.
+This phase adds two small, independently testable cognitive components. On this
+research branch they are connected to the brain-server lifecycle as diagnostic
+side-channel systems, but they do not select actions, alter PPO reward, or add
+inputs to the current checkpoint.
 
 ## One-step outcome model
 
@@ -22,15 +24,21 @@ action-level and global estimates. Every prediction reports sample support,
 uncertainty, the source level, and causal_claim_allowed=false.
 
 The context is built only from the previous observation: dimension and biome,
-coarse health/hunger bands, and up to eight visible entity registry IDs. Dimension
-and biome are read from the body's nested environment object, with flat-field
-compatibility. The model never uses the post-transition state to construct the
-context used for that same sample.
+coarse health/hunger bands, and up to eight visible entity names or legacy numeric
+registry IDs. Stable names are preferred when available, with numeric-ID fallback
+for old snapshots. Dimension and biome are read from the body's nested environment
+object, with flat-field compatibility. The model never uses the post-transition
+state to construct the context used for that same sample.
 
-The model rejects samples by default unless the caller explicitly confirms that
-the policy action executed. A generic terminal flag is not interpreted as death;
-callers must explicitly identify an observed death event. This prevents a normal
-run termination from being mislabeled.
+The model rejects transitions unless the caller confirms that the policy action
+was attempted. The body emits an immediate `neural_action_attempted` event when
+dispatching a policy action; the later outcome event separately records task
+success or failure. Failed-but-attempted actions remain useful negative experience,
+while never-issued or overridden actions are excluded. A generic terminal flag is
+not interpreted as death; callers must explicitly identify an observed death.
+When a terminal death or run-end has no next observation, reward and explicit
+death evidence may still be learned, but health/hunger/movement deltas remain
+unknown instead of being fabricated as zero.
 
 This is an empirical conditional forecaster, not a causal simulator. In-game data
 is observational and may contain confounding variables. It cannot tell us what
@@ -39,8 +47,11 @@ one-step and does not yet predict blocks, inventory, entity movement, crafting, 
 long-horizon trajectories.
 
 The model supports JSON-serializable state_dict/from_state_dict snapshots. It has
-bounded context memory (default maximum 2,048 action/context buckets). It is not
-yet automatically persisted by the brain server.
+bounded context memory (default maximum 2,048 action/context buckets). The live
+brain server persists it through `CognitiveRuntime`: the first eligible transition
+is saved, subsequent world-model snapshots are batched across 16 transitions,
+and dirty state flushes on transition boundaries, body disconnects, and server
+shutdown. It is not a PPO input yet.
 
 ## Intrinsic motivation state
 
@@ -52,14 +63,19 @@ The module brain/motivation.py computes five signals:
   to a slower baseline,
 - prediction_error: most recently observed mean absolute prediction error.
 
-The novelty map is bounded. Prediction-progress signals are updated only when a
-caller supplies both a prediction and its observed outcome. Missing sensors stay
-unknown rather than being silently replaced with a false zero.
+The novelty map is bounded. The brain server updates need/novelty signals from
+each received observation and prediction-progress signals only when a prediction
+has a corresponding attempted-action outcome. Motivation snapshots are batched
+across 16 observations and flushed on transition, disconnect, and shutdown
+boundaries. Missing sensors stay unknown rather than being silently replaced
+with a false zero.
 
 These are internal-state measurements, not action commands and not reward bonuses.
 They do not contain entity threat tables, fleeing rules, automatic eating, or hidden
-goal selection. A later experiment may expose them to a policy and test whether
-they improve behavior, but only after ablations against the existing baseline.
+goal selection. The brain response exposes them as diagnostics, but they are not
+yet appended to PPO's observation vector. A future experiment may use the fixed
+cognitive feature adapter and compare it against the baseline after checkpoint
+migration and controlled ablations.
 
 ## Tests and limitations
 
@@ -68,6 +84,8 @@ uncertainty, exclusion of unexecuted actions, explicit death labeling, bounded
 memory, state serialization, homeostatic signals, novelty decay, prediction
 learning progress, and invalid-state handling.
 
-Neither component has yet been evaluated in live Minecraft. Neither is currently
-included in the PPO observation vector. No checkpoint migration is required until
-a separately reviewed integration adds inputs to the neural policy.
+Neither component has yet been evaluated for improved gameplay in live Minecraft.
+The current research-branch PPO observation vector and checkpoint dimensions are
+unchanged. The separate 261-feature adapter is prepared for a reviewed v11
+migration, but no claim is made that the current policy has learned to use these
+signals.
