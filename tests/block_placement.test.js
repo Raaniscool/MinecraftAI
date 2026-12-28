@@ -158,7 +158,7 @@ test("executor rejects non-block slots and stale support or occupied targets", a
     face_vector: { x: 1, y: 0, z: 0 }
   };
 
-  assert.equal((await placeSelectedBlock(bot, 37, candidate)).reason,
+  assert.equal((await placeSelectedBlock(bot, 38, candidate)).reason,
     "selected_slot_has_no_placeable_block");
   assert.equal((await placeSelectedBlock(bot, 8, candidate)).reason,
     "invalid_block_inventory_slot");
