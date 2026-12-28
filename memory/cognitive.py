@@ -22,6 +22,7 @@ MEMORY_FEATURE_COUNT = (
 WORKING_MEMORY_CAPACITY = 16
 RECENT_OUTCOME_CAPACITY = 16
 DEATH_CREDIT_WINDOW = 8
+DAMAGE_SOURCE_EVENT_CAPACITY = 128
 IMPORTANT_EPISODE_LIMIT = 512
 IMPORTANT_EPISODE_THRESHOLD = 0.65
 PRIOR_ALPHA = 0.5
@@ -220,18 +221,18 @@ def _risk_concepts(
     return sorted(concepts)[:24]
 
 
-def _damage_source_entity_ids(
+def _damage_source_records(
     observation: dict[str, Any], *, max_age_ms: int | None = 1500
-) -> tuple[int, ...]:
-    """Return non-player mob IDs with a fresh, explicit damage-source event."""
+) -> list[dict[str, Any]]:
+    """Return recent, explicit damage-source records with usable identities."""
     sources = observation.get("recent_damage_sources")
     if not isinstance(sources, list):
-        return ()
-    identifiers: set[int] = set()
+        return []
+    records: list[dict[str, Any]] = []
     for source in sources:
         if not isinstance(source, dict):
             continue
-        if source.get("type") != "mob" or source.get("username"):
+        if source.get("type") == "player" or source.get("username"):
             continue
         age = _finite_number(source.get("age_ms"))
         if (
@@ -240,15 +241,30 @@ def _damage_source_entity_ids(
             and age > max_age_ms
         ):
             continue
-        raw_id = source.get("entity_type_id")
-        if (
-            isinstance(raw_id, bool)
-            or not isinstance(raw_id, int)
-            or raw_id <= 0
-        ):
+        name = _concept_token(source.get("name"))
+        if name is None:
             continue
-        identifiers.add(raw_id)
-    return tuple(sorted(identifiers))[:8]
+        raw_id = source.get("entity_type_id")
+        entity_type_id = (
+            raw_id
+            if not isinstance(raw_id, bool)
+            and isinstance(raw_id, int)
+            and raw_id > 0
+            else None
+        )
+        observed_at = _finite_number(source.get("observed_at_ms"))
+        event_key = (
+            f"{int(observed_at)}:{name}:{entity_type_id or 0}"
+            if observed_at is not None and observed_at >= 0
+            else None
+        )
+        records.append({
+            "name": name,
+            "type": source.get("type"),
+            "entity_type_id": entity_type_id,
+            "event_key": event_key,
+        })
+    return records[:DAMAGE_SOURCE_EVENT_CAPACITY]
 
 
 def _finite_number(value: Any) -> float | None:
@@ -281,6 +297,10 @@ class CognitiveMemory:
             maxlen=max(1, int(working_capacity))
         )
         self.recent_outcomes: deque[int] = deque(maxlen=RECENT_OUTCOME_CAPACITY)
+        self.seen_damage_source_events: deque[str] = deque(
+            maxlen=DAMAGE_SOURCE_EVENT_CAPACITY
+        )
+        self.seen_damage_source_event_keys: set[str] = set()
         self.episode_limit = max(1, int(episode_limit))
         # Additive NEL storage keeps existing databases and policy checkpoints
         # readable. Evidence remains observational, never a hard-coded label.
@@ -309,6 +329,45 @@ class CognitiveMemory:
                 ON nel_concept_associations(agent_id, observations DESC)
                 """
             )
+
+    def _damage_source_evidence(
+        self,
+        observation: dict[str, Any],
+        *,
+        max_age_ms: int | None,
+        deduplicate: bool,
+    ) -> tuple[set[int], set[str]]:
+        """Return fresh damage-source concepts and mob IDs.
+
+        A repeated observation of the same Mineflayer damage event is counted
+        only once for ordinary transitions. Explicit death can reuse a recent
+        source as separate terminal evidence.
+        """
+        entity_ids: set[int] = set()
+        concepts: set[str] = set()
+        for source in _damage_source_records(
+            observation, max_age_ms=max_age_ms
+        ):
+            event_key = source["event_key"]
+            if (
+                deduplicate
+                and event_key is not None
+                and event_key in self.seen_damage_source_event_keys
+            ):
+                continue
+
+            if deduplicate and event_key is not None:
+                if len(self.seen_damage_source_events) >= DAMAGE_SOURCE_EVENT_CAPACITY:
+                    oldest = self.seen_damage_source_events.popleft()
+                    self.seen_damage_source_event_keys.discard(oldest)
+                self.seen_damage_source_events.append(event_key)
+                self.seen_damage_source_event_keys.add(event_key)
+
+            concepts.add(f"damage_source:{source['name']}")
+            if source["type"] == "mob" and source["entity_type_id"] is not None:
+                entity_ids.add(source["entity_type_id"])
+
+        return entity_ids, concepts
 
     def _association(self, entity_type_id: int) -> dict[str, float]:
         row = self.connection.execute(
@@ -706,19 +765,21 @@ class CognitiveMemory:
             or _number(reward_components.get("low_hunger_state"), 0.0) < -0.001
         )
         # A damage-source event itself is evidence of a hit, even if the health
-        # packet changed just before/after the observation boundary.
-        # Ordinary transitions consume the newly arrived observation once;
-        # terminal death uses the final body snapshot merged into "previous".
+        # packet changed just before/after the observation boundary. Ordinary
+        # transitions consume each event once; death may reuse it as terminal
+        # evidence from the final body snapshot.
         source_observation = previous if death else current
         source_age_limit = 6000 if death else 1500
-        damage_source_ids = set(_damage_source_entity_ids(
-            source_observation, max_age_ms=source_age_limit
-        ))
+        damage_source_ids, damage_source_concepts = self._damage_source_evidence(
+            source_observation,
+            max_age_ms=source_age_limit,
+            deduplicate=not death,
+        )
         harmful = (
             health_loss > 0.01
             or death
             or low_state_penalty
-            or bool(damage_source_ids)
+            or bool(damage_source_concepts)
         )
         actual_harm = 1.0 if harmful else 0.0
 
@@ -727,19 +788,19 @@ class CognitiveMemory:
         observed_entity_ids = tuple(sorted(
             set(groups) | set(current_groups) | damage_source_ids
         ))[:8]
-        context_concept_set = set(_risk_concepts(
-            previous, include_entity_cues=False
-        ))
-        current_concepts = _risk_concepts(current, include_entity_cues=False)
+        context_concept_set = {
+            cue for cue in _risk_concepts(previous, include_entity_cues=False)
+            if not cue.startswith("damage_source:")
+        }
+        current_concepts = [
+            cue for cue in _risk_concepts(current, include_entity_cues=False)
+            if not cue.startswith("damage_source:")
+        ]
+        context_concept_set.update(damage_source_concepts)
         if harmful and not death:
             # The post-transition frame may contain the newly entered hazard or
             # effect that coincided with the damage. Include it for this outcome.
             context_concept_set.update(current_concepts)
-        else:
-            context_concept_set.update(
-                cue for cue in current_concepts
-                if cue.startswith("damage_source:")
-            )
         death_credit_concepts: list[str] = []
         if death:
             death_credit_concepts = self._death_credit_concepts()
