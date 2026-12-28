@@ -81,7 +81,7 @@ def _policy_transition_is_trainable(
     return (
         isinstance(pending, dict)
         and policy_action_attempted is True
-        and pending.get("policy_trainable", True) is True
+        and pending.get("policy_trainable") is True
     )
 
 
