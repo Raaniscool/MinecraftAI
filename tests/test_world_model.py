@@ -66,6 +66,20 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             context_key_for_observation(second),
         )
 
+    def test_entity_name_fallback_is_used_when_primary_name_is_unknown(self):
+        first = observation(entities=(731,))
+        second = observation(entities=(999,))
+        first["nearby_entities"][0].update({
+            "name": "unknown", "entity_name": "zombie"
+        })
+        second["nearby_entities"][0].update({
+            "name": "unknown", "entity_name": "zombie"
+        })
+        self.assertEqual(
+            context_key_for_observation(first),
+            context_key_for_observation(second),
+        )
+
     def test_old_numeric_contexts_remain_available_as_prediction_fallback(self):
         before = observation()
         legacy_key = legacy_context_key_for_observation(before)

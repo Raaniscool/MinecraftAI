@@ -81,7 +81,9 @@ def context_key_for_observation(observation: dict[str, Any]) -> str:
     health, hunger, dimension, biome, entities = _context_observation_parts(observation)
     entity_keys: set[str] = set()
     for entity in entities:
-        name = _label(entity.get("name")) or _label(entity.get("entity_name"))
+        name = _label(entity.get("name"))
+        if not name or name.casefold() == "unknown":
+            name = _label(entity.get("entity_name"))
         # The body uses the literal placeholder "unknown" when no entity name
         # exists. Do not collapse unrelated numeric entity types into one
         # shared unknown-name context; fall back to the registry ID instead.
