@@ -76,3 +76,15 @@ outcome and persists its updated snapshot.
 This is diagnostic/predictive infrastructure only. It does not choose actions,
 change reward, override the policy, or alter PPO checkpoint dimensions. Use an
 isolated database first and run the full regression suite before live testing.
+
+
+## Execution evidence for predictive evaluation
+
+The offline evaluator only trains and scores on transitions whose action has a
+matching positive execution event for the same run, observation sequence, and
+action name. It accepts successful `neural_action_outcome` records from the
+neural policy and body `action_applied` records. Explicit failures, overrides,
+and transitions with missing or mismatched execution evidence are excluded.
+This prevents the predictor from learning outcomes for an action that the body
+never actually carried out. Older logs without these events are conservatively
+treated as unconfirmed and will not contribute to evaluation.
