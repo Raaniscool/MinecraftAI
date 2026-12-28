@@ -113,8 +113,7 @@ def _risk_concepts(
     if hunger is not None and hunger <= 6.0:
         concepts.add("state:low_hunger")
 
-    # Status effects are observed state, not pre-labelled as harmful. Their
-    # association changes only after MINEBRAIN experiences damage or death.
+    # Explicit damage-source cues come from Mineflayer events, not proximity.
     damage_sources = observation.get("recent_damage_sources")
     if isinstance(damage_sources, list):
         for source in damage_sources:
@@ -129,6 +128,8 @@ def _risk_concepts(
             if source_name is not None:
                 concepts.add(f"damage_source:{source_name}")
 
+    # Status effects are observed state, not pre-labelled as harmful.
+    # Their association changes only after observed negative or safe outcomes.
     status_effects = observation.get("status_effects")
     if isinstance(status_effects, list):
         for effect in status_effects:
