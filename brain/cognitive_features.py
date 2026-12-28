@@ -55,7 +55,10 @@ COGNITIVE_FEATURE_NAMES = (
 )
 COGNITIVE_FEATURE_COUNT = len(COGNITIVE_FEATURE_NAMES)
 COGNITIVE_FEATURE_SCHEMA_SHA256 = hashlib.sha256(
-    ("cognitive-feature-schema-v1\n" + "\n".join(COGNITIVE_FEATURE_NAMES)).encode("utf-8")
+    (
+        f"cognitive-feature-schema-v{COGNITIVE_FEATURE_SCHEMA_VERSION}\n"
+        + "\n".join(COGNITIVE_FEATURE_NAMES)
+    ).encode("utf-8")
 ).hexdigest()
 
 
@@ -140,12 +143,20 @@ def expand_first_layer_weight(
     separately update observation/checkpoint schema metadata and test a
     disposable checkpoint copy.
     """
-    for value, field in (
-        (expected_input_size, "expected_input_size"),
-        (appended_feature_count, "appended_feature_count"),
+    if (
+        isinstance(expected_input_size, bool)
+        or not isinstance(expected_input_size, int)
+        or expected_input_size < 1
     ):
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(f"{field} must be a positive integer.")
+        raise ValueError("expected_input_size must be a positive integer.")
+    if (
+        isinstance(appended_feature_count, bool)
+        or not isinstance(appended_feature_count, int)
+        or appended_feature_count != COGNITIVE_FEATURE_COUNT
+    ):
+        raise ValueError(
+            "appended_feature_count must match the current cognitive feature schema."
+        )
 
     shape = getattr(weight, "shape", None)
     if (

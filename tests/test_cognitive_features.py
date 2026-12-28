@@ -1,6 +1,7 @@
 """Tests for the fixed-schema cognitive feature adapter."""
 from __future__ import annotations
 
+import hashlib
 import math
 import unittest
 
@@ -38,6 +39,13 @@ class CognitiveFeatureTests(unittest.TestCase):
         self.assertEqual(COGNITIVE_FEATURE_COUNT, 8 + 11 * len(COGNITIVE_ACTION_NAMES))
         self.assertEqual(COGNITIVE_FEATURE_COUNT, len(COGNITIVE_FEATURE_NAMES))
         self.assertEqual(len(COGNITIVE_FEATURE_SCHEMA_SHA256), 64)
+        expected_hash = hashlib.sha256(
+            (
+                f"cognitive-feature-schema-v{COGNITIVE_FEATURE_SCHEMA_VERSION}\n"
+                + "\n".join(COGNITIVE_FEATURE_NAMES)
+            ).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(COGNITIVE_FEATURE_SCHEMA_SHA256, expected_hash)
         self.assertEqual(len(set(COGNITIVE_FEATURE_NAMES)), COGNITIVE_FEATURE_COUNT)
         self.assertIn("attack_entity", COGNITIVE_ACTION_NAMES)
 
@@ -181,6 +189,12 @@ class CognitiveFeatureTests(unittest.TestCase):
             expand_first_layer_weight(torch.zeros(4, 8), expected_input_size=True)
         with self.assertRaises(ValueError):
             expand_first_layer_weight(torch.zeros(4, 8), expected_input_size=8, appended_feature_count=0)
+        with self.assertRaises(ValueError):
+            expand_first_layer_weight(
+                torch.zeros(4, 8),
+                expected_input_size=8,
+                appended_feature_count=COGNITIVE_FEATURE_COUNT - 1,
+            )
         with self.assertRaises(ValueError):
             expand_first_layer_weight([[0.0]], expected_input_size=1)
 
