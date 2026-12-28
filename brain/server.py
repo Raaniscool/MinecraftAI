@@ -12,6 +12,7 @@ from typing import Any
 
 from .actions import ACTION_NAMES
 from .agent import BrainAgent, DEFAULT_TRAINED_CHECKPOINT_PATH
+from .cognitive_runtime import CognitiveRuntime
 from .encoder import OBSERVATION_SIZE
 from .rewards import ExplorationReward
 from memory.cognitive import CognitiveMemory
@@ -76,6 +77,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         reward_components: dict[str, float],
         done: bool,
         cognitive: CognitiveMemory,
+        cognitive_runtime: CognitiveRuntime,
+        policy_action_executed: bool,
+        death_observed: bool = False,
     ) -> None:
         record_transition(
             connection,
@@ -100,6 +104,22 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             done=done,
             observation_sequence=pending["observation_sequence"],
         )
+        runtime_update = cognitive_runtime.complete_transition(
+            connection,
+            pending["observation"],
+            pending["action_name"],
+            next_observation,
+            reward=reward,
+            policy_action_executed=policy_action_executed,
+            death_observed=death_observed,
+            prediction=pending.get("predicted_outcome"),
+        )
+        if runtime_update["world_model_updated"]:
+            logging.info(
+                "World model updated | action=%s | prediction_error=%s",
+                pending["action_name"],
+                runtime_update["prediction_error"],
+            )
         if memory_update["episode_stored"]:
             logging.info(
                 "Memory consolidated | reason=%s | salience=%.3f | surprise=%.3f",
@@ -111,6 +131,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         if next_observation_sequence is not None:
             next_observation["memory_context"] = cognitive.observe(
                 next_observation, next_observation_sequence
+            )
+            next_observation["cognitive_signals"] = cognitive_runtime.observe(
+                connection, next_observation
             )
 
         metrics = None
@@ -214,6 +237,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         ):
             raise ValueError("A brain connection cannot switch agent or run identity.")
         cognitive = cognitive_holder[0]
+        cognitive_runtime = self.server.get_cognitive_runtime(connection, agent_id)
 
         response: dict[str, Any] = {
             "ok": True,
@@ -233,6 +257,32 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                         if pending is not None else None
                     ),
                 )
+
+            # Execution telemetry is separate from reward. Only accept evidence
+            # matching the pending policy action and its originating observation.
+            event_sequence = payload.get("observation_sequence")
+            event_action = payload.get("action_name")
+            event_matches_pending = (
+                pending is not None
+                and isinstance(event_sequence, int)
+                and not isinstance(event_sequence, bool)
+                and event_sequence == pending.get("observation_sequence")
+                and event_action == pending.get("action_name")
+            )
+            if event_matches_pending and event_name == "neural_action_outcome":
+                if (
+                    payload.get("source") == "neural_policy"
+                    and isinstance(payload.get("success"), bool)
+                ):
+                    pending["policy_action_executed"] = payload["success"]
+            elif event_matches_pending and event_name == "action_applied":
+                if isinstance(payload.get("success"), bool):
+                    pending["policy_action_executed"] = payload["success"]
+                elif (
+                    payload.get("policy_action_name") == pending.get("action_name")
+                    and payload.get("safety_overridden") is False
+                ):
+                    pending["policy_action_executed"] = True
 
             non_executed_action_events = {
                 "safety_override",
@@ -256,6 +306,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 and event_matches_pending
             ):
                 pending["policy_trainable"] = False
+                pending["policy_action_executed"] = False
                 boundary_marked = self.server.agent.mark_rollout_boundary()
                 exclusion_label = {
                     "safety_override": "Safety override",
@@ -284,6 +335,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     reward_components=components,
                     done=True,
                     cognitive=cognitive,
+                    cognitive_runtime=cognitive_runtime,
+                    policy_action_executed=bool(pending.get("policy_action_executed", False)),
+                    death_observed=(event_name == "death"),
                 )
                 pending = None
                 pending_holder[0] = None
@@ -319,12 +373,20 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 reward_components=components,
                 done=False,
                 cognitive=cognitive,
+                cognitive_runtime=cognitive_runtime,
+                policy_action_executed=bool(pending.get("policy_action_executed", False)),
             )
         else:
             reward_tracker.observe_initial(observation)
             observation["memory_context"] = cognitive.observe(observation, sequence)
+            observation["cognitive_signals"] = cognitive_runtime.observe(
+                connection, observation
+            )
 
         decision = self.server.agent.choose_action(observation)
+        selected_prediction = cognitive_runtime.predict(
+            observation, decision["action_name"]
+        )
         decision_id = record_decision(
             connection,
             agent_id,
@@ -348,10 +410,16 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             "old_log_probability": decision["log_probability"],
             "value_estimate": decision["value_estimate"],
             "policy_trainable": True,
+            "policy_action_executed": False,
+            "predicted_outcome": selected_prediction,
         }
         pending_holder[0] = pending
 
         response["decision_id"] = decision_id
+        response["cognition"] = {
+            "motivation": observation.get("cognitive_signals", {}),
+            "selected_action_prediction": selected_prediction,
+        }
         response["action"] = {
             "name": decision["action_name"],
             **decision["action_parameters"],
@@ -386,7 +454,18 @@ class BrainServer(socketserver.ThreadingTCPServer):
         self.database_path = Path(database_path)
         self.agent = agent
         self.agent_lock = threading.Lock()
+        self.cognitive_runtimes: dict[str, CognitiveRuntime] = {}
         super().__init__((HOST, port), BrainRequestHandler)
+
+    def get_cognitive_runtime(
+        self, connection: sqlite3.Connection, agent_id: str
+    ) -> CognitiveRuntime:
+        """Reuse one persisted cognitive runtime per agent across runs/connections."""
+        runtime = self.cognitive_runtimes.get(agent_id)
+        if runtime is None:
+            runtime = CognitiveRuntime(connection, agent_id)
+            self.cognitive_runtimes[agent_id] = runtime
+        return runtime
 
 
 def main() -> None:
