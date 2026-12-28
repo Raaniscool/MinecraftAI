@@ -10,6 +10,7 @@ from pathlib import Path
 
 from memory.store import open_database, record_message
 from memory.world_model_eval import (
+    _decode_record,
     evaluate_transition_model,
     _load_transition_samples,
 )
@@ -338,6 +339,18 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(before_records, after_records)
         self.assertEqual(before_transitions, after_transitions)
         self.assertEqual(before_tables, after_tables)
+
+    def test_compressed_decoder_does_not_require_plain_json_payload(self):
+        payload = {
+            "health": 15.0,
+            "hunger": 12.0,
+            "biome": "plains",
+            "nearby_entities": [],
+        }
+        encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        compressed = zlib.compress(encoded, level=6)
+        decoded = _decode_record(None, "zlib-json-v1", compressed)
+        self.assertEqual(decoded, payload)
 
     def test_evaluator_reads_compressed_record_payloads(self):
         for index in range(14):

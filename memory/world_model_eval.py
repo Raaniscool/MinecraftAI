@@ -26,7 +26,7 @@ OVERRIDE_EVENTS = {
 
 
 def _decode_record(
-    payload_json: str,
+    payload_json: str | None,
     payload_codec: str | None,
     payload_zlib: bytes | None,
 ) -> dict[str, Any]:
@@ -237,14 +237,18 @@ def _load_transition_samples(
                 # explicit death target but do not invent health/hunger deltas.
                 current = {}
             else:
-                if row["next_record_payload_json"] is None:
+                next_codec = row["next_record_payload_codec"]
+                next_json = row["next_record_payload_json"]
+                next_zlib = row["next_record_payload_zlib"]
+                if next_codec in (None, "", "none") and next_json is None:
                     invalid_count += 1
                     continue
-                current = _decode_record(
-                    row["next_record_payload_json"],
-                    row["next_record_payload_codec"],
-                    row["next_record_payload_zlib"],
-                )
+                if next_codec == "zlib-json-v1" and not isinstance(
+                    next_zlib, (bytes, bytearray, memoryview)
+                ):
+                    invalid_count += 1
+                    continue
+                current = _decode_record(next_json, next_codec, next_zlib)
             reward = _finite(row["reward"])
             action_name = row["action_name"]
             if reward is None or not isinstance(action_name, str) or not action_name:
