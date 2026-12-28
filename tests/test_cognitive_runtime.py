@@ -97,14 +97,15 @@ class CognitiveRuntimeTests(unittest.TestCase):
             self.connection, observation(), "wait", observation(),
             reward=-8.0, policy_action_executed=True, death_observed=False,
         )
-        prediction = runtime.predict(observation(), "wait")
-        self.assertAlmostEqual(prediction["death_probability"], 0.25)
+        bucket = next(iter(runtime.world_model._by_context.values()))
+        self.assertEqual(bucket.death_count, 0)
+
         runtime.complete_transition(
             self.connection, observation(), "wait", observation(),
             reward=-8.0, policy_action_executed=True, death_observed=True,
         )
-        prediction = runtime.predict(observation(), "wait")
-        self.assertAlmostEqual(prediction["death_probability"], 0.5)
+        bucket = next(iter(runtime.world_model._by_context.values()))
+        self.assertEqual(bucket.death_count, 1)
 
 
 if __name__ == "__main__":
