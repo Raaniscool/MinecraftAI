@@ -80,10 +80,12 @@ by it.
 ### Offline predictive evaluation
 - Opens SQLite in read-only mode.
 - Supports both plain and compressed observation payloads.
-- Requires matching positive body execution telemetry for the selected action.
-- Excludes recorded overrides, explicit action failures, and transitions without
-  confirmed execution evidence, preventing failed/unconfirmed actions from
-  contaminating predictor evaluation.
+- Requires matching body telemetry confirming that the selected policy action
+  was attempted for the same run, observation sequence, and action name.
+- Treats task success separately from execution: a failed but attempted action
+  remains a valid observed outcome for learning.
+- Excludes recorded overrides, explicit not-attempted events, and transitions
+  without matching attempt evidence.
 - Reads compressed or plain event and observation payloads.
 - Uses chronological whole-run holdout when multiple runs exist.
 - Uses prequential prediction on the held-out stream.
