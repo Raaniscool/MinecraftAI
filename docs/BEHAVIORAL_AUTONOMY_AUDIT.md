@@ -76,8 +76,9 @@ handwritten survival or resource strategy.
 3. Removed the static food-name list from both the Node executor and Python action
    mask; food availability now follows registry metadata.
 4. Tightened action execution telemetry so generic events cannot be mistaken for
-   policy execution. The body labels neural-policy action events explicitly, and
-   the brain matches source, policy action, action name, and observation sequence.
+   policy execution. The body emits an immediate `neural_action_attempted` marker
+   at dispatch, then a separate outcome event, and the brain matches source,
+   policy action, action name, and observation sequence.
 5. Separated `attempted` from task `success`: failed but dispatched actions remain
    available as negative experience, while rejected/unattempted/overridden actions
    are excluded.

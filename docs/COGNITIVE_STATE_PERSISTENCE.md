@@ -52,11 +52,24 @@ The load helpers return the reconstructed object and its current revision. The
 caller remains responsible for saving at appropriate checkpoints and for handling
 revision conflicts.
 
-## Current limits
+## Live brain-server integration
 
-This module is not automatically called by the brain server. It does not yet
-persist PPO checkpoint weights or optimizer state, and it does not save every
-observation. The state store is a compact snapshot layer that a later server
-integration can call at safe transition/rollout boundaries.
+`brain.cognitive_runtime.CognitiveRuntime` loads one runtime per agent and updates
+it from received observations and attempted-action transitions. The brain server
+keeps these objects synchronized across request handlers.
 
-Use a copied or isolated database for initial integration testing.
+Motivation state is saved on the first observation and then batched across 16
+observations. World-model snapshots are saved on the first eligible transition,
+then batched across 16 attempted transitions, with death-triggered saves. Dirty
+state is also flushed at completed transition boundaries, body-connection
+disconnects, and server shutdown. These boundaries limit routine serialization
+while reducing loss of recent in-memory updates after normal restarts.
+
+The runtime persists only the predictor and intrinsic-motivation snapshots. It
+does not persist PPO checkpoint weights or optimizer state and does not save every
+observation. Raw observations and transitions remain in the existing experience
+tables.
+
+Use a copied or isolated database for initial integration testing. The research
+branch still needs full Python/Node execution and live-Minecraft validation before
+this integration should be ported into the user's newer local v11 checkout.

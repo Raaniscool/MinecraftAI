@@ -45,8 +45,8 @@ by it.
   observed death frequency.
 - Uses action/context, action-wide, and global support with backoff.
 - Reports uncertainty and support.
-- Rejects samples by default unless the caller explicitly confirms the policy action
-  actually executed.
+- Learns only from policy actions with matching attempt evidence; failed-but-attempted
+  actions remain useful outcomes, while never-issued or overridden actions are excluded.
 - Supports versioned JSON snapshots.
 - Context identity prefers stable entity names and falls back to legacy numeric
   registry identifiers, preserving recall from older snapshots.
@@ -104,16 +104,18 @@ state to the brain-server lifecycle through `brain.cognitive_runtime.CognitiveRu
 - Versioned predictor and motivation snapshots are loaded from SQLite and saved
   with optimistic revision checks.
 - Motivation snapshots are batched across 16 observations; world-model snapshots
-  are batched across 16 confirmed transitions. Both flush at transition boundaries
-  where appropriate and on clean server shutdown.
+  are batched across 16 attempted transitions. Dirty state flushes at completed
+  transition boundaries, body disconnects, and server shutdown.
 - Every received observation updates bounded need and context-novelty signals.
 - The server returns motivation diagnostics, a prediction for the selected action,
   and bounded consolidated/semantic/transferred-memory recall in an additive
   `cognition` response field. These remain diagnostic side-channel data.
-- Completed transitions update the world model only when matching body telemetry
-  confirms that the pending policy action was executed.
-- Unexecuted, failed, overridden, or mismatched action events are excluded from the
-  predictor and prediction-progress estimate.
+- Completed transitions update the world model when an immediate
+  `neural_action_attempted` event matches the pending action and observation.
+- The attempt marker is emitted before asynchronous work completes, so death or
+  disconnect during an action does not erase evidence that it was issued.
+- Never-issued, overridden, or mismatched actions are excluded; failed but
+  attempted actions remain in the predictor and prediction-progress estimate.
 - Death frequency is updated only when an explicit death event is observed.
 - The predictor and motivation state do not select actions, change reward, override
   the policy, or add PPO inputs. Existing checkpoint dimensions are unchanged.

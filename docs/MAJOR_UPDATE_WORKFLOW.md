@@ -115,12 +115,14 @@ policy-selected goals, manual user commands, and low-level validity checks.
 
 ## Separating action attempts from task outcomes
 
-The live body emits `attempted: true` after a policy action has been dispatched,
-regardless of whether the requested task succeeds. The brain uses attempt
-evidence to decide whether a transition belongs in predictive learning; reward,
-health/hunger changes, movement, and explicitly observed death describe the
-result. Actions rejected before dispatch or overridden by another controller
-are not counted as attempted.
+The live body emits a `neural_action_attempted` event immediately when a policy
+action is dispatched, before waiting for an asynchronous result. The later
+`neural_action_outcome` event records task success or failure separately. This
+preserves attempt evidence if death or a disconnect interrupts the operation.
+The brain uses the immediate marker to decide whether a transition belongs in
+predictive learning; reward, health/hunger changes, movement, and explicitly
+observed death describe the result. Actions rejected before dispatch or overridden
+by another controller are not counted as attempted.
 
 
 ## Bounded cognitive-memory recall
@@ -143,3 +145,9 @@ yet connected to PPO. Porting to the newer local v11 checkout requires increasin
 the observation width by 261, preserving all existing input-weight columns,
 zero-initializing the new tail, bumping schema/checkpoint versions, and testing
 migration on disposable copies. See `COGNITIVE_FEATURE_SCHEMA.md`.
+
+
+Cognitive snapshots are also flushed when a body connection closes, in addition
+to transition boundaries and clean server shutdown. This protects the latest
+batched memory state when the body process is restarted while the brain server
+remains running.
