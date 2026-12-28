@@ -56,6 +56,16 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             context_key_for_observation(second),
         )
 
+    def test_unknown_placeholder_falls_back_to_numeric_entity_identity(self):
+        first = observation(entities=(731,))
+        second = observation(entities=(999,))
+        first["nearby_entities"][0]["name"] = "unknown"
+        second["nearby_entities"][0]["name"] = "unknown"
+        self.assertNotEqual(
+            context_key_for_observation(first),
+            context_key_for_observation(second),
+        )
+
     def test_old_numeric_contexts_remain_available_as_prediction_fallback(self):
         before = observation()
         legacy_key = legacy_context_key_for_observation(before)

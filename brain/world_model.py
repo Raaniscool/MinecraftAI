@@ -82,7 +82,10 @@ def context_key_for_observation(observation: dict[str, Any]) -> str:
     entity_keys: set[str] = set()
     for entity in entities:
         name = _label(entity.get("name")) or _label(entity.get("entity_name"))
-        if name:
+        # The body uses the literal placeholder "unknown" when no entity name
+        # exists. Do not collapse unrelated numeric entity types into one
+        # shared unknown-name context; fall back to the registry ID instead.
+        if name and name.casefold() != "unknown":
             entity_keys.add("name:" + name.casefold())
             continue
         value = entity.get("entity_type_id")
