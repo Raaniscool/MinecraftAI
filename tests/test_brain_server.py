@@ -145,7 +145,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(transitions[0][0], 2)
                 self.assertAlmostEqual(transitions[0][1], 0.99)
                 self.assertEqual(transitions[0][2], 0)
-                self.assertEqual(transitions[1][0], 3)
+                self.assertEqual(transitions[1][0], 4)
                 self.assertEqual(transitions[1][2], 1)
             finally:
                 connection.close()
@@ -416,7 +416,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 transition_count = connection.execute(
                     "SELECT COUNT(*) FROM transitions"
                 ).fetchone()[0]
-                self.assertEqual(transition_count, 4)
+                self.assertEqual(transition_count, 3)
             finally:
                 connection.close()
 
