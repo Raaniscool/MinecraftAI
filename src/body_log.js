@@ -10,6 +10,7 @@ const VISIBLE_EVENTS = new Set([
   "adapter_disconnected",
   "health_decreased",
   "health_increased",
+  "damage_taken",
   "hunger_decreased",
   "hunger_increased",
   "status_effect_applied",
@@ -45,6 +46,8 @@ const DETAIL_KEYS = [
   "action_name",
   "target_name",
   "target_id",
+  "source_name",
+  "source_type",
   "effect_name",
   "effect_id",
   "amplifier",
@@ -93,7 +96,7 @@ function compactNumber(value) {
 
 function targetName(details) {
   return shortText(
-    details.target_name || details.effect_name || details.food_item ||
+    details.target_name || details.source_name || details.effect_name || details.food_item ||
     details.item_name || details.block_name || details.action_name ||
     details.command || details.category
   );
@@ -117,6 +120,7 @@ function compactSummary(eventType, details) {
     case "adapter_disconnected": return "DISCONNECTED";
     case "health_decreased":
     case "health_increased": return `HP ${transition}`.trim();
+    case "damage_taken": return `HIT BY ${target || "unknown"}`;
     case "hunger_decreased":
     case "hunger_increased": return `FOOD ${transition}`.trim();
     case "status_effect_applied":
