@@ -184,3 +184,13 @@ as requiring a real test run before merging or live integration.
 
 Live memory retrieval now caps consolidated and transferred cluster candidate scans
 at 2,048 by default and reports when that candidate cap is reached.
+
+## Fixed cognitive feature adapter
+
+A port-ready fixed-schema encoder now lives in `brain/cognitive_features.py`.
+It produces 250 normalized features: motivation signals with known-value masks,
+plus per-action empirical outcome predictions. The feature schema has a version
+and SHA-256 fingerprint. It does not select actions, change rewards, mutate the
+cognitive models, or change the research branch's PPO/checkpoint dimensions.
+See `docs/COGNITIVE_FEATURE_SCHEMA.md` for the exact order and the required v11
+checkpoint migration steps.
