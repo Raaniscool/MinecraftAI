@@ -21,6 +21,7 @@ MEMORY_FEATURE_COUNT = (
 )
 WORKING_MEMORY_CAPACITY = 16
 RECENT_OUTCOME_CAPACITY = 16
+DEATH_CREDIT_WINDOW = 8
 IMPORTANT_EPISODE_LIMIT = 512
 IMPORTANT_EPISODE_THRESHOLD = 0.65
 PRIOR_ALPHA = 0.5
@@ -111,6 +112,23 @@ def _risk_concepts(
         concepts.add("state:low_health")
     if hunger is not None and hunger <= 6.0:
         concepts.add("state:low_hunger")
+
+    # Status effects are observed state, not pre-labelled as harmful. Their
+    # association changes only after MINEBRAIN experiences damage or death.
+    status_effects = observation.get("status_effects")
+    if isinstance(status_effects, list):
+        for effect in status_effects:
+            if not isinstance(effect, dict):
+                continue
+            name = _concept_token(effect.get("name"))
+            effect_id = _finite_number(effect.get("id"))
+            label = name or (
+                f"id_{int(effect_id)}"
+                if effect_id is not None and effect_id >= 0
+                else None
+            )
+            if label is not None:
+                concepts.add(f"status_effect:{label}")
 
     inventory = observation.get("inventory")
     if isinstance(inventory, dict):
@@ -520,6 +538,13 @@ class CognitiveMemory:
             self.connection, self.agent_id, observation, limit=8
         )
 
+        death_stats = self._nel_association("outcome:death")
+        death_experience = {
+            "observed_deaths": int(death_stats["death_count"]),
+            "death_is_negative": death_stats["death_count"] > 0,
+            "evidence_basis": "explicit_terminal_death_event",
+        }
+
         return {
             "features": [_unit(value) for value in features],
             "entity_features": entity_features,
@@ -534,6 +559,7 @@ class CognitiveMemory:
                 "evidence_basis": "observed_context_outcome_co_occurrence",
                 "causal_claim_allowed": False,
             },
+            "death_experience": death_experience,
             "consolidated_memories": consolidated_memories,
             "semantic_associations": semantic_associations,
             "transferred_memories": transferred_memories,
@@ -551,9 +577,38 @@ class CognitiveMemory:
             "entity_type_ids": tuple(sorted(groups)),
             "health": _unit(_number(observation.get("health"), 0.0) / 20.0),
             "hunger": _unit(_number(observation.get("hunger"), 0.0) / 20.0),
+            # Keep only compact non-entity cues for temporal death credit.
+            # Entity attribution remains separately gated by an observed
+            # single-mob context and a dispatched policy action.
+            "risk_concepts": tuple(
+                _risk_concepts(observation, include_entity_cues=False)
+            ),
         })
         context["working_memory_size"] = len(self.working)
         return context
+
+    def _death_credit_concepts(self) -> list[str]:
+        """Return final or repeatedly observed cues from the short pre-death window."""
+        recent = list(self.working)[-DEATH_CREDIT_WINDOW:]
+        if not recent:
+            return []
+
+        counts: dict[str, int] = {}
+        for entry in recent:
+            cues = entry.get("risk_concepts", ())
+            if not isinstance(cues, (tuple, list, set)):
+                continue
+            for cue in set(cues):
+                if isinstance(cue, str) and cue:
+                    counts[cue] = counts.get(cue, 0) + 1
+
+        final_cues = set(recent[-1].get("risk_concepts", ()))
+        # A cue can receive death credit if it was present at the final
+        # observation, or if it persisted across multiple recent observations.
+        return sorted(
+            cue for cue, count in counts.items()
+            if count >= 2 or cue in final_cues
+        )
 
     def learn_transition(
         self,
@@ -573,13 +628,24 @@ class CognitiveMemory:
         # Environmental/state cues are valid observed experience even when a
         # policy action was overridden. Individual mob cues are only updated
         # from a dispatched policy transition to avoid false action attribution.
-        context_concepts = _risk_concepts(
+        context_concept_set = set(_risk_concepts(
             previous, include_entity_cues=policy_action_attempted
-        )
+        ))
         old_health = _number(previous.get("health"), 0.0)
         new_health = _number(current.get("health"), old_health)
         health_loss = max(0.0, old_health - new_health)
         death = _number(reward_components.get("death"), 0.0) < -0.001
+        death_credit_concepts: list[str] = []
+        if death:
+            death_credit_concepts = self._death_credit_concepts()
+            context_concept_set.update(death_credit_concepts)
+        context_concepts_updated = len(context_concept_set)
+        # Store an explicit, durable marker for the observed terminal event.
+        # It is never inferred from a disconnect, kick, or ordinary run end.
+        if death:
+            context_concept_set.add("outcome:death")
+        context_concepts = sorted(context_concept_set)
+
         low_state_penalty = (
             _number(reward_components.get("low_health_state"), 0.0) < -0.001
             or _number(reward_components.get("low_hunger_state"), 0.0) < -0.001
@@ -730,7 +796,11 @@ class CognitiveMemory:
         self.recent_outcomes.append(1 if harmful else 0)
         return {
             "entity_types_updated": len(attributable_entity_ids),
-            "context_concepts_updated": len(context_concepts),
+            "context_concepts_updated": context_concepts_updated,
+            "death_credit_concepts": death_credit_concepts[:8],
+            "death_credit_window_observations": min(
+                len(self.working), DEATH_CREDIT_WINDOW
+            ) if death else 0,
             "harm_observed": harmful,
             "death_observed": death,
             "surprise": round(_unit(surprise), 5),
