@@ -10,6 +10,7 @@ from brain.server import (
     _record_policy_override_evidence,
     _policy_transition_has_observed_outcome,
     _policy_transition_is_trainable,
+    _finalize_disconnected_policy_rollout,
     _terminal_event_has_observed_outcome,
 )
 
@@ -23,6 +24,54 @@ def pending() -> dict:
 
 
 class PolicyExecutionEvidenceTests(unittest.TestCase):
+    def test_disconnect_rollout_finalizer_marks_boundary_and_discards_single_sample(self):
+        calls = []
+
+        class FakeAgent:
+            def mark_rollout_boundary(self):
+                calls.append("boundary")
+                return True
+
+            def flush_rollout(self, minimum_size=2):
+                calls.append(("flush", minimum_size))
+                return None
+
+            def discard_partial_rollout(self):
+                calls.append("discard")
+                return 1
+
+        result = _finalize_disconnected_policy_rollout(
+            FakeAgent(),
+            {"action_name": "move_forward"},
+        )
+        self.assertEqual(calls, ["boundary", ("flush", 2), "discard"])
+        self.assertTrue(result["pending_action_censored"])
+        self.assertTrue(result["boundary_marked"])
+        self.assertEqual(result["discarded_samples"], 1)
+        self.assertFalse(result["rollout_flushed"])
+
+    def test_disconnect_rollout_finalizer_flushes_valid_batch(self):
+        calls = []
+
+        class FakeAgent:
+            def mark_rollout_boundary(self):
+                calls.append("boundary")
+                return False
+
+            def flush_rollout(self, minimum_size=2):
+                calls.append(("flush", minimum_size))
+                return {"update_count": 1.0}
+
+            def discard_partial_rollout(self):
+                calls.append("discard")
+                return 0
+
+        result = _finalize_disconnected_policy_rollout(FakeAgent(), None)
+        self.assertEqual(calls, ["boundary", ("flush", 2)])
+        self.assertFalse(result["pending_action_censored"])
+        self.assertTrue(result["rollout_flushed"])
+        self.assertEqual(result["discarded_samples"], 0)
+
     def test_server_flushes_agent_runtime_under_request_lock_on_disconnect(self):
         import threading
 

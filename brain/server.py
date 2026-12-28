@@ -74,6 +74,24 @@ def _policy_transition_is_trainable(
     )
 
 
+def _finalize_disconnected_policy_rollout(
+    agent: Any,
+    pending: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Close GAE at a body-connection boundary and discard undersized batches."""
+    boundary_marked = agent.mark_rollout_boundary()
+    metrics = agent.flush_rollout(minimum_size=2)
+    discarded = 0
+    if metrics is None:
+        discarded = agent.discard_partial_rollout()
+    return {
+        "pending_action_censored": isinstance(pending, dict),
+        "boundary_marked": bool(boundary_marked),
+        "discarded_samples": int(discarded),
+        "rollout_flushed": metrics is not None,
+    }
+
+
 def _terminal_event_has_observed_outcome(event_name: str) -> bool:
     """Only explicit death events provide an observed terminal transition."""
     return event_name == "death"
@@ -369,6 +387,27 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     self._reply({"ok": False, "error": str(error)})
                     logging.warning("Rejected message from %s: %s", peer, error)
         finally:
+            try:
+                with self.server.agent_lock:
+                    abandoned_pending = pending_holder[0]
+                    pending_holder[0] = None
+                    if abandoned_pending is not None:
+                        logging.warning(
+                            "Body disconnected with pending policy action %s; "
+                            "its unobserved outcome was censored.",
+                            abandoned_pending.get("action_name", "unknown"),
+                        )
+                    rollout_result = _finalize_disconnected_policy_rollout(
+                        self.server.agent, abandoned_pending
+                    )
+                    if rollout_result["discarded_samples"]:
+                        logging.warning(
+                            "Discarded %s undersized PPO sample(s) at body "
+                            "disconnect; GAE was not allowed to cross the run boundary.",
+                            rollout_result["discarded_samples"],
+                        )
+            except Exception:
+                logging.exception("Failed to finalize PPO rollout after body disconnect")
             if cognitive_holder[0] is not None:
                 try:
                     self.server.flush_agent_cognitive_state(
