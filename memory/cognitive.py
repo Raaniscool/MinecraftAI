@@ -219,8 +219,10 @@ def _risk_concepts(
     return sorted(concepts)[:24]
 
 
-def _damage_source_entity_ids(observation: dict[str, Any]) -> tuple[int, ...]:
-    """Return non-player entity IDs explicitly reported as recent damage sources."""
+def _damage_source_entity_ids(
+    observation: dict[str, Any], *, max_age_ms: int | None = 1500
+) -> tuple[int, ...]:
+    """Return non-player mob IDs with a fresh, explicit damage-source event."""
     sources = observation.get("recent_damage_sources")
     if not isinstance(sources, list):
         return ()
@@ -229,6 +231,13 @@ def _damage_source_entity_ids(observation: dict[str, Any]) -> tuple[int, ...]:
         if not isinstance(source, dict):
             continue
         if source.get("type") != "mob" or source.get("username"):
+            continue
+        age = _finite_number(source.get("age_ms"))
+        if (
+            max_age_ms is not None
+            and age is not None
+            and age > max_age_ms
+        ):
             continue
         raw_id = source.get("entity_type_id")
         if (
@@ -686,32 +695,53 @@ class CognitiveMemory:
         if not isinstance(policy_action_attempted, bool):
             raise ValueError("policy_action_attempted must be a boolean.")
         groups = _entity_groups(previous)
-        # Nearby entities are context, not evidence that they caused harm.
-        # Only explicit body damage-source telemetry can create entity cues.
-        context_concept_set = set(_risk_concepts(
-            previous, include_entity_cues=False
-        ))
+        current_groups = _entity_groups(current)
         old_health = _number(previous.get("health"), 0.0)
         new_health = _number(current.get("health"), old_health)
         health_loss = max(0.0, old_health - new_health)
         death = _number(reward_components.get("death"), 0.0) < -0.001
-        death_credit_concepts: list[str] = []
-        if death:
-            death_credit_concepts = self._death_credit_concepts()
-            context_concept_set.update(death_credit_concepts)
-        # Store an explicit, durable marker for the observed terminal event.
-        # It is never inferred from a disconnect, kick, or ordinary run end.
-        if death:
-            context_concept_set.add("outcome:death")
-        context_concepts_updated = len(context_concept_set)
-        context_concepts = sorted(context_concept_set)
-
         low_state_penalty = (
             _number(reward_components.get("low_health_state"), 0.0) < -0.001
             or _number(reward_components.get("low_hunger_state"), 0.0) < -0.001
         )
-        harmful = health_loss > 0.01 or death or low_state_penalty
+        # A damage-source event itself is evidence of a hit, even if the health
+        # packet changed just before/after the observation boundary.
+        source_age_limit = None if death else 1500
+        damage_source_ids = set(
+            _damage_source_entity_ids(previous, max_age_ms=source_age_limit)
+        ) | set(
+            _damage_source_entity_ids(current, max_age_ms=source_age_limit)
+        )
+        harmful = (
+            health_loss > 0.01
+            or death
+            or low_state_penalty
+            or bool(damage_source_ids)
+        )
         actual_harm = 1.0 if harmful else 0.0
+
+        # Nearby entities receive exposure counts, not blame. Only mobs
+        # explicitly identified by the damage event receive a negative update.
+        observed_entity_ids = tuple(sorted(
+            set(groups) | set(current_groups) | damage_source_ids
+        ))[:8]
+        context_concept_set = set(_risk_concepts(
+            previous, include_entity_cues=False
+        ))
+        current_concepts = _risk_concepts(current, include_entity_cues=False)
+        context_concept_set.update(
+            cue for cue in current_concepts
+            if cue.startswith("damage_source:")
+        )
+        death_credit_concepts: list[str] = []
+        if death:
+            death_credit_concepts = self._death_credit_concepts()
+            context_concept_set.update(death_credit_concepts)
+            # Store an explicit, durable marker for the observed terminal event.
+            # It is never inferred from a disconnect, kick, or ordinary run end.
+            context_concept_set.add("outcome:death")
+        context_concepts_updated = len(context_concept_set)
+        context_concepts = sorted(context_concept_set)
 
         prior_predictions: list[float] = []
         unknown_count = 0
@@ -758,14 +788,10 @@ class CognitiveMemory:
         death_credit_window_observations = (
             min(len(self.working), DEATH_CREDIT_WINDOW) if death else 0
         )
-        attributable_entity_ids = (
-            _damage_source_entity_ids(previous)
-            if health_loss > 0.01 or death
-            else ()
-        )
+        attributable_entity_ids = tuple(sorted(damage_source_ids))
 
         with self.connection:
-            for entity_type_id in attributable_entity_ids:
+            for entity_type_id in observed_entity_ids:
                 self.connection.execute(
                     """
                     INSERT INTO entity_associations(
@@ -781,9 +807,9 @@ class CognitiveMemory:
                     """,
                     (
                         self.agent_id, entity_type_id,
-                        1 if harmful else 0,
-                        health_loss,
-                        1 if death else 0,
+                        1 if entity_type_id in damage_source_ids and harmful else 0,
+                        health_loss if entity_type_id in damage_source_ids else 0.0,
+                        1 if death and entity_type_id in damage_source_ids else 0,
                         now_ms,
                     ),
                 )
@@ -858,7 +884,7 @@ class CognitiveMemory:
             # death and risk associations remain in SQLite.
             self.working.clear()
         return {
-            "entity_types_updated": len(attributable_entity_ids),
+            "entity_types_updated": len(observed_entity_ids),
             "context_concepts_updated": context_concepts_updated,
             "death_credit_concepts": death_credit_concepts[:8],
             "death_credit_window_observations": death_credit_window_observations,
