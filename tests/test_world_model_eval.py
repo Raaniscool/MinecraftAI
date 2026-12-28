@@ -177,15 +177,14 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(excluded, 3)
         self.assertEqual(invalid, 0)
 
-    def test_override_after_attempt_preserves_predictor_sample_but_pre_dispatch_override_excludes(self):
+    def test_pre_and_post_dispatch_overrides_are_both_censored_from_predictor(self):
         self.add_transition(1, override=True)
         self.add_transition(2, override=True, override_after_attempt=True)
         samples, excluded, invalid = _load_transition_samples(
             self.connection, self.agent_id
         )
-        self.assertEqual(len(samples), 1)
-        self.assertEqual(samples[0]["run_id"], "run-002")
-        self.assertEqual(excluded, 1)
+        self.assertEqual(samples, [])
+        self.assertEqual(excluded, 2)
         self.assertEqual(invalid, 0)
 
     def test_failed_attempts_are_learned_but_unattempted_and_unconfirmed_are_excluded(self):

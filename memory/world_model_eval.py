@@ -102,7 +102,6 @@ def _load_action_execution_evidence(
         (agent_id,),
     ).fetchall()
     execution: dict[tuple[str, int, str], bool] = {}
-    attempted_sequences: set[tuple[str, int]] = set()
     excluded: set[tuple[str, int]] = set()
     for row in events:
         payload = _decode_record(
@@ -120,13 +119,11 @@ def _load_action_execution_evidence(
             continue
         run_id = str(row["run_id"])
         if event_type in OVERRIDE_EVENTS:
-            # An override before dispatch means the selected action was never
-            # attempted. An override after the immediate attempt marker only
-            # truncates/interferes with that action; keep its observed partial
-            # outcome for prediction while PPO rollout training is excluded.
-            already_attempted = (run_id, sequence) in attempted_sequences
-            if not already_attempted:
-                excluded.add((run_id, sequence))
+            # The body does not currently capture a state snapshot at the exact
+            # interruption point. Even if the action was dispatched, the next
+            # observation may include another controller's movement, so this
+            # transition is censored rather than used as a predictive target.
+            excluded.add((run_id, sequence))
             continue
 
         action_name = payload.get("action_name")
@@ -166,8 +163,7 @@ def _load_action_execution_evidence(
             # is not used as a proxy for whether the policy tried the action.
             if executed is False or key not in execution:
                 execution[key] = executed
-            if executed is True:
-                attempted_sequences.add((run_id, sequence))
+
     return execution, excluded
 
 

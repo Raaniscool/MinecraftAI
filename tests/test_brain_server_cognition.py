@@ -8,6 +8,7 @@ from brain.server import (
     _build_cognition_payload,
     _record_policy_execution_evidence,
     _record_policy_override_evidence,
+    _policy_transition_has_observed_outcome,
     _terminal_event_has_observed_outcome,
 )
 
@@ -118,11 +119,13 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         )
         self.assertTrue(accepted)
         self.assertFalse(item["policy_action_attempted"])
+        self.assertFalse(_policy_transition_has_observed_outcome(item))
         self.assertFalse(item["policy_trainable"])
 
-    def test_override_after_dispatch_excludes_ppo_but_preserves_attempt_evidence(self):
+    def test_override_after_dispatch_keeps_attempt_but_censors_mixed_outcome(self):
         item = pending()
         item["policy_action_attempted"] = True
+        item["policy_outcome_observed"] = True
         item["policy_trainable"] = True
         accepted = _record_policy_override_evidence(
             item, "control_override", {
@@ -132,6 +135,7 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         )
         self.assertTrue(accepted)
         self.assertTrue(item["policy_action_attempted"])
+        self.assertFalse(_policy_transition_has_observed_outcome(item))
         self.assertFalse(item["policy_trainable"])
 
     def test_override_evidence_requires_matching_observation_sequence(self):

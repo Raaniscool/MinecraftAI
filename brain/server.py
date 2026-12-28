@@ -67,6 +67,17 @@ def _terminal_event_has_observed_outcome(event_name: str) -> bool:
     return event_name == "death"
 
 
+def _policy_transition_has_observed_outcome(
+    pending: dict[str, Any] | None,
+) -> bool:
+    """Return true only when an attempted action has an uncensored next outcome."""
+    return (
+        isinstance(pending, dict)
+        and pending.get("policy_action_attempted") is True
+        and pending.get("policy_outcome_observed", True) is not False
+    )
+
+
 def _record_policy_override_evidence(
     pending: dict[str, Any] | None,
     event_name: str,
@@ -92,6 +103,10 @@ def _record_policy_override_evidence(
     # that partial experience for the empirical world model, but not PPO.
     if pending.get("policy_action_attempted") is not True:
         pending["policy_action_attempted"] = False
+    # Once another controller intervenes, the next observation may include that
+    # controller's actions. The attempt remains recorded, but without a snapshot
+    # captured at the interruption point its outcome is censored for prediction.
+    pending["policy_outcome_observed"] = False
     pending["policy_trainable"] = False
     return True
 
@@ -446,7 +461,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                         done=True,
                         cognitive=cognitive,
                         cognitive_runtime=cognitive_runtime,
-                        policy_action_attempted=bool(pending.get("policy_action_attempted", False)),
+                        policy_action_attempted=_policy_transition_has_observed_outcome(pending),
                         death_observed=True,
                     )
                 else:
@@ -494,7 +509,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 done=False,
                 cognitive=cognitive,
                 cognitive_runtime=cognitive_runtime,
-                policy_action_attempted=bool(pending.get("policy_action_attempted", False)),
+                policy_action_attempted=_policy_transition_has_observed_outcome(pending),
             )
         else:
             reward_tracker.observe_initial(observation)
