@@ -1,0 +1,137 @@
+"""Tests for the fixed-schema cognitive feature adapter."""
+from __future__ import annotations
+
+import math
+import unittest
+
+from brain.cognitive_features import (
+    ACTION_OUTCOME_FEATURE_NAMES,
+    COGNITIVE_ACTION_NAMES,
+    COGNITIVE_FEATURE_COUNT,
+    COGNITIVE_FEATURE_NAMES,
+    COGNITIVE_FEATURE_SCHEMA_VERSION,
+    COGNITIVE_FEATURE_SCHEMA_SHA256,
+    MOTIVATION_FEATURE_NAMES,
+    encode_cognitive_features,
+)
+
+
+class FakeWorldModel:
+    def __init__(self, predictions=None):
+        self.predictions = predictions or {}
+        self.calls = []
+
+    def predict(self, observation, action_name):
+        self.calls.append(action_name)
+        return self.predictions.get(action_name)
+
+
+class CognitiveFeatureTests(unittest.TestCase):
+    def test_schema_is_fixed_and_excludes_direct_combat_actions(self):
+        self.assertEqual(COGNITIVE_FEATURE_SCHEMA_VERSION, 1)
+        self.assertEqual(len(MOTIVATION_FEATURE_NAMES), 8)
+        self.assertEqual(len(ACTION_OUTCOME_FEATURE_NAMES), 11)
+        self.assertEqual(COGNITIVE_FEATURE_COUNT, 8 + 11 * len(COGNITIVE_ACTION_NAMES))
+        self.assertEqual(COGNITIVE_FEATURE_COUNT, len(COGNITIVE_FEATURE_NAMES))
+        self.assertEqual(len(COGNITIVE_FEATURE_SCHEMA_SHA256), 64)
+        self.assertEqual(len(set(COGNITIVE_FEATURE_NAMES)), COGNITIVE_FEATURE_COUNT)
+        self.assertNotIn("attack_entity", COGNITIVE_ACTION_NAMES)
+
+    def test_all_features_are_finite_and_normalized(self):
+        model = FakeWorldModel({
+            "forward": {
+                "support_confidence": 0.75,
+                "expected_reward": 2.0,
+                "reward_stddev": 1.5,
+                "expected_health_delta": -2.0,
+                "expected_hunger_delta": -1.0,
+                "death_probability": 0.1,
+                "expected_movement_distance": 4.0,
+            }
+        })
+        features = encode_cognitive_features(
+            {"health": 10, "hunger": 8, "biome": "plains"},
+            {
+                "health_need": 0.5,
+                "hunger_need": 0.6,
+                "context_novelty": 1.0,
+                "learning_progress": 0.2,
+                "prediction_error": 3.0,
+            },
+            model,
+        )
+        self.assertEqual(len(features), COGNITIVE_FEATURE_COUNT)
+        self.assertTrue(all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in features))
+        self.assertEqual(tuple(model.calls), COGNITIVE_ACTION_NAMES)
+
+    def test_missing_prediction_and_missing_sensors_have_explicit_masks(self):
+        model = FakeWorldModel()
+        features = encode_cognitive_features(
+            {"biome": "plains"},
+            {"health_need": None, "hunger_need": None, "prediction_error": None},
+            model,
+        )
+        self.assertEqual(len(features), COGNITIVE_FEATURE_COUNT)
+        self.assertEqual(features[0:4], (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(features[6:8], (0.0, 0.0))
+        self.assertEqual(set(features[8:]), {0.0})
+
+    def test_missing_world_model_produces_zero_outcome_tail(self):
+        features = encode_cognitive_features(
+            {},
+            {"context_novelty": 0.5, "learning_progress": 0.25},
+            None,
+        )
+        self.assertEqual(len(features), COGNITIVE_FEATURE_COUNT)
+        self.assertEqual(set(features[8:]), {0.0})
+
+    def test_prediction_with_missing_delta_sensor_marks_it_unknown(self):
+        model = FakeWorldModel({
+            "forward": {
+                "support_confidence": 0.5,
+                "expected_reward": 0.0,
+                "reward_stddev": 0.0,
+                "expected_health_delta": None,
+                "expected_hunger_delta": -1.0,
+                "death_probability": 0.25,
+                "expected_movement_distance": None,
+            }
+        })
+        features = encode_cognitive_features({}, {}, model)
+        start = len(MOTIVATION_FEATURE_NAMES)
+        names = ACTION_OUTCOME_FEATURE_NAMES
+        index = start + COGNITIVE_ACTION_NAMES.index("forward") * len(names)
+        self.assertEqual(features[index + names.index("health_delta_known")], 0.0)
+        self.assertEqual(features[index + names.index("hunger_delta_known")], 1.0)
+        self.assertEqual(features[index + names.index("movement_distance_known")], 0.0)
+
+    def test_encoder_preserves_input_signals_and_uses_stable_action_order(self):
+        model = FakeWorldModel()
+        signals = {"health_need": 0.2, "context_novelty": 0.8}
+        before = dict(signals)
+        encode_cognitive_features({}, signals, model)
+        self.assertEqual(signals, before)
+        self.assertEqual(model.calls, list(COGNITIVE_ACTION_NAMES))
+
+    def test_invalid_arguments_and_nonfinite_signals_are_handled(self):
+        with self.assertRaises(ValueError):
+            encode_cognitive_features([], {}, None)
+        with self.assertRaises(ValueError):
+            encode_cognitive_features({}, [], None)
+        features = encode_cognitive_features(
+            {},
+            {
+                "health_need": float("nan"),
+                "hunger_need": float("inf"),
+                "context_novelty": float("nan"),
+                "learning_progress": float("inf"),
+                "prediction_error": float("nan"),
+            },
+            None,
+        )
+        self.assertTrue(all(math.isfinite(x) for x in features))
+        self.assertTrue(all(0.0 <= x <= 1.0 for x in features))
+
+
+if __name__ == "__main__":
+    unittest.main()
