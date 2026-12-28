@@ -109,6 +109,22 @@ let commandInterface = null;
 let commandTimer = null;
 let lastFoodSearchEmptyEventAt = 0;
 
+function readRecentDamageSources(now = Date.now()) {
+  while (
+    recentDamageSources.length > 0 &&
+    now - recentDamageSources[0].observed_at_ms > DAMAGE_SOURCE_MEMORY_MS
+  ) {
+    recentDamageSources.shift();
+  }
+  return recentDamageSources.map(source => ({
+    name: source.name,
+    entity_type_id: source.entity_type_id,
+    type: source.type,
+    username: source.username,
+    age_ms: Math.max(0, now - source.observed_at_ms)
+  }));
+}
+
 function recordEvent(eventType, details = {}) {
   const event = {
     ...details,
@@ -1109,20 +1125,7 @@ function getObservation() {
     })
     .sort((a, b) => a.distance - b.distance);
   const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
-  const now = Date.now();
-  while (
-    recentDamageSources.length > 0 &&
-    now - recentDamageSources[0].observed_at_ms > DAMAGE_SOURCE_MEMORY_MS
-  ) {
-    recentDamageSources.shift();
-  }
-  const recentDamageSourceSnapshot = recentDamageSources.map(source => ({
-    name: source.name,
-    entity_type_id: source.entity_type_id,
-    type: source.type,
-    username: source.username,
-    age_ms: Math.max(0, now - source.observed_at_ms)
-  }));
+  const recentDamageSourceSnapshot = readRecentDamageSources();
   const navigation = scanNavigation(bot);
   navigation.entity_count = nearbyEntitiesAll.length;
   navigation.nearest_entity = nearbyEntitiesAll.length > 0
@@ -1927,6 +1930,13 @@ function startBody() {
   });
 
   bot.on("death", () => {
+    const deathContext = {
+      recent_damage_sources: readRecentDamageSources(),
+      status_effects: readStatusEffects(bot.entity, bot.registry),
+      environment: lastObservation && lastObservation.environment
+        ? { ...lastObservation.environment }
+        : null
+    };
     recentDamageSources.length = 0;
     if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
@@ -1936,7 +1946,7 @@ function startBody() {
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
-    recordEvent("death");
+    recordEvent("death", { death_context: deathContext });
   });
 
   bot.on("respawn", () => {
