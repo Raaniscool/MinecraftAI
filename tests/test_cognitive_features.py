@@ -33,7 +33,7 @@ class FakeWorldModel:
 
 class CognitiveFeatureTests(unittest.TestCase):
     def test_schema_is_fixed_and_includes_the_complete_action_vocabulary(self):
-        self.assertEqual(COGNITIVE_FEATURE_SCHEMA_VERSION, 1)
+        self.assertEqual(COGNITIVE_FEATURE_SCHEMA_VERSION, 2)
         self.assertEqual(len(MOTIVATION_FEATURE_NAMES), 8)
         self.assertEqual(len(ACTION_OUTCOME_FEATURE_NAMES), 11)
         self.assertEqual(COGNITIVE_FEATURE_COUNT, 8 + 11 * len(COGNITIVE_ACTION_NAMES))
