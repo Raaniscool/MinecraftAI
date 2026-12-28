@@ -43,12 +43,13 @@ The evaluator requires matching attempt evidence for the same run, observation
 sequence, and action. An immediate `neural_action_attempted` event is the preferred
 evidence; compatible legacy positive attempt/outcome events are also accepted.
 
-An override or rejection that occurs before the attempt marker excludes the
-transition. If the attempt marker was already recorded, a later controller
-override only truncates or changes the action outcome: the partial observed result
-remains available to predictive learning, while that rollout transition is excluded
-from PPO training. Failed task outcomes with a confirmed attempt are also retained
-as useful negative experience; actions never issued by the body are not.
+Any controller override or rejection excludes the transition from predictive
+evaluation. For an override before dispatch, no attempt occurred. For a post-dispatch
+override, the body does not currently attach a state snapshot from the moment of
+interruption; the later observation may include another controller's actions, so
+the result is censored rather than treated as a valid partial outcome. Failed task
+outcomes with a confirmed attempt and a normal next observation are retained as
+useful negative experience; actions never issued by the body are not.
 
 A generic terminal flag is not treated as death. Death is recognized only when
 the recorded reward components explicitly identify a death penalty. A terminal
@@ -57,8 +58,9 @@ but no health/hunger/movement deltas are invented.
 
 Only recorded override events can be interpreted. If control was delegated or
 changed without a corresponding event record, the evaluator cannot know that from
-the stored data. The online predictor uses the same distinction between a
-pre-dispatch rejection and a post-dispatch interruption.
+the stored data. The online predictor and offline evaluator both exclude a
+controller-interrupted transition until the body can provide a trustworthy
+interruption-time state snapshot.
 
 ## Run
 

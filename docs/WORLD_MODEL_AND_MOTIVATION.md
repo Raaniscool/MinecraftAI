@@ -33,14 +33,17 @@ state to construct the context used for that same sample.
 The model rejects transitions unless the caller confirms that the policy action
 was attempted. The body emits an immediate `neural_action_attempted` event when
 dispatching a policy action; the later outcome event separately records task
-success or failure. Failed-but-attempted actions remain useful negative experience.
-Overrides before dispatch exclude a sample; an override after dispatch preserves
-the partial observed outcome for the world model, while PPO training excludes that
-interrupted rollout transition. A generic terminal flag is
+success or failure. Failed-but-attempted actions remain useful negative experience
+when followed by a normal next observation. Overrides before dispatch exclude a
+sample. Post-dispatch overrides also censor the predictive sample because the body
+does not capture an observation at the exact interruption point, and the next
+observation may include another controller's actions. PPO excludes the interrupted
+rollout in either case. A generic terminal flag is
 not interpreted as death; callers must explicitly identify an observed death.
-When a terminal death or run-end has no next observation, reward and explicit
-death evidence may still be learned, but health/hunger/movement deltas remain
-unknown instead of being fabricated as zero.
+When an explicit terminal death has no next observation, reward and death
+evidence may still be learned, but health/hunger/movement deltas remain unknown
+instead of being fabricated as zero. A normal run-end with a pending action is
+censored and is not used as a zero-reward outcome.
 
 This is an empirical conditional forecaster, not a causal simulator. In-game data
 is observational and may contain confounding variables. It cannot tell us what

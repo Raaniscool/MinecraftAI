@@ -118,11 +118,12 @@ policy-selected goals, manual user commands, and low-level validity checks.
 The live body emits a `neural_action_attempted` event immediately when a policy
 action is dispatched, before waiting for an asynchronous result. The later
 `neural_action_outcome` event records task success or failure separately. This
-preserves attempt evidence if death or a disconnect interrupts the operation.
-The brain uses the immediate marker to decide whether a transition belongs in
-predictive learning; reward, health/hunger changes, movement, and explicitly
-observed death describe the result. Actions rejected before dispatch or overridden
-by another controller are not counted as attempted.
+preserves the fact that an action was issued even if an override or disconnect
+interrupts it. Failed-but-attempted actions followed by a normal next observation
+remain eligible for predictive learning. Controller-interrupted actions are
+censored from predictive learning until the body can provide an interruption-time
+state snapshot; their PPO rollout is excluded. Actions rejected before dispatch
+are not counted as attempted.
 
 
 ## Bounded cognitive-memory recall

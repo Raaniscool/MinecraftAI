@@ -45,9 +45,10 @@ by it.
   observed death frequency.
 - Uses action/context, action-wide, and global support with backoff.
 - Reports uncertainty and support.
-- Learns only from policy actions with matching attempt evidence; failed-but-attempted
-  actions remain useful outcomes. Pre-dispatch rejections are excluded, while
-  post-dispatch interruptions retain partial outcomes for the world model but not PPO.
+- Learns only from attempted actions with a trustworthy, uncensored next outcome;
+  cleanly completed failed actions remain useful negative experience. Pre-dispatch
+  rejections and post-dispatch interruptions are excluded from predictive learning
+  because no state snapshot is captured at the interruption point.
 - Supports versioned JSON snapshots.
 - Context identity prefers stable entity names and falls back to legacy numeric
   registry identifiers, preserving recall from older snapshots.
@@ -115,9 +116,9 @@ state to the brain-server lifecycle through `brain.cognitive_runtime.CognitiveRu
   `neural_action_attempted` event matches the pending action and observation.
 - The attempt marker is emitted before asynchronous work completes, so death or
   disconnect during an action does not erase evidence that it was issued.
-- Never-issued, pre-dispatch rejected, or mismatched actions are excluded;
-  failed-but-attempted and post-dispatch interrupted actions remain in the predictor
-  and prediction-progress estimate, while PPO excludes overridden rollouts.
+- Never-issued, rejected, mismatched, or controller-interrupted actions are
+  excluded from predictive learning. Failed-but-attempted actions remain useful
+  when followed by a normal, uncensored next observation.
 - Death frequency is updated only when an explicit death event is observed.
 - The predictor and motivation state do not select actions, change reward, override
   the policy, or add PPO inputs. Existing checkpoint dimensions are unchanged.
@@ -205,8 +206,11 @@ checkpoint migration steps.
 
 ## Terminal transitions without a next observation
 
-When a death or run-end event closes a pending transition without a subsequent
-observation, the cognitive runtime receives an empty next-state object rather than
-the previous observation repeated. It may learn the transition reward and explicit
-death evidence, but health, hunger, and movement deltas remain unknown. This avoids
-creating false zero-change samples from missing terminal observations.
+An explicit death event may close a pending transition as an observed terminal
+outcome. The cognitive runtime receives an empty next-state object rather than the
+previous observation repeated, so it can learn the terminal reward and death
+evidence without inventing zero health, hunger, or movement deltas.
+
+A normal `run_ended` event is different: the last pending action has no observed
+result. Its decision and event records remain stored, but no PPO transition or
+world-model sample is created from that censored action.

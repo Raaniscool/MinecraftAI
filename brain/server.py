@@ -431,8 +431,8 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 if pending.get("policy_action_attempted") is True:
                     logging.info(
                         "%s interrupted already-attempted policy action %s; "
-                        "excluded it from PPO but preserved its observed outcome "
-                        "for the empirical world model%s.",
+                        "excluded it from PPO and censored the predictive outcome "
+                        "because no interruption-time state snapshot was captured%s.",
                         exclusion_label,
                         pending["action_name"],
                         " and a GAE boundary was recorded" if boundary_marked else "",
