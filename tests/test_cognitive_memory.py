@@ -327,6 +327,21 @@ class CognitiveMemoryTests(unittest.TestCase):
             "health": 20.0,
             "hunger": 20,
             "environment": {"block_below": "crimson_nylium"},
+            "inventory": {
+                "slots": [{"item": {"is_food": True, "count": 2}}],
+                "equipment": {
+                    "helmet": {
+                        "name": "iron_helmet",
+                        "durability_used": 150,
+                        "max_durability": 165,
+                    },
+                    "chestplate": None,
+                    "leggings": None,
+                    "boots": None,
+                    "main_hand": {"name": "wooden_sword"},
+                    "offhand": None,
+                },
+            },
             "nearby_entities": [],
         }
 
@@ -356,6 +371,14 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertFalse(before["causal_claim_allowed"])
         self.assertGreater(before["risk_signal"], 0.25)
         self.assertGreater(before_context["features"][1], 0.25)
+        observed_keys = {
+            item["concept_key"]: item
+            for item in before_context["negative_experience"]["observed_concepts"]
+        }
+        self.assertIn("inventory:food_available:true", observed_keys)
+        self.assertIn("equipment:helmet:iron_helmet", observed_keys)
+        self.assertIn("equipment:helmet:wear:high", observed_keys)
+        self.assertIn("equipment:armor_coverage:1_of_4", observed_keys)
 
         for _ in range(12):
             previous = dict(block_observation)
