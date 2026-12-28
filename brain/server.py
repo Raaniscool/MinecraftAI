@@ -593,7 +593,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                         death_pending,
                         agent_id=agent_id,
                         run_id=run_id,
-                        next_observation=pending["observation"],
+                        next_observation=death_observation,
                         next_observation_sequence=None,
                         reward=reward,
                         reward_components=components,
