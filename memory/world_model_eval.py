@@ -153,7 +153,9 @@ def _load_action_execution_evidence(
                 attempted = payload.get("attempted")
                 if isinstance(attempted, bool):
                     executed = attempted
-                elif payload.get("success") is True:
+                elif payload.get("success") is True or payload.get("success") is None:
+                    # Legacy explicit policy action_applied telemetry can omit
+                    # success; its action identity still confirms dispatch.
                     executed = True
 
         if isinstance(action_name, str) and action_name.strip() and executed is not None:

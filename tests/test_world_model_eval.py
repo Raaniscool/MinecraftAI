@@ -266,6 +266,28 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(excluded, 0)
         self.assertEqual(invalid, 0)
 
+    def test_legacy_action_applied_without_success_is_accepted_with_policy_identity(self):
+        self.add_transition(1, action_success=None)
+        record_message(self.connection, {
+            "protocol_version": 1, "message_type": "event",
+            "agent_id": self.agent_id, "run_id": "run-001",
+            "sequence": 4, "sent_at_ms": BASE_TIME + 4,
+            "payload": {
+                "event_type": "action_applied",
+                "source": "neural_policy",
+                "action_name": "move_forward",
+                "policy_action_name": "move_forward",
+                "safety_overridden": False,
+                "observation_sequence": 1,
+            },
+        })
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(excluded, 0)
+        self.assertEqual(invalid, 0)
+
     def test_action_applied_success_telemetry_is_accepted(self):
         run_id = "direct-action-run"
         previous = {
