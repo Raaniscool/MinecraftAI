@@ -11,6 +11,7 @@ The first implementation extracts bounded context cues from the observation that
 - The block directly beneath the agent.
 - Dimension, biome, weather, and day/night state when those fields are available.
 - Low-health and low-hunger state descriptors.
+- Food availability, armor coverage, equipped item names, and equipment wear state when present in the inventory snapshot.
 - A nearby entity type only when exactly one distinct non-player entity type is visible and the policy action was actually dispatched.
 
 The body currently supplies block-below, dimension, weather, and day/night fields. Biome is supported by the memory reader when supplied, but is not currently emitted by the body observation.
