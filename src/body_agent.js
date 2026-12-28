@@ -773,6 +773,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
       recordEvent("neural_action_outcome", {
         source: "neural_policy",
         action_name: actionName,
+        attempted: true,
         success,
         answered: result && result.answered === true,
         reason,
@@ -783,6 +784,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
         action_name: actionName,
         policy_action_name: actionName,
         safety_overridden: false,
+        attempted: true,
         success,
         reason,
         observation_sequence: observationSequence
@@ -793,6 +795,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
       recordEvent("neural_action_outcome", {
         source: "neural_policy",
         action_name: actionName,
+        attempted: true,
         success: false,
         reason: "action_failed",
         observation_sequence: observationSequence
@@ -1048,6 +1051,7 @@ function applyAction(action, policy, observationSequence) {
     action_name: executedActionName,
     policy_action_name: action.name,
     safety_overridden: false,
+    attempted: true,
     success: true,
     duration_ticks: durationTicks,
     observation_sequence: observationSequence

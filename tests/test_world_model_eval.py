@@ -31,6 +31,7 @@ class WorldModelEvaluationTests(unittest.TestCase):
     def add_transition(
         self, index: int, *, override: bool = False,
         action_success: bool | None = True,
+        action_attempted: bool = True,
     ) -> None:
         run_id = f"run-{index:03d}"
         previous = {
@@ -90,6 +91,7 @@ class WorldModelEvaluationTests(unittest.TestCase):
                         "event_type": "neural_action_outcome",
                         "source": "neural_policy",
                         "action_name": "move_forward",
+                        "attempted": action_attempted,
                         "success": action_success,
                         "observation_sequence": 1,
                     },
@@ -139,14 +141,15 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(excluded, 3)
         self.assertEqual(invalid, 0)
 
-    def test_failed_and_unconfirmed_policy_actions_are_excluded(self):
+    def test_failed_attempts_are_learned_but_unattempted_and_unconfirmed_are_excluded(self):
         self.add_transition(1, action_success=True)
-        self.add_transition(2, action_success=False)
-        self.add_transition(3, action_success=None)
+        self.add_transition(2, action_success=False, action_attempted=True)
+        self.add_transition(3, action_success=False, action_attempted=False)
+        self.add_transition(4, action_success=None)
         samples, excluded, invalid = _load_transition_samples(
             self.connection, self.agent_id
         )
-        self.assertEqual(len(samples), 1)
+        self.assertEqual(len(samples), 2)
         self.assertEqual(excluded, 2)
         self.assertEqual(invalid, 0)
 
@@ -170,8 +173,10 @@ class WorldModelEvaluationTests(unittest.TestCase):
             "agent_id": self.agent_id, "run_id": run_id,
             "sequence": 3, "sent_at_ms": BASE_TIME + 3,
             "payload": {
-                "event_type": "action_applied", "action_name": "move_forward",
+                "event_type": "action_applied", "source": "neural_policy",
+                "action_name": "move_forward",
                 "policy_action_name": "move_forward", "safety_overridden": False,
+                "attempted": True, "success": True,
                 "observation_sequence": 1,
             },
         })

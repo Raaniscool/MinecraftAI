@@ -48,10 +48,17 @@ def _record_policy_execution_evidence(
         return False
 
     if event_name == "neural_action_outcome":
-        if payload.get("source") != "neural_policy" or not isinstance(payload.get("success"), bool):
+        if payload.get("source") != "neural_policy":
             return False
-        pending["policy_action_executed"] = payload["success"]
-        return True
+        attempted = payload.get("attempted")
+        if isinstance(attempted, bool):
+            pending["policy_action_attempted"] = attempted
+            return True
+        # Legacy positive events predate the attempted/success split.
+        if payload.get("success") is True:
+            pending["policy_action_attempted"] = True
+            return True
+        return False
 
     if event_name == "action_applied":
         # A generic action_applied event may originate from a user command or
@@ -64,12 +71,13 @@ def _record_policy_execution_evidence(
         )
         if not policy_identity_matches:
             return False
-        success = payload.get("success")
-        if success is False:
-            pending["policy_action_executed"] = False
+        attempted = payload.get("attempted")
+        if isinstance(attempted, bool):
+            pending["policy_action_attempted"] = attempted
             return True
-        if success is True or success is None:
-            pending["policy_action_executed"] = True
+        # Legacy success-only telemetry can confirm positive execution.
+        if payload.get("success") is True or payload.get("success") is None:
+            pending["policy_action_attempted"] = True
             return True
     return False
 
@@ -122,7 +130,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         done: bool,
         cognitive: CognitiveMemory,
         cognitive_runtime: CognitiveRuntime,
-        policy_action_executed: bool,
+        policy_action_attempted: bool,
         death_observed: bool = False,
     ) -> None:
         record_transition(
@@ -154,7 +162,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             pending["action_name"],
             next_observation,
             reward=reward,
-            policy_action_executed=policy_action_executed,
+            policy_action_attempted=policy_action_attempted,
             death_observed=death_observed,
             prediction=pending.get("predicted_outcome"),
         )
@@ -330,7 +338,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 and event_matches_pending
             ):
                 pending["policy_trainable"] = False
-                pending["policy_action_executed"] = False
+                pending["policy_action_attempted"] = False
                 boundary_marked = self.server.agent.mark_rollout_boundary()
                 exclusion_label = {
                     "safety_override": "Safety override",
@@ -360,7 +368,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     done=True,
                     cognitive=cognitive,
                     cognitive_runtime=cognitive_runtime,
-                    policy_action_executed=bool(pending.get("policy_action_executed", False)),
+                    policy_action_attempted=bool(pending.get("policy_action_attempted", False)),
                     death_observed=(event_name == "death"),
                 )
                 pending = None
@@ -398,7 +406,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 done=False,
                 cognitive=cognitive,
                 cognitive_runtime=cognitive_runtime,
-                policy_action_executed=bool(pending.get("policy_action_executed", False)),
+                policy_action_attempted=bool(pending.get("policy_action_attempted", False)),
             )
         else:
             reward_tracker.observe_initial(observation)
@@ -434,7 +442,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             "old_log_probability": decision["log_probability"],
             "value_estimate": decision["value_estimate"],
             "policy_trainable": True,
-            "policy_action_executed": False,
+            "policy_action_attempted": False,
             "predicted_outcome": selected_prediction,
         }
         pending_holder[0] = pending

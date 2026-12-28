@@ -259,7 +259,7 @@ class TransitionOutcomeModel:
         *,
         reward: float,
         death_observed: bool = False,
-        policy_action_executed: bool = False,
+        policy_action_attempted: bool = False,
     ) -> bool:
         """Update statistics from a completed, observed transition.
 
@@ -274,9 +274,9 @@ class TransitionOutcomeModel:
         reward_value = _finite(reward)
         if reward_value is None:
             raise ValueError("reward must be finite.")
-        if not isinstance(death_observed, bool) or not isinstance(policy_action_executed, bool):
-            raise ValueError("death_observed and policy_action_executed must be booleans.")
-        if not policy_action_executed:
+        if not isinstance(death_observed, bool) or not isinstance(policy_action_attempted, bool):
+            raise ValueError("death_observed and policy_action_attempted must be booleans.")
+        if not policy_action_attempted:
             return False
 
         old_health = _finite(previous.get("health"))

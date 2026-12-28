@@ -55,7 +55,7 @@ class CognitiveRuntimeTests(unittest.TestCase):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")
         result = runtime.complete_transition(
             self.connection, observation(), "move_forward", observation(x=2.0),
-            reward=1.0, policy_action_executed=False,
+            reward=1.0, policy_action_attempted=False,
         )
         self.assertFalse(result["world_model_updated"])
         self.assertIsNone(load_world_model_state(self.connection, "runtime-agent"))
@@ -66,7 +66,7 @@ class CognitiveRuntimeTests(unittest.TestCase):
             result = runtime.complete_transition(
                 self.connection, observation(), "move_forward",
                 observation(health=19.0, hunger=19.0, x=float(index + 1)),
-                reward=0.5, policy_action_executed=True,
+                reward=0.5, policy_action_attempted=True,
             )
             self.assertTrue(result["world_model_updated"])
         self.assertTrue(runtime._world_model_dirty)
@@ -81,7 +81,7 @@ class CognitiveRuntimeTests(unittest.TestCase):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")
         runtime.complete_transition(
             self.connection, observation(), "wait", observation(x=1.0),
-            reward=0.25, policy_action_executed=True,
+            reward=0.25, policy_action_attempted=True,
         )
         initial = load_world_model_state(self.connection, "runtime-agent")
         self.assertEqual(initial[1], 1)
@@ -90,14 +90,14 @@ class CognitiveRuntimeTests(unittest.TestCase):
             runtime.complete_transition(
                 self.connection, observation(), "wait",
                 observation(x=float(index + 2)),
-                reward=0.25, policy_action_executed=True,
+                reward=0.25, policy_action_attempted=True,
             )
         still_initial = load_world_model_state(self.connection, "runtime-agent")
         self.assertEqual(still_initial[1], 1)
 
         runtime.complete_transition(
             self.connection, observation(), "wait", observation(x=100.0),
-            reward=0.25, policy_action_executed=True,
+            reward=0.25, policy_action_attempted=True,
         )
         updated = load_world_model_state(self.connection, "runtime-agent")
         self.assertEqual(updated[1], 2)
@@ -107,18 +107,18 @@ class CognitiveRuntimeTests(unittest.TestCase):
         for _ in range(4):
             runtime.complete_transition(
                 self.connection, observation(), "wait", observation(),
-                reward=1.0, policy_action_executed=True,
+                reward=1.0, policy_action_attempted=True,
             )
         prediction = runtime.predict(observation(), "wait")
         self.assertIsNotNone(prediction)
         failed = runtime.complete_transition(
             self.connection, observation(), "wait", observation(health=10.0),
-            reward=-5.0, policy_action_executed=False, prediction=prediction,
+            reward=-5.0, policy_action_attempted=False, prediction=prediction,
         )
         self.assertFalse(failed["prediction_used"])
         executed = runtime.complete_transition(
             self.connection, observation(), "wait", observation(health=10.0),
-            reward=-5.0, policy_action_executed=True, prediction=prediction,
+            reward=-5.0, policy_action_attempted=True, prediction=prediction,
         )
         self.assertTrue(executed["prediction_used"])
         self.assertIsNotNone(executed["prediction_error"])
@@ -139,7 +139,7 @@ class CognitiveRuntimeTests(unittest.TestCase):
                     "wait",
                     observation(x=float(index + 1)),
                     reward=0.25,
-                    policy_action_executed=True,
+                    policy_action_attempted=True,
                 )
             finally:
                 connection.close()
@@ -157,14 +157,14 @@ class CognitiveRuntimeTests(unittest.TestCase):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")
         runtime.complete_transition(
             self.connection, observation(), "wait", observation(),
-            reward=-8.0, policy_action_executed=True, death_observed=False,
+            reward=-8.0, policy_action_attempted=True, death_observed=False,
         )
         bucket = next(iter(runtime.world_model._by_context.values()))
         self.assertEqual(bucket.death_count, 0)
 
         runtime.complete_transition(
             self.connection, observation(), "wait", observation(),
-            reward=-8.0, policy_action_executed=True, death_observed=True,
+            reward=-8.0, policy_action_attempted=True, death_observed=True,
         )
         bucket = next(iter(runtime.world_model._by_context.values()))
         self.assertEqual(bucket.death_count, 1)

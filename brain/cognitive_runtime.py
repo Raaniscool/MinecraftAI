@@ -135,12 +135,12 @@ class CognitiveRuntime:
     def complete_transition(
         self, connection: Any, previous: dict[str, Any], action_name: str,
         current: dict[str, Any], *, reward: float,
-        policy_action_executed: bool, death_observed: bool = False,
+        policy_action_attempted: bool, death_observed: bool = False,
         prediction: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if not isinstance(policy_action_executed, bool) or not isinstance(death_observed, bool):
+        if not isinstance(policy_action_attempted, bool) or not isinstance(death_observed, bool):
             raise ValueError("execution and death evidence must be booleans.")
-        if not policy_action_executed:
+        if not policy_action_attempted:
             self._save_motivation_if_dirty(connection)
             return {
                 "world_model_updated": False, "prediction_error": None,
@@ -171,7 +171,7 @@ class CognitiveRuntime:
 
         updated = self.world_model.observe_transition(
             previous, action_name, current, reward=reward,
-            death_observed=death_observed, policy_action_executed=True,
+            death_observed=death_observed, policy_action_attempted=True,
         )
         if updated:
             self._world_model_dirty = True

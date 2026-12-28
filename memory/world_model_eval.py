@@ -89,7 +89,7 @@ def _payload_columns(connection: sqlite3.Connection, prefix: str) -> str:
 def _load_action_execution_evidence(
     connection: sqlite3.Connection, agent_id: str
 ) -> tuple[dict[tuple[str, int, str], bool], set[tuple[str, int]]]:
-    """Read action execution evidence, keeping overrides separate from outcomes."""
+    """Read attempted-action evidence separately from task-success outcomes."""
     payload_columns = _payload_columns(connection, "record")
     events = connection.execute(
         f"""
@@ -123,22 +123,32 @@ def _load_action_execution_evidence(
         action_name = payload.get("action_name")
         executed: bool | None = None
         if event_type == "neural_action_outcome":
-            if payload.get("source") == "neural_policy" and isinstance(payload.get("success"), bool):
-                executed = payload["success"]
+            if payload.get("source") == "neural_policy":
+                attempted = payload.get("attempted")
+                if isinstance(attempted, bool):
+                    executed = attempted
+                elif payload.get("success") is True:
+                    # Legacy positive events predate attempted/success separation.
+                    executed = True
         elif event_type == "action_applied":
-            if isinstance(payload.get("success"), bool):
-                executed = payload["success"]
-            elif (
-                isinstance(action_name, str)
+            policy_identity_matches = (
+                payload.get("source") == "neural_policy"
+                and isinstance(action_name, str)
                 and payload.get("policy_action_name") == action_name
                 and payload.get("safety_overridden") is False
-            ):
-                executed = True
+            )
+            if policy_identity_matches:
+                attempted = payload.get("attempted")
+                if isinstance(attempted, bool):
+                    executed = attempted
+                elif payload.get("success") is True:
+                    executed = True
 
         if isinstance(action_name, str) and action_name.strip() and executed is not None:
             key = (run_id, sequence, action_name)
-            # Conflicting telemetry is treated conservatively: any explicit
-            # failure wins over success for the same selected action.
+            # Conflicting attempted/not-attempted telemetry is treated
+            # conservatively: explicit non-attempt evidence wins. Task success
+            # is not used as a proxy for whether the policy tried the action.
             if executed is False or key not in execution:
                 execution[key] = executed
     return execution, excluded
