@@ -30,6 +30,30 @@ DEFAULT_PORT = 8765
 MAX_LINE_BYTES = 1_048_576
 
 
+def _build_cognition_payload(
+    observation: dict[str, Any],
+    memory_context: dict[str, Any],
+    selected_prediction: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build additive cognitive diagnostics without changing policy inputs."""
+    if not isinstance(observation, dict):
+        observation = {}
+    if not isinstance(memory_context, dict):
+        memory_context = {}
+    return {
+        "motivation": observation.get("cognitive_signals", {}),
+        "selected_action_prediction": selected_prediction,
+        "memory": {
+            "consolidated_memories": memory_context.get("consolidated_memories", []),
+            "semantic_associations": memory_context.get("semantic_associations", []),
+            "transferred_memories": memory_context.get("transferred_memories", []),
+            "transferred_semantic_associations": memory_context.get(
+                "transferred_semantic_associations", []
+            ),
+        },
+    }
+
+
 def _record_policy_execution_evidence(
     pending: dict[str, Any] | None,
     event_name: str,
@@ -448,24 +472,15 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         pending_holder[0] = pending
 
         response["decision_id"] = decision_id
-        response["cognition"] = {
-            "motivation": observation.get("cognitive_signals", {}),
-            "selected_action_prediction": selected_prediction,
-            "memory": {
-                "consolidated_memories": memory_context.get("consolidated_memories", []),
-                "semantic_associations": memory_context.get("semantic_associations", []),
-                "transferred_memories": memory_context.get("transferred_memories", []),
-                "transferred_semantic_associations": memory_context.get(
-                    "transferred_semantic_associations", []
-                ),
-            },
-        }
+        memory_context = observation.get("memory_context", {})
+        response["cognition"] = _build_cognition_payload(
+            observation, memory_context, selected_prediction
+        )
         response["action"] = {
             "name": decision["action_name"],
             **decision["action_parameters"],
             "duration_ticks": decision["duration_ticks"],
         }
-        memory_context = observation.get("memory_context", {})
         response["policy"] = {
             "value_estimate": decision["value_estimate"],
             "probabilities": decision["probabilities"],

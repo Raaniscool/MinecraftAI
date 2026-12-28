@@ -263,9 +263,10 @@ class TransitionOutcomeModel:
     ) -> bool:
         """Update statistics from a completed, observed transition.
 
-        Overridden or unexecuted policy actions are excluded. Death must be passed
-        as an explicit observed event; a generic terminal flag is not assumed to
-        mean death.
+        Actions that were never attempted are excluded. Failed-but-attempted
+        actions remain useful observed outcomes. Death must be passed as an
+        explicit observed event; a generic terminal flag is not assumed to mean
+        death.
         """
         if not isinstance(previous, dict) or not isinstance(current, dict):
             raise ValueError("previous and current observations must be objects.")

@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import unittest
 
-from brain.server import _record_policy_execution_evidence
+from brain.server import (
+    _build_cognition_payload,
+    _record_policy_execution_evidence,
+)
 
 
 def pending() -> dict:
@@ -15,6 +18,37 @@ def pending() -> dict:
 
 
 class PolicyExecutionEvidenceTests(unittest.TestCase):
+    def test_cognition_response_defaults_missing_memory_context_safely(self):
+        payload = _build_cognition_payload(
+            {"cognitive_signals": {"hunger_need": 0.5}},
+            {},
+            None,
+        )
+        self.assertEqual(payload["motivation"], {"hunger_need": 0.5})
+        self.assertIsNone(payload["selected_action_prediction"])
+        self.assertEqual(payload["memory"]["consolidated_memories"], [])
+        self.assertEqual(payload["memory"]["semantic_associations"], [])
+        self.assertEqual(payload["memory"]["transferred_memories"], [])
+        self.assertEqual(
+            payload["memory"]["transferred_semantic_associations"], []
+        )
+
+    def test_cognition_response_preserves_all_available_memory_diagnostics(self):
+        expected = {
+            "consolidated_memories": [{"cluster_key": "k"}],
+            "semantic_associations": [{"concept_a": "a", "concept_b": "b"}],
+            "transferred_memories": [{"source_agent_id": "other"}],
+            "transferred_semantic_associations": [{"source_agent_id": "other"}],
+        }
+        payload = _build_cognition_payload(
+            {"cognitive_signals": {"context_novelty": 1.0}},
+            expected,
+            {"expected_reward": 0.5},
+        )
+        self.assertEqual(payload["memory"], expected)
+        self.assertEqual(payload["selected_action_prediction"], {"expected_reward": 0.5})
+
+
     def test_neural_outcome_requires_matching_sequence_action_and_source(self):
         item = pending()
         accepted = _record_policy_execution_evidence(
