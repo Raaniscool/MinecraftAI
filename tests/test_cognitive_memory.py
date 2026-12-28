@@ -322,6 +322,199 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertFalse(context["semantic_associations"][0]["causal_claim_allowed"])
         self.assertFalse(context["transferred_semantic_associations"][0]["causal_claim_allowed"])
 
+    def test_negative_context_association_learns_block_risk_and_revises_with_safe_exposure(self) -> None:
+        block_observation = {
+            "health": 20.0,
+            "hunger": 20,
+            "environment": {"block_below": "crimson_nylium"},
+            "inventory": {
+                "slots": [{"item": {"is_food": True, "count": 2}}],
+                "equipment": {
+                    "helmet": {
+                        "name": "iron_helmet",
+                        "durability_used": 150,
+                        "max_durability": 165,
+                    },
+                    "chestplate": None,
+                    "leggings": None,
+                    "boots": None,
+                    "main_hand": {"name": "wooden_sword"},
+                    "offhand": None,
+                },
+            },
+            "nearby_entities": [],
+        }
+
+        sequence = 1
+        for _ in range(4):
+            previous = dict(block_observation)
+            current = {**block_observation, "health": 18.0}
+            self.record_observation(sequence, previous)
+            self.record_observation(sequence + 1, current)
+            self.memory.learn_transition(
+                previous,
+                current,
+                reward=-0.21,
+                reward_components={"health_loss": -0.2},
+                done=False,
+                observation_sequence=sequence,
+            )
+            sequence += 2
+
+        before_context = self.memory.build_context(block_observation)
+        before = next(
+            item for item in before_context["negative_experience"]["observed_concepts"]
+            if item["concept_key"] == "environment:block_below:crimson_nylium"
+        )
+        self.assertEqual(before["observations"], 4)
+        self.assertEqual(before["negative_count"], 4)
+        self.assertFalse(before["causal_claim_allowed"])
+        self.assertGreater(before["risk_signal"], 0.25)
+        self.assertGreater(before_context["features"][1], 0.25)
+        observed_keys = {
+            item["concept_key"]: item
+            for item in before_context["negative_experience"]["observed_concepts"]
+        }
+        self.assertIn("inventory:food_available:true", observed_keys)
+        self.assertIn("equipment:helmet:iron_helmet", observed_keys)
+        self.assertIn("equipment:helmet:wear:high", observed_keys)
+        self.assertIn("equipment:armor_coverage:1_of_4", observed_keys)
+
+        for _ in range(12):
+            previous = dict(block_observation)
+            current = dict(block_observation)
+            self.record_observation(sequence, previous)
+            self.record_observation(sequence + 1, current)
+            self.memory.learn_transition(
+                previous,
+                current,
+                reward=-0.01,
+                reward_components={"step_cost": -0.01},
+                done=False,
+                observation_sequence=sequence,
+            )
+            sequence += 2
+
+        after_context = self.memory.build_context(block_observation)
+        after = next(
+            item for item in after_context["negative_experience"]["observed_concepts"]
+            if item["concept_key"] == "environment:block_below:crimson_nylium"
+        )
+        self.assertEqual(after["observations"], 16)
+        self.assertEqual(after["negative_count"], 4)
+        self.assertLess(after["risk_signal"], before["risk_signal"])
+
+    def test_unattempted_death_learns_environment_but_does_not_blame_nearby_mob(self) -> None:
+        previous = {
+            "health": 2.0,
+            "hunger": 4,
+            "environment": {"block_below": "lava"},
+            "nearby_entities": [{
+                "entity_type_id": 731,
+                "name": "zombie",
+                "distance": 2.0,
+            }],
+        }
+        self.record_observation(1, previous)
+        result = self.memory.learn_transition(
+            previous,
+            previous,
+            reward=-8.0,
+            reward_components={"death": -8.0},
+            done=True,
+            observation_sequence=1,
+            policy_action_attempted=False,
+        )
+
+        self.assertTrue(result["death_observed"])
+        self.assertTrue(result["episode_stored"])
+        self.assertEqual(result["entity_types_updated"], 0)
+        self.assertEqual(result["context_concepts_updated"], 3)
+        linked_entities = self.connection.execute(
+            "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
+            ("minebrain-test",),
+        ).fetchone()[0]
+        self.assertEqual(linked_entities, 0)
+        entity_row = self.connection.execute(
+            """
+            SELECT observations, harm_count
+            FROM entity_associations
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 731),
+        ).fetchone()
+        self.assertIsNone(entity_row)
+
+        concepts = {
+            row["concept_key"]: row["negative_count"]
+            for row in self.connection.execute(
+                """
+                SELECT concept_key, negative_count
+                FROM nel_concept_associations
+                WHERE agent_id = ?
+                """,
+                ("minebrain-test",),
+            )
+        }
+        self.assertEqual(concepts["environment:block_below:lava"], 1)
+        self.assertEqual(concepts["state:low_health"], 1)
+        self.assertEqual(concepts["state:low_hunger"], 1)
+        self.assertNotIn("entity:zombie", concepts)
+
+        # A fresh run object represents the post-respawn memory view. The
+        # learned death/context association remains in the persistent store.
+        after_respawn = CognitiveMemory(
+            self.connection, "minebrain-test", "run-after-respawn"
+        )
+        recalled = after_respawn.build_context(previous)["negative_experience"]
+        lava = next(
+            item for item in recalled["observed_concepts"]
+            if item["concept_key"] == "environment:block_below:lava"
+        )
+        self.assertEqual(lava["death_count"], 1)
+        self.assertGreater(lava["risk_signal"], 0.0)
+
+    def test_multiple_nearby_mob_types_are_not_all_labelled_harmful(self) -> None:
+        previous = {
+            "health": 20.0,
+            "hunger": 20,
+            "nearby_entities": [
+                {"entity_type_id": 731, "name": "zombie", "distance": 2.0},
+                {"entity_type_id": 732, "name": "skeleton", "distance": 3.0},
+            ],
+        }
+        current = {**previous, "health": 18.0}
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+        result = self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.21,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+            policy_action_attempted=True,
+        )
+
+        rows = self.connection.execute(
+            """
+            SELECT entity_type_id, observations, harm_count, health_loss_total
+            FROM entity_associations
+            WHERE agent_id = ?
+            ORDER BY entity_type_id
+            """,
+            ("minebrain-test",),
+        ).fetchall()
+        self.assertEqual(result["entity_types_updated"], 0)
+        self.assertEqual(rows, [])
+
+        self.assertGreater(result["salience"], 0.65)
+        episode_links = self.connection.execute(
+            "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
+            ("minebrain-test",),
+        ).fetchone()[0]
+        self.assertEqual(episode_links, 0)
+
     def test_working_memory_is_bounded(self) -> None:
         for sequence in range(40):
             self.memory.observe(

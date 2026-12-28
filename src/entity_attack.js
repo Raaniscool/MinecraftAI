@@ -4,7 +4,10 @@ const MAX_ATTACK_DISTANCE = 4.5;
 const ATTACK_COOLDOWN_MS = 900;
 
 function isAttackableEntity(entity) {
-  return Boolean(entity && !entity.username && entity.type !== "player");
+  // Combat is restricted to living mob entities. Dropped items, projectiles,
+  // vehicles, and other non-mob entities can appear in nearby_entities but
+  // must never be valid attack targets.
+  return Boolean(entity && !entity.username && entity.type === "mob");
 }
 
 function entityDistance(bot, entity) {

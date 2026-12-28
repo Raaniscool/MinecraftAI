@@ -40,6 +40,28 @@ test("attack capability accepts non-player entities without a mob-danger classif
   assert.equal(isAttackableEntity({
     id: 4, name: "player", username: "someone", type: "player"
   }), false);
+  assert.equal(isAttackableEntity({
+    id: 8, name: "item", type: "other"
+  }), false);
+  assert.equal(isAttackableEntity({
+    id: 9, name: "arrow", type: "object"
+  }), false);
+  assert.equal(isAttackableEntity({
+    id: 10, name: "boat", type: "object"
+  }), false);
+});
+
+test("refuses dropped items before invoking the attack API", async () => {
+  const bot = makeBot();
+  bot.entities[8] = {
+    id: 8, name: "item", type: "other", position: new Vec3(0.5, 64, 0)
+  };
+  const attack = createEntityAttack(bot, { clock: () => 10000 });
+
+  const result = await attack.attackTarget(8);
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "target_not_attackable_entity");
+  assert.deepEqual(bot.attacks, []);
 });
 
 test("executes only the entity ID selected by the policy and does not equip a weapon", async () => {

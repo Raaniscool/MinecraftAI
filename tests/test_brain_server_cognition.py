@@ -187,6 +187,14 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         self.assertEqual(
             payload["memory"]["transferred_semantic_associations"], []
         )
+        self.assertEqual(
+            payload["memory"]["negative_experience"],
+            {
+                "observed_concepts": [],
+                "evidence_basis": "observed_context_outcome_co_occurrence",
+                "causal_claim_allowed": False,
+            },
+        )
 
     def test_cognition_response_preserves_all_available_memory_diagnostics(self):
         expected = {
@@ -194,6 +202,11 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             "semantic_associations": [{"concept_a": "a", "concept_b": "b"}],
             "transferred_memories": [{"source_agent_id": "other"}],
             "transferred_semantic_associations": [{"source_agent_id": "other"}],
+            "negative_experience": {
+                "observed_concepts": [{"concept_key": "environment:block_below:lava"}],
+                "evidence_basis": "observed_context_outcome_co_occurrence",
+                "causal_claim_allowed": False,
+            },
         }
         payload = _build_cognition_payload(
             {"cognitive_signals": {"context_novelty": 1.0}},
