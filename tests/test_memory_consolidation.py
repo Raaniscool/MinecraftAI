@@ -9,6 +9,7 @@ from pathlib import Path
 import zlib
 
 from memory.consolidation import (
+    CONSOLIDATION_VERSION,
     consolidate_episodes,
     initialize_consolidation_schema,
     load_episode_candidates,
@@ -211,6 +212,9 @@ class ConsolidationTests(unittest.TestCase):
         )
         self.assertGreater(fresh.score, old.score)
         self.assertGreater(old.score, 0.0)
+
+    def test_summary_format_version_tracks_stable_entity_name_context(self):
+        self.assertEqual(CONSOLIDATION_VERSION, 2)
 
     def test_apply_creates_compact_cluster_without_deleting_raw_experience(self):
         self.add_episode(1, biome="plains", entity_type_id=731)

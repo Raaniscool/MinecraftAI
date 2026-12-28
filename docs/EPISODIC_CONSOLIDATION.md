@@ -1,4 +1,4 @@
-# Episodic Memory Consolidation v1
+# Episodic Memory Consolidation v2
 
 ## Purpose
 
@@ -92,3 +92,12 @@ matching stable names when both the stored and current context contain names.
 Older records that lack names continue to use the numeric-ID fallback. These
 labels improve cross-version matching but remain descriptive identity hints, not
 causal evidence.
+
+
+## Summary format v2
+
+New compact episode summaries include normalized stable entity names alongside
+the numeric registry IDs in their context and evidence. This is a summary-format
+version change; the original source observations and transitions remain unchanged.
+Legacy stored cluster contexts without names remain readable through the numeric-ID
+fallback during recall.
