@@ -93,9 +93,11 @@ def _load_action_execution_evidence(
     payload_columns = _payload_columns(connection, "record")
     events = connection.execute(
         f"""
-        SELECT record.run_id, {payload_columns}
+        SELECT record.run_id, record.sequence AS event_record_sequence,
+               {payload_columns}
         FROM records AS record
         WHERE record.agent_id = ? AND record.message_type = 'event'
+        ORDER BY record.run_id, record.sequence, record.record_id
         """,
         (agent_id,),
     ).fetchall()
@@ -117,7 +119,18 @@ def _load_action_execution_evidence(
             continue
         run_id = str(row["run_id"])
         if event_type in OVERRIDE_EVENTS:
-            excluded.add((run_id, sequence))
+            # An override before dispatch means the selected action was never
+            # attempted. An override after the immediate attempt marker only
+            # truncates/interferes with that action; keep its observed partial
+            # outcome for prediction while PPO rollout training is excluded.
+            already_attempted = any(
+                key_run == run_id
+                and key_sequence == sequence
+                and was_attempted is True
+                for (key_run, key_sequence, _), was_attempted in execution.items()
+            )
+            if not already_attempted:
+                excluded.add((run_id, sequence))
             continue
 
         action_name = payload.get("action_name")
@@ -163,7 +176,7 @@ def _load_action_execution_evidence(
 def _load_excluded_sequences(
     connection: sqlite3.Connection, agent_id: str
 ) -> set[tuple[str, int]]:
-    """Compatibility helper exposing only explicit override events."""
+    """Compatibility helper exposing overrides that occurred before dispatch."""
     return _load_action_execution_evidence(connection, agent_id)[1]
 
 

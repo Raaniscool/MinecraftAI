@@ -30,6 +30,7 @@ class WorldModelEvaluationTests(unittest.TestCase):
 
     def add_transition(
         self, index: int, *, override: bool = False,
+        override_after_attempt: bool = False,
         action_success: bool | None = True,
         action_attempted: bool = True,
     ) -> None:
@@ -61,7 +62,26 @@ class WorldModelEvaluationTests(unittest.TestCase):
                     "payload": payload,
                 },
             )
-        if override:
+        if override and override_after_attempt:
+            record_message(
+                self.connection,
+                {
+                    "protocol_version": 1,
+                    "message_type": "event",
+                    "agent_id": self.agent_id,
+                    "run_id": run_id,
+                    "sequence": 3,
+                    "sent_at_ms": BASE_TIME + index * 10000 + 3,
+                    "payload": {
+                        "event_type": "neural_action_attempted",
+                        "source": "neural_policy",
+                        "action_name": "move_forward",
+                        "attempted": True,
+                        "observation_sequence": 1,
+                    },
+                },
+            )
+        elif override:
             record_message(
                 self.connection,
                 {
@@ -93,6 +113,22 @@ class WorldModelEvaluationTests(unittest.TestCase):
                         "action_name": "move_forward",
                         "attempted": action_attempted,
                         "success": action_success,
+                        "observation_sequence": 1,
+                    },
+                },
+            )
+        if override and override_after_attempt:
+            record_message(
+                self.connection,
+                {
+                    "protocol_version": 1,
+                    "message_type": "event",
+                    "agent_id": self.agent_id,
+                    "run_id": run_id,
+                    "sequence": 4,
+                    "sent_at_ms": BASE_TIME + index * 10000 + 4,
+                    "payload": {
+                        "event_type": "control_override",
                         "observation_sequence": 1,
                     },
                 },
@@ -139,6 +175,17 @@ class WorldModelEvaluationTests(unittest.TestCase):
         )
         self.assertEqual(len(samples), 17)
         self.assertEqual(excluded, 3)
+        self.assertEqual(invalid, 0)
+
+    def test_override_after_attempt_preserves_predictor_sample_but_pre_dispatch_override_excludes(self):
+        self.add_transition(1, override=True)
+        self.add_transition(2, override=True, override_after_attempt=True)
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0]["run_id"], "run-002")
+        self.assertEqual(excluded, 1)
         self.assertEqual(invalid, 0)
 
     def test_failed_attempts_are_learned_but_unattempted_and_unconfirmed_are_excluded(self):
