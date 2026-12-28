@@ -546,7 +546,7 @@ async function runEntityAttackAction(observationSequence, entityIndex, observati
   if (
     !target ||
     target.username ||
-    target.type === "player" ||
+    target.type !== "mob" ||
     !Number.isInteger(target.entity_id)
   ) {
     return { success: false, reason: "policy_selected_entity_unavailable" };
