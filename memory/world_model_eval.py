@@ -102,6 +102,7 @@ def _load_action_execution_evidence(
         (agent_id,),
     ).fetchall()
     execution: dict[tuple[str, int, str], bool] = {}
+    attempted_sequences: set[tuple[str, int]] = set()
     excluded: set[tuple[str, int]] = set()
     for row in events:
         payload = _decode_record(
@@ -123,12 +124,7 @@ def _load_action_execution_evidence(
             # attempted. An override after the immediate attempt marker only
             # truncates/interferes with that action; keep its observed partial
             # outcome for prediction while PPO rollout training is excluded.
-            already_attempted = any(
-                key_run == run_id
-                and key_sequence == sequence
-                and was_attempted is True
-                for (key_run, key_sequence, _), was_attempted in execution.items()
-            )
+            already_attempted = (run_id, sequence) in attempted_sequences
             if not already_attempted:
                 excluded.add((run_id, sequence))
             continue
@@ -170,6 +166,8 @@ def _load_action_execution_evidence(
             # is not used as a proxy for whether the policy tried the action.
             if executed is False or key not in execution:
                 execution[key] = executed
+            if executed is True:
+                attempted_sequences.add((run_id, sequence))
     return execution, excluded
 
 
