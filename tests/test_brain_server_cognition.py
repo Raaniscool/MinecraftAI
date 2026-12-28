@@ -7,6 +7,7 @@ from brain.server import (
     BrainServer,
     _build_cognition_payload,
     _record_policy_execution_evidence,
+    _record_policy_override_evidence,
 )
 
 
@@ -98,6 +99,42 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
                 _record_policy_execution_evidence(item, "neural_action_attempted", payload)
             )
             self.assertFalse(item["policy_action_attempted"])
+
+    def test_override_before_dispatch_excludes_predictor_and_ppo(self):
+        item = pending()
+        item["policy_trainable"] = True
+        accepted = _record_policy_override_evidence(
+            item, "control_override", {
+                "observation_sequence": 12,
+                "controller": "manual_user_command",
+            },
+        )
+        self.assertTrue(accepted)
+        self.assertFalse(item["policy_action_attempted"])
+        self.assertFalse(item["policy_trainable"])
+
+    def test_override_after_dispatch_excludes_ppo_but_preserves_attempt_evidence(self):
+        item = pending()
+        item["policy_action_attempted"] = True
+        item["policy_trainable"] = True
+        accepted = _record_policy_override_evidence(
+            item, "control_override", {
+                "observation_sequence": 12,
+                "controller": "user_pause",
+            },
+        )
+        self.assertTrue(accepted)
+        self.assertTrue(item["policy_action_attempted"])
+        self.assertFalse(item["policy_trainable"])
+
+    def test_override_evidence_requires_matching_observation_sequence(self):
+        item = pending()
+        item["policy_trainable"] = True
+        self.assertFalse(_record_policy_override_evidence(
+            item, "control_override", {"observation_sequence": 11}
+        ))
+        self.assertFalse(item["policy_action_attempted"])
+        self.assertTrue(item["policy_trainable"])
 
     def test_neural_outcome_requires_matching_sequence_action_and_source(self):
         item = pending()

@@ -54,6 +54,43 @@ def _build_cognition_payload(
     }
 
 
+NON_EXECUTION_EVENTS = frozenset({
+    "safety_override",
+    "control_override",
+    "action_rejected",
+    "movement_action_rejected",
+})
+
+
+def _record_policy_override_evidence(
+    pending: dict[str, Any] | None,
+    event_name: str,
+    payload: dict[str, Any],
+) -> bool:
+    """Exclude PPO training on an override without erasing prior attempt evidence."""
+    if (
+        not isinstance(pending, dict)
+        or event_name not in NON_EXECUTION_EVENTS
+        or not isinstance(payload, dict)
+    ):
+        return False
+    sequence = payload.get("observation_sequence")
+    if (
+        isinstance(sequence, bool)
+        or not isinstance(sequence, int)
+        or sequence != pending.get("observation_sequence")
+    ):
+        return False
+
+    # An override before dispatch proves the policy action was never attempted.
+    # An override after dispatch only truncates/changes the action outcome; keep
+    # that partial experience for the empirical world model, but not PPO.
+    if pending.get("policy_action_attempted") is not True:
+        pending["policy_action_attempted"] = False
+    pending["policy_trainable"] = False
+    return True
+
+
 def _record_policy_execution_evidence(
     pending: dict[str, Any] | None,
     event_name: str,
@@ -360,29 +397,10 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             # evidence may mark a policy action as executed.
             _record_policy_execution_evidence(pending, event_name, payload)
 
-            non_executed_action_events = {
-                "safety_override",
-                "control_override",
-                "action_rejected",
-                "movement_action_rejected",
-            }
-            event_sequence = payload.get("observation_sequence")
-            pending_sequence = (
-                pending.get("observation_sequence")
-                if pending is not None else None
+            override_recorded = _record_policy_override_evidence(
+                pending, event_name, payload
             )
-            event_matches_pending = (
-                isinstance(event_sequence, int)
-                and not isinstance(event_sequence, bool)
-                and event_sequence == pending_sequence
-            )
-            if (
-                event_name in non_executed_action_events
-                and pending is not None
-                and event_matches_pending
-            ):
-                pending["policy_trainable"] = False
-                pending["policy_action_attempted"] = False
+            if override_recorded:
                 boundary_marked = self.server.agent.mark_rollout_boundary()
                 exclusion_label = {
                     "safety_override": "Safety override",
@@ -390,13 +408,23 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     "action_rejected": "Rejected policy action",
                     "movement_action_rejected": "Rejected movement action",
                 }[event_name]
-                logging.info(
-                    "%s detected; excluded unexecuted policy action %s from PPO. "
-                    "Earlier valid rollout samples were preserved%s.",
-                    exclusion_label,
-                    pending["action_name"],
-                    " and a GAE boundary was recorded" if boundary_marked else "",
-                )
+                if pending.get("policy_action_attempted") is True:
+                    logging.info(
+                        "%s interrupted already-attempted policy action %s; "
+                        "excluded it from PPO but preserved its observed outcome "
+                        "for the empirical world model%s.",
+                        exclusion_label,
+                        pending["action_name"],
+                        " and a GAE boundary was recorded" if boundary_marked else "",
+                    )
+                else:
+                    logging.info(
+                        "%s occurred before policy action %s was attempted; "
+                        "excluded it from PPO and predictive learning%s.",
+                        exclusion_label,
+                        pending["action_name"],
+                        " and a GAE boundary was recorded" if boundary_marked else "",
+                    )
 
             if event_name in ("death", "run_ended") and pending is not None:
                 reward, components = reward_tracker.terminal_reward(event_name)
