@@ -146,7 +146,19 @@ class CognitiveMemoryTests(unittest.TestCase):
             observation_sequence=2,
         )
 
-        entity = self.connection.execute(
+        source_entity = self.connection.execute(
+            """
+            SELECT observations, harm_count, death_count
+            FROM entity_associations
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 54),
+        ).fetchone()
+        self.assertEqual(source_entity["observations"], 1)
+        self.assertEqual(source_entity["harm_count"], 1)
+        self.assertEqual(source_entity["death_count"], 0)
+
+        nearby_entity = self.connection.execute(
             """
             SELECT observations, harm_count, death_count
             FROM entity_associations
@@ -154,9 +166,9 @@ class CognitiveMemoryTests(unittest.TestCase):
             """,
             ("minebrain-test", 731),
         ).fetchone()
-        self.assertEqual(entity["observations"], 2)
-        self.assertEqual(entity["harm_count"], 1)
-        self.assertEqual(entity["death_count"], 0)
+        self.assertEqual(nearby_entity["observations"], 2)
+        self.assertEqual(nearby_entity["harm_count"], 0)
+        self.assertEqual(nearby_entity["death_count"], 0)
 
         damage_cue = self.connection.execute(
             """
