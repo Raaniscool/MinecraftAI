@@ -461,6 +461,19 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(concepts["state:low_hunger"], 1)
         self.assertNotIn("entity:zombie", concepts)
 
+        # A fresh run object represents the post-respawn memory view. The
+        # learned death/context association remains in the persistent store.
+        after_respawn = CognitiveMemory(
+            self.connection, "minebrain-test", "run-after-respawn"
+        )
+        recalled = after_respawn.build_context(previous)["negative_experience"]
+        lava = next(
+            item for item in recalled["observed_concepts"]
+            if item["concept_key"] == "environment:block_below:lava"
+        )
+        self.assertEqual(lava["death_count"], 1)
+        self.assertGreater(lava["risk_signal"], 0.0)
+
     def test_multiple_nearby_mob_types_are_not_all_labelled_harmful(self) -> None:
         previous = {
             "health": 20.0,
@@ -493,11 +506,8 @@ class CognitiveMemoryTests(unittest.TestCase):
             """,
             ("minebrain-test",),
         ).fetchall()
-        self.assertEqual(len(rows), 2)
-        for row in rows:
-            self.assertEqual(row["observations"], 1)
-            self.assertEqual(row["harm_count"], 0)
-            self.assertEqual(row["health_loss_total"], 0.0)
+        self.assertEqual(result["entity_types_updated"], 0)
+        self.assertEqual(rows, [])
 
         self.assertGreater(result["salience"], 0.65)
         episode_links = self.connection.execute(
