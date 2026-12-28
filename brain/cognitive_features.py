@@ -126,6 +126,44 @@ def append_cognitive_features(
     return tuple(base_values + cognitive_values)
 
 
+def expand_first_layer_weight(
+    weight: Any,
+    *,
+    expected_input_size: int,
+    appended_feature_count: int = COGNITIVE_FEATURE_COUNT,
+) -> Any:
+    """Return a zero-tail-expanded 2-D tensor without modifying the source.
+
+    This helper is intended for an explicit checkpoint migration. It preserves
+    every existing input column, uses the source tensor's dtype/device, and
+    initializes only the appended feature columns to zero. The caller must
+    separately update observation/checkpoint schema metadata and test a
+    disposable checkpoint copy.
+    """
+    for value, field in (
+        (expected_input_size, "expected_input_size"),
+        (appended_feature_count, "appended_feature_count"),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{field} must be a positive integer.")
+
+    shape = getattr(weight, "shape", None)
+    if (
+        shape is None
+        or len(shape) != 2
+        or int(shape[0]) < 1
+        or int(shape[1]) != expected_input_size
+        or not callable(getattr(weight, "new_zeros", None))
+    ):
+        raise ValueError("weight must be a 2-D tensor with the expected input width.")
+
+    expanded = weight.new_zeros(
+        (int(shape[0]), expected_input_size + appended_feature_count)
+    )
+    expanded[:, :expected_input_size].copy_(weight)
+    return expanded
+
+
 def encode_cognitive_features(
     observation: dict[str, Any],
     motivation_signals: dict[str, Any] | None,

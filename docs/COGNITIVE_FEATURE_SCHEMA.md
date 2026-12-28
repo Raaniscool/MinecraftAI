@@ -67,3 +67,15 @@ When porting to the newer local v11 checkout:
 
 No checkpoint or existing observation dimensions are changed by adding this
 adapter module alone.
+
+
+## First-layer weight migration primitive
+
+`expand_first_layer_weight(weight, expected_input_size=...)` returns a new
+2-D tensor with the existing weight columns copied exactly and the 261-column
+cognitive tail initialized to zero. It keeps the source tensor's dtype and device
+and does not mutate the original weight.
+
+This helper only expands one matrix. The integration must still update every
+checkpoint/observation schema field, verify the exact first-layer parameter key,
+preserve all other model parameters, and run migration tests on a disposable copy.

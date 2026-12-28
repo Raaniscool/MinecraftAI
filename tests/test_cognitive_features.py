@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 import unittest
 
+import torch
+
 from brain.cognitive_features import (
     ACTION_OUTCOME_FEATURE_NAMES,
     COGNITIVE_ACTION_NAMES,
@@ -14,6 +16,7 @@ from brain.cognitive_features import (
     MOTIVATION_FEATURE_NAMES,
     append_cognitive_features,
     encode_cognitive_features,
+    expand_first_layer_weight,
 )
 
 
@@ -154,6 +157,32 @@ class CognitiveFeatureTests(unittest.TestCase):
             append_cognitive_features([0.0], bad, expected_base_size=1)
         with self.assertRaises(ValueError):
             append_cognitive_features([float("inf")], features, expected_base_size=1)
+
+    def test_first_layer_weight_expansion_preserves_prefix_and_zeros_new_tail(self):
+        original = torch.randn(64, 37, dtype=torch.float32)
+        before = original.clone()
+        expanded = expand_first_layer_weight(
+            original,
+            expected_input_size=37,
+        )
+        self.assertEqual(tuple(expanded.shape), (64, 37 + COGNITIVE_FEATURE_COUNT))
+        torch.testing.assert_close(expanded[:, :37], before)
+        self.assertTrue(torch.count_nonzero(expanded[:, 37:]).item() == 0)
+        torch.testing.assert_close(original, before)
+        self.assertEqual(expanded.dtype, original.dtype)
+        self.assertEqual(expanded.device, original.device)
+
+    def test_first_layer_weight_expansion_rejects_wrong_shape_and_sizes(self):
+        with self.assertRaises(ValueError):
+            expand_first_layer_weight(torch.zeros(4, 8, 1), expected_input_size=8)
+        with self.assertRaises(ValueError):
+            expand_first_layer_weight(torch.zeros(4, 8), expected_input_size=7)
+        with self.assertRaises(ValueError):
+            expand_first_layer_weight(torch.zeros(4, 8), expected_input_size=True)
+        with self.assertRaises(ValueError):
+            expand_first_layer_weight(torch.zeros(4, 8), expected_input_size=8, appended_feature_count=0)
+        with self.assertRaises(ValueError):
+            expand_first_layer_weight([[0.0]], expected_input_size=1)
 
     def test_invalid_arguments_and_nonfinite_signals_are_handled(self):
         with self.assertRaises(ValueError):
