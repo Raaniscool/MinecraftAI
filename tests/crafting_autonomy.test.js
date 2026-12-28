@@ -75,14 +75,69 @@ test("policy selects an exact recipe candidate and missing targets do not trigge
   }
 });
 
-test("craft output filter allows useful building outputs and excludes weapon outputs", () => {
+test("registry-backed crafting does not pre-exclude combat, armor, or utility recipe families", () => {
   assert.equal(isSafeCraftOutput("oak_planks"), true);
   assert.equal(isSafeCraftOutput("crafting_table"), true);
   assert.equal(isSafeCraftOutput("wooden_pickaxe"), true);
   assert.equal(isSafeCraftOutput("oak_stairs"), true);
-  assert.equal(isSafeCraftOutput("wooden_sword"), false);
-  assert.equal(isSafeCraftOutput("bow"), false);
-  assert.equal(isSafeCraftOutput("shield"), false);
+  assert.equal(isSafeCraftOutput("wooden_sword"), true);
+  assert.equal(isSafeCraftOutput("bow"), true);
+  assert.equal(isSafeCraftOutput("crossbow"), true);
+  assert.equal(isSafeCraftOutput("shield"), true);
+  assert.equal(isSafeCraftOutput("iron_chestplate"), true);
+  assert.equal(isSafeCraftOutput("tnt"), true);
+  assert.equal(isSafeCraftOutput("not a valid item name"), false);
+  assert.equal(isSafeCraftOutput(""), false);
+});
+
+test("policy recipe windows rotate across the registry and revalidate exact older selections", () => {
+  const itemsByName = {};
+  const recipeById = new Map();
+  for (let index = 0; index < 200; index += 1) {
+    const name = "craft_output_" + String(index).padStart(3, "0");
+    const id = index + 100;
+    itemsByName[name] = { id, name };
+    recipeById.set(id, {
+      requiresTable: false,
+      result: { id, count: 1 },
+      ingredients: []
+    });
+  }
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 } },
+    registry: { itemsByName, blocksByName: {} },
+    inventory: { items: () => [] },
+    findBlock() { return null; },
+    recipesFor(id) {
+      const recipe = recipeById.get(id);
+      return recipe ? [recipe] : [];
+    }
+  };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "minebrain-crafting-window-"));
+  try {
+    const crafting = createCraftingAutonomy(bot, {
+      statePath: path.join(directory, "crafting.json")
+    });
+    const firstWindow = crafting.candidates();
+    assert.equal(firstWindow.length, 8);
+    const selectedBeforeRotation = firstWindow[0];
+
+    const secondWindow = crafting.candidates();
+    assert.equal(secondWindow.length, 8);
+    assert.ok(secondWindow.some(candidate => Number(candidate.output.slice(-3)) >= 100));
+    assert.notDeepEqual(
+      secondWindow.map(candidate => candidate.output),
+      firstWindow.map(candidate => candidate.output)
+    );
+
+    // The exact previously shown recipe remains revalidatable even when its
+    // registry item is no longer in the current bounded scan window.
+    const decision = crafting.decisionForCandidate(selectedBeforeRotation);
+    assert.equal(decision.action, "craft");
+    assert.equal(decision.output, selectedBeforeRotation.output);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("discovers an available recipe, crafts it, and verifies the inventory change", async () => {
