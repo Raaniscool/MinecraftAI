@@ -75,17 +75,17 @@ test("policy selects an exact recipe candidate and missing targets do not trigge
   }
 });
 
-test("registry-backed crafting does not pre-exclude combat, armor, or utility recipe families", () => {
+test("registry-backed crafting exposes recipes without a positive name whitelist", () => {
   assert.equal(isSafeCraftOutput("oak_planks"), true);
   assert.equal(isSafeCraftOutput("crafting_table"), true);
   assert.equal(isSafeCraftOutput("wooden_pickaxe"), true);
   assert.equal(isSafeCraftOutput("oak_stairs"), true);
-  assert.equal(isSafeCraftOutput("wooden_sword"), true);
-  assert.equal(isSafeCraftOutput("bow"), true);
-  assert.equal(isSafeCraftOutput("crossbow"), true);
-  assert.equal(isSafeCraftOutput("shield"), true);
-  assert.equal(isSafeCraftOutput("iron_chestplate"), true);
-  assert.equal(isSafeCraftOutput("tnt"), true);
+  assert.equal(isSafeCraftOutput("barrel"), true);
+  assert.equal(isSafeCraftOutput("unfamiliar_modded_recipe_output"), true);
+  assert.equal(isSafeCraftOutput("wooden_sword"), false);
+  assert.equal(isSafeCraftOutput("bow"), false);
+  assert.equal(isSafeCraftOutput("shield"), false);
+  assert.equal(isSafeCraftOutput("tnt"), false);
   assert.equal(isSafeCraftOutput("not a valid item name"), false);
   assert.equal(isSafeCraftOutput(""), false);
 });

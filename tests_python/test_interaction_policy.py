@@ -57,7 +57,7 @@ def make_observation(*, window_open: bool = True) -> dict:
     }
     inventory_slots[37] = {
         "slot": 37,
-        "item": {"name": "bread", "type": 297, "count": 2},
+        "item": {"name": "bread", "type": 297, "count": 2, "is_food": True},
     }
     inventory_slots[45] = {
         "slot": 45,

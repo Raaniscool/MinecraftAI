@@ -16,7 +16,7 @@ const {
   collectNearestItemDrop
 } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
-const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
+const { createInventorySnapshot, inventorySignature, isFoodItem } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
@@ -63,14 +63,6 @@ const ACTION_CONTROLS = {
 
 const ACTION_INTERVAL_MS = 1000;
 const CURIOSITY_INTERVAL_MS = 5000;
-const FOOD_ITEM_NAMES = new Set([
-  "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
-  "cooked_rabbit", "cooked_salmon", "cooked_cod", "baked_potato",
-  "bread", "pumpkin_pie", "golden_carrot", "carrot", "apple",
-  "melon_slice", "sweet_berries", "glow_berries", "dried_kelp",
-  "cookie", "beetroot", "chorus_fruit", "beetroot_soup",
-  "mushroom_stew", "rabbit_stew", "golden_apple"
-]);
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
@@ -658,7 +650,7 @@ async function runEatFoodAction(
   }
   const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
   const availableFoods = (Array.isArray(items) ? items : [])
-    .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
+    .filter(item => item && isFoodItem(item, bot.registry) && Number(item.count) > 0);
   const food = Number.isInteger(requestedSlot)
     ? availableFoods.find(item =>
         item.slot === requestedSlot &&

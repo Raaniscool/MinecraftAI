@@ -29,12 +29,16 @@ const BASIC_PRIORITY = new Map([
   ["furnace", 80]
 ]);
 
+const EXCLUDED_OUTPUT_PATTERN =
+  /(^|_)(sword|bow|crossbow|trident|mace|arrow|tnt|firework|shield|helmet|chestplate|leggings|boots)(_|$)/;
+
 function isSafeCraftOutput(name) {
-  // The policy may consider any valid registry item. Actual craftability is
-  // determined by the live recipe API, not a hand-maintained output whitelist.
-  // This prevents the controller from silently excluding entire capability
-  // families such as weapons, armor, tools, storage, and utility recipes.
-  return typeof name === "string" && /^[a-z0-9_]{1,96}$/i.test(name);
+  // Candidate discovery is registry-backed rather than a hand-maintained
+  // positive whitelist. Keep exclusions for restricted combat/volatile item
+  // families, then let the live recipe API determine everything else.
+  return typeof name === "string" &&
+    /^[a-z0-9_]{1,96}$/i.test(name) &&
+    !EXCLUDED_OUTPUT_PATTERN.test(name.toLowerCase());
 }
 
 function itemCount(bot, name) {

@@ -93,6 +93,48 @@ class BrainTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("inventory_unequip")])
         self.assertFalse(any(masks["equipment_destination"]))
 
+    def test_eat_food_mask_uses_observed_food_metadata(self) -> None:
+        observation = {
+            "inventory": {
+                "slots": [
+                    {
+                        "slot": 9,
+                        "item": {
+                            "name": "new_food_from_registry",
+                            "count": 1,
+                            "is_food": True,
+                        },
+                    },
+                    {
+                        "slot": 10,
+                        "item": {
+                            "name": "ordinary_item",
+                            "count": 1,
+                            "is_food": False,
+                        },
+                    },
+                ],
+                "equipment": {},
+            }
+        }
+        masks = build_action_masks(observation, action_name="eat_food")
+        self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
+        self.assertTrue(masks["inventory_slot"][9])
+        self.assertFalse(masks["inventory_slot"][10])
+
+    def test_eat_food_mask_does_not_guess_without_food_metadata(self) -> None:
+        observation = {
+            "inventory": {
+                "slots": [
+                    {"slot": 9, "item": {"name": "bread", "count": 1}},
+                ],
+                "equipment": {},
+            }
+        }
+        masks = build_action_masks(observation, action_name="eat_food")
+        self.assertFalse(masks["action"][ACTION_NAMES.index("eat_food")])
+        self.assertFalse(masks["inventory_slot"][9])
+
     def test_encoder_returns_fixed_finite_vector(self) -> None:
         encoded = encode_observation(SAMPLE_OBSERVATION)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
