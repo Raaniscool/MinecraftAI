@@ -12,6 +12,9 @@ const VISIBLE_EVENTS = new Set([
   "health_increased",
   "hunger_decreased",
   "hunger_increased",
+  "status_effect_applied",
+  "status_effect_ended",
+  "policy_action",
   "entity_attack_started",
   "entity_attack_completed",
   "entity_attack_rejected",
@@ -20,17 +23,13 @@ const VISIBLE_EVENTS = new Set([
   "eating_completed",
   "eating_unverified",
   "eating_failed",
-  "block_placement_started",
   "block_placement_completed",
   "block_placement_rejected",
   "block_placement_failed",
-  "crafting_cycle_started",
   "crafting_cycle_finished",
   "crafting_cycle_failed",
-  "block_autonomy_cycle_started",
   "block_autonomy_cycle_finished",
   "block_autonomy_cycle_failed",
-  "food_harvest_started",
   "food_harvest_result",
   "food_harvest_failed",
   "user_command_received",
@@ -43,8 +42,14 @@ const VISIBLE_EVENTS = new Set([
 ]);
 
 const DETAIL_KEYS = [
+  "action_name",
   "target_name",
   "target_id",
+  "effect_name",
+  "effect_id",
+  "amplifier",
+  "duration",
+  "duration_ticks",
   "distance",
   "success",
   "reason",
@@ -66,13 +71,90 @@ const DETAIL_KEYS = [
   "command",
   "category",
   "requested_count",
-  "inventory_count",
-  "reason"
+  "inventory_count"
 ];
+
+function shortText(value, maxLength = 48) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") {
+    return value.replace(/\s+/g, " ").slice(0, maxLength);
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+}
+
+function compactNumber(value) {
+  return Number.isFinite(value) ? String(Number(value.toFixed(1))) : "";
+}
+
+function targetName(details) {
+  return shortText(
+    details.target_name || details.effect_name || details.food_item ||
+    details.item_name || details.block_name || details.action_name ||
+    details.command || details.category
+  );
+}
+
+function compactSummary(eventType, details) {
+  const target = targetName(details);
+  const reason = shortText(details.reason || details.message, 42);
+  const distance = compactNumber(details.distance);
+  const transition = details.previous !== undefined && details.current !== undefined
+    ? `${shortText(details.previous, 10)}→${shortText(details.current, 10)}`
+    : "";
+
+  switch (eventType) {
+    case "logged_in": return "LOGIN";
+    case "spawned": return "SPAWN";
+    case "death": return "DEATH";
+    case "respawn": return "RESPAWN";
+    case "kicked": return `KICKED${reason ? ` ${reason}` : ""}`;
+    case "adapter_error": return `ERROR${reason ? ` ${reason}` : ""}`;
+    case "adapter_disconnected": return "DISCONNECTED";
+    case "health_decreased":
+    case "health_increased": return `HP ${transition}`.trim();
+    case "hunger_decreased":
+    case "hunger_increased": return `FOOD ${transition}`.trim();
+    case "status_effect_applied":
+      return `EFFECT +${shortText(details.effect_name || target, 24)} ${Number.isInteger(details.amplifier) ? `L${details.amplifier + 1}` : ""}`.trim();
+    case "status_effect_ended":
+      return `EFFECT -${shortText(details.effect_name || target, 24)}`.trim();
+    case "policy_action":
+      return `ACT ${shortText(details.action_name, 32)} ${Number.isFinite(details.duration_ticks) ? `${details.duration_ticks}t` : ""}`.trim();
+    case "entity_attack_started":
+      return `ATTACK ${target || "target"}${distance ? ` ${distance}m` : ""}`.trim();
+    case "entity_attack_completed": return `HIT ${target || "target"}`;
+    case "entity_attack_rejected": return `ATTACK BLOCKED ${target || reason}`.trim();
+    case "entity_attack_failed": return `ATTACK FAILED ${target || reason}`.trim();
+    case "eating_started": return `EAT ${target || "food"}`;
+    case "eating_completed": return `ATE ${target || "food"}`;
+    case "eating_unverified": return `EAT UNVERIFIED ${target || "food"}`;
+    case "eating_failed": return `EAT FAILED ${target || reason}`.trim();
+    case "block_placement_completed": return `PLACED ${target || "block"}`;
+    case "block_placement_rejected": return `PLACE BLOCKED ${target || reason}`.trim();
+    case "block_placement_failed": return `PLACE FAILED ${target || reason}`.trim();
+    case "crafting_cycle_finished": return `CRAFTED ${shortText(details.output || target || "item")}`;
+    case "crafting_cycle_failed": return `CRAFT FAILED ${target || reason}`.trim();
+    case "block_autonomy_cycle_finished": return "GATHER CYCLE DONE";
+    case "block_autonomy_cycle_failed": return `GATHER FAILED${reason ? ` ${reason}` : ""}`;
+    case "food_harvest_result": return `FOOD HARVEST ${target || (details.success ? "OK" : "NO")}`;
+    case "food_harvest_failed": return `FOOD HARVEST FAILED${reason ? ` ${reason}` : ""}`;
+    case "user_command_received": return `CMD ${shortText(details.command || target, 42)}`;
+    case "user_command_completed": return `CMD DONE ${shortText(details.command || target, 36)}`.trim();
+    case "user_command_failed": return `CMD FAILED ${target || reason}`.trim();
+    case "user_command_paused": return "PAUSED";
+    case "action_failed": return `ACTION FAILED ${target || reason}`.trim();
+    case "action_rejected": return `ACTION BLOCKED ${target || reason}`.trim();
+    case "control_override": return `CONTROL ${shortText(details.controller || reason, 42)}`.trim();
+    default: return shortText(eventType.replace(/_/g, " ").toUpperCase(), 56);
+  }
+}
 
 function compactValue(value) {
   if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value.replace(/\s+/g, " ").slice(0, 90);
+  if (typeof value === "string") return shortText(value, 72);
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) return value.length ? `[${value.length}]` : "[]";
   if (typeof value === "object") {
@@ -90,6 +172,14 @@ function formatBodyLog(eventType, details = {}, options = {}) {
   if (!verbose && !VISIBLE_EVENTS.has(eventType)) return "";
 
   const time = new Date().toLocaleTimeString("en-US", { hour12: false });
+  const isError = eventType === "adapter_error" ||
+    eventType.endsWith("_failed") || eventType === "action_rejected";
+  const isWarning = eventType === "kicked" || eventType === "death" ||
+    eventType === "entity_attack_rejected" || eventType === "control_override";
+  const prefix = isError ? "ERROR" : isWarning ? "WARN" : "BODY";
+
+  if (!verbose) return `[${time}] ${prefix} ${compactSummary(eventType, details)}`;
+
   const fields = [];
   for (const key of DETAIL_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(details, key)) continue;
@@ -97,12 +187,7 @@ function formatBodyLog(eventType, details = {}, options = {}) {
     if (value !== null) fields.push(`${key}=${value}`);
   }
   const suffix = fields.length ? ` | ${fields.join(" ")}` : "";
-  const prefix = eventType === "adapter_error" || eventType.endsWith("_failed")
-    ? "ERROR"
-    : eventType === "kicked" || eventType === "death"
-      ? "WARN"
-      : "BODY";
-  return `[${prefix} ${time}] ${eventType}${suffix}`;
+  return `[${time}] ${prefix} ${eventType}${suffix}`;
 }
 
-module.exports = { formatBodyLog, VISIBLE_EVENTS };
+module.exports = { formatBodyLog, VISIBLE_EVENTS, compactSummary };
