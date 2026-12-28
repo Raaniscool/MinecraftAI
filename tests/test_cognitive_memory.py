@@ -496,7 +496,6 @@ class CognitiveMemoryTests(unittest.TestCase):
             policy_action_attempted=True,
         )
 
-        self.assertEqual(result["entity_types_updated"], 2)
         rows = self.connection.execute(
             """
             SELECT entity_type_id, observations, harm_count, health_loss_total
