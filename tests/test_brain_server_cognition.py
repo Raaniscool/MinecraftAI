@@ -49,6 +49,31 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         self.assertEqual(payload["selected_action_prediction"], {"expected_reward": 0.5})
 
 
+    def test_early_attempt_event_marks_pending_before_action_outcome(self):
+        item = pending()
+        accepted = _record_policy_execution_evidence(
+            item, "neural_action_attempted", {
+                "source": "neural_policy", "attempted": True,
+                "action_name": "move_forward", "observation_sequence": 12,
+            },
+        )
+        self.assertTrue(accepted)
+        self.assertTrue(item["policy_action_attempted"])
+
+    def test_early_attempt_event_rejects_mismatched_or_untrusted_source(self):
+        cases = [
+            {"source": "manual", "attempted": True, "action_name": "move_forward", "observation_sequence": 12},
+            {"source": "neural_policy", "attempted": True, "action_name": "attack_entity", "observation_sequence": 12},
+            {"source": "neural_policy", "attempted": False, "action_name": "move_forward", "observation_sequence": 12},
+            {"source": "neural_policy", "attempted": True, "action_name": "move_forward", "observation_sequence": 11},
+        ]
+        for payload in cases:
+            item = pending()
+            self.assertFalse(
+                _record_policy_execution_evidence(item, "neural_action_attempted", payload)
+            )
+            self.assertFalse(item["policy_action_attempted"])
+
     def test_neural_outcome_requires_matching_sequence_action_and_source(self):
         item = pending()
         accepted = _record_policy_execution_evidence(

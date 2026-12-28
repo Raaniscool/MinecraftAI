@@ -71,6 +71,12 @@ def _record_policy_execution_evidence(
     ):
         return False
 
+    if event_name == "neural_action_attempted":
+        if payload.get("source") != "neural_policy" or payload.get("attempted") is not True:
+            return False
+        pending["policy_action_attempted"] = True
+        return True
+
     if event_name == "neural_action_outcome":
         if payload.get("source") != "neural_policy":
             return False

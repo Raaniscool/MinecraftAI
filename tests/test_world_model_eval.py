@@ -198,6 +198,27 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(samples[0]["reward"], -1.0)
         self.assertEqual((excluded, invalid), (0, 0))
 
+    def test_immediate_attempt_marker_is_sufficient_when_outcome_event_is_delayed_or_missing(self):
+        self.add_transition(1, action_success=None)
+        record_message(self.connection, {
+            "protocol_version": 1, "message_type": "event",
+            "agent_id": self.agent_id, "run_id": "run-1",
+            "sequence": 3, "sent_at_ms": BASE_TIME + 3,
+            "payload": {
+                "event_type": "neural_action_attempted",
+                "source": "neural_policy",
+                "action_name": "move_forward",
+                "attempted": True,
+                "observation_sequence": 1,
+            },
+        })
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(excluded, 0)
+        self.assertEqual(invalid, 0)
+
     def test_action_applied_success_telemetry_is_accepted(self):
         run_id = "direct-action-run"
         previous = {

@@ -765,6 +765,14 @@ async function runCuriosityExperiment(
 }
 
 function dispatchWorldAction(actionName, observationSequence, operation) {
+  // Record that the policy issued this action before waiting for its asynchronous
+  // result. This matters if a death or disconnect event interrupts the operation.
+  recordEvent("neural_action_attempted", {
+    source: "neural_policy",
+    action_name: actionName,
+    attempted: true,
+    observation_sequence: observationSequence
+  });
   Promise.resolve()
     .then(operation)
     .then(result => {
@@ -1022,6 +1030,13 @@ function applyAction(action, policy, observationSequence) {
   for (const control of controlList) {
     bot.setControlState(control, true);
   }
+
+  recordEvent("neural_action_attempted", {
+    source: "neural_policy",
+    action_name: executedActionName,
+    attempted: true,
+    observation_sequence: observationSequence
+  });
 
   actionTimer = setTimeout(() => {
     clearControls();

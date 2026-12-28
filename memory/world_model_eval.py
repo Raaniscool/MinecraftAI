@@ -122,7 +122,13 @@ def _load_action_execution_evidence(
 
         action_name = payload.get("action_name")
         executed: bool | None = None
-        if event_type == "neural_action_outcome":
+        if event_type == "neural_action_attempted":
+            if (
+                payload.get("source") == "neural_policy"
+                and payload.get("attempted") is True
+            ):
+                executed = True
+        elif event_type == "neural_action_outcome":
             if payload.get("source") == "neural_policy":
                 attempted = payload.get("attempted")
                 if isinstance(attempted, bool):
