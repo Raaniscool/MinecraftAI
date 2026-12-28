@@ -3,7 +3,10 @@
 function normalizeStatusEffect(effect, registry, fallbackId = null) {
   if (!effect || typeof effect !== "object") return null;
 
-  const parsedFallback = Number(fallbackId);
+  const hasFallbackId = fallbackId !== null &&
+    fallbackId !== undefined &&
+    fallbackId !== "";
+  const parsedFallback = hasFallbackId ? Number(fallbackId) : Number.NaN;
   const id = Number.isInteger(effect.id)
     ? effect.id
     : Number.isInteger(parsedFallback)
