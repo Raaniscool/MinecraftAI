@@ -66,6 +66,7 @@ class CognitiveMemoryTests(unittest.TestCase):
             "type": "mob",
         }]
         current = self.observation(731, health=18.0)
+        current["recent_damage_sources"] = previous["recent_damage_sources"]
         self.record_observation(1, previous)
         self.record_observation(2, current)
 
@@ -109,11 +110,6 @@ class CognitiveMemoryTests(unittest.TestCase):
         entity_id = 911
         for sequence in range(1, 13):
             observation = self.observation(entity_id)
-            observation["recent_damage_sources"] = [{
-                "name": "unfamiliar_registry_entry",
-                "entity_type_id": entity_id,
-                "type": "mob",
-            }]
             self.record_observation(sequence, observation)
             self.memory.learn_transition(
                 observation,
@@ -136,6 +132,7 @@ class CognitiveMemoryTests(unittest.TestCase):
             "type": "mob",
         }]
         current = self.observation(812, health=18.0)
+        current["recent_damage_sources"] = previous["recent_damage_sources"]
         self.record_observation(1, previous)
         self.record_observation(2, current)
         self.memory.learn_transition(
