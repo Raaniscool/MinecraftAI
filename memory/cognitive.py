@@ -706,12 +706,13 @@ class CognitiveMemory:
         )
         # A damage-source event itself is evidence of a hit, even if the health
         # packet changed just before/after the observation boundary.
-        source_age_limit = None if death else 1500
-        damage_source_ids = set(
-            _damage_source_entity_ids(previous, max_age_ms=source_age_limit)
-        ) | set(
-            _damage_source_entity_ids(current, max_age_ms=source_age_limit)
-        )
+        # Ordinary transitions consume the newly arrived observation once;
+        # terminal death uses the final body snapshot merged into "previous".
+        source_observation = previous if death else current
+        source_age_limit = 6000 if death else 1500
+        damage_source_ids = set(_damage_source_entity_ids(
+            source_observation, max_age_ms=source_age_limit
+        ))
         harmful = (
             health_loss > 0.01
             or death
