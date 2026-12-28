@@ -7,6 +7,8 @@ selects actions, modifies rewards, or overrides the PPO policy.
 from __future__ import annotations
 
 import math
+from functools import wraps
+from threading import RLock
 from typing import Any
 
 from brain.motivation import IntrinsicMotivationState
@@ -39,6 +41,15 @@ def _movement_distance(previous: dict[str, Any], current: dict[str, Any]) -> flo
     return math.hypot(new_x - old_x, new_z - old_z)
 
 
+def _synchronized(method):
+    """Serialize mutable per-agent state updates across request threads."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class CognitiveRuntime:
     """Load, update, and persist an agent's bounded cognitive side-channel state."""
 
@@ -46,6 +57,7 @@ class CognitiveRuntime:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("agent_id must be a non-empty string.")
         self.agent_id = agent_id.strip()
+        self._lock = RLock()
         initialize_cognitive_state_schema(connection)
 
         loaded_world = load_world_model_state(connection, self.agent_id)
@@ -62,6 +74,7 @@ class CognitiveRuntime:
         else:
             self.motivation, self.motivation_revision = loaded_motivation
 
+    @_synchronized
     def observe(self, connection: Any, observation: dict[str, Any]) -> dict[str, Any]:
         signals = self.motivation.observe(observation)
         saved = save_intrinsic_motivation_state(
@@ -71,9 +84,11 @@ class CognitiveRuntime:
         self.motivation_revision = int(saved["revision"])
         return signals
 
+    @_synchronized
     def predict(self, observation: dict[str, Any], action_name: str) -> dict[str, Any] | None:
         return self.world_model.predict(observation, action_name)
 
+    @_synchronized
     def complete_transition(
         self, connection: Any, previous: dict[str, Any], action_name: str,
         current: dict[str, Any], *, reward: float,

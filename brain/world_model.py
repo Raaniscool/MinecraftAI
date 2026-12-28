@@ -29,8 +29,9 @@ def _label(value: Any) -> str | None:
     return value.strip()[:96] if isinstance(value, str) and value.strip() else None
 
 
-def context_key_for_observation(observation: dict[str, Any]) -> str:
-    """Build a coarse, bounded context key from information in one observation."""
+def _context_observation_parts(
+    observation: dict[str, Any],
+) -> tuple[float | None, float | None, str | None, str | None, list[dict[str, Any]]]:
     if not isinstance(observation, dict):
         raise ValueError("observation must be an object.")
     health = _finite(observation.get("health"))
@@ -41,24 +42,55 @@ def context_key_for_observation(observation: dict[str, Any]) -> str:
     dimension = _label(observation.get("dimension")) or _label(environment.get("dimension"))
     biome = _label(observation.get("biome")) or _label(environment.get("biome"))
     nearby = observation.get("nearby_entities")
-    entity_ids: set[int] = set()
-    if isinstance(nearby, list):
-        for entity in nearby:
-            if not isinstance(entity, dict):
-                continue
-            value = entity.get("entity_type_id")
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                entity_ids.add(value)
-    payload = {
+    entities = [entity for entity in nearby if isinstance(entity, dict)] if isinstance(nearby, list) else []
+    return health, hunger, dimension, biome, entities
+
+
+def _context_base_payload(
+    health: float | None,
+    hunger: float | None,
+    dimension: str | None,
+    biome: str | None,
+) -> dict[str, Any]:
+    return {
         "dimension": dimension,
         "biome": biome,
-        "health_band": (
-            max(0, min(4, int(health // 5))) if health is not None else None
-        ),
-        "hunger_band": (
-            max(0, min(4, int(hunger // 5))) if hunger is not None else None
-        ),
+        "health_band": max(0, min(4, int(health // 5))) if health is not None else None,
+        "hunger_band": max(0, min(4, int(hunger // 5))) if hunger is not None else None,
+    }
+
+
+def legacy_context_key_for_observation(observation: dict[str, Any]) -> str:
+    """Return the pre-stable-identity key so old snapshots remain queryable."""
+    health, hunger, dimension, biome, entities = _context_observation_parts(observation)
+    entity_ids: set[int] = set()
+    for entity in entities:
+        value = entity.get("entity_type_id")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            entity_ids.add(value)
+    payload = {
+        **_context_base_payload(health, hunger, dimension, biome),
         "entity_type_ids": sorted(entity_ids)[:8],
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
+def context_key_for_observation(observation: dict[str, Any]) -> str:
+    """Build a coarse context key using stable entity names when available."""
+    health, hunger, dimension, biome, entities = _context_observation_parts(observation)
+    entity_keys: set[str] = set()
+    for entity in entities:
+        name = _label(entity.get("name")) or _label(entity.get("entity_name"))
+        if name:
+            entity_keys.add("name:" + name.casefold())
+            continue
+        value = entity.get("entity_type_id")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            entity_keys.add("registry_id:" + str(value))
+    payload = {
+        **_context_base_payload(health, hunger, dimension, biome),
+        "entity_keys": sorted(entity_keys)[:8],
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
@@ -321,6 +353,12 @@ class TransitionOutcomeModel:
             raise ValueError("action_name must be a non-empty string up to 96 characters.")
         context_key = context_key_for_observation(observation)
         bucket = self._by_context.get((action_name, context_key))
+        if bucket is None:
+            # Older snapshots keyed contexts by numeric entity registry IDs.
+            # Query those legacy buckets as a fallback without writing new
+            # samples into the less-portable identity scheme.
+            legacy_key = legacy_context_key_for_observation(observation)
+            bucket = self._by_context.get((action_name, legacy_key))
         if bucket is not None and bucket.count >= self.minimum_context_samples:
             return self._prediction(bucket, "action_context", context_key)
         bucket = self._by_action.get(action_name)

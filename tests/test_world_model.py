@@ -4,9 +4,11 @@ from __future__ import annotations
 import unittest
 
 from brain.world_model import (
+    OutcomeBucket,
     RunningMoments,
     TransitionOutcomeModel,
     context_key_for_observation,
+    legacy_context_key_for_observation,
 )
 
 
@@ -43,6 +45,37 @@ class TransitionOutcomeModelTests(unittest.TestCase):
             context_key_for_observation(first),
             context_key_for_observation(observation(biome="forest")),
         )
+
+    def test_stable_entity_names_ignore_server_specific_registry_ids(self):
+        first = observation(entities=(731,))
+        second = observation(entities=(999,))
+        first["nearby_entities"][0]["name"] = "zombie"
+        second["nearby_entities"][0]["name"] = "zombie"
+        self.assertEqual(
+            context_key_for_observation(first),
+            context_key_for_observation(second),
+        )
+
+    def test_old_numeric_contexts_remain_available_as_prediction_fallback(self):
+        before = observation()
+        legacy_key = legacy_context_key_for_observation(before)
+        model = TransitionOutcomeModel(minimum_context_samples=1)
+        bucket = OutcomeBucket()
+        bucket.update(
+            reward=2.0,
+            health_delta=None,
+            hunger_delta=None,
+            movement_distance=None,
+            death_observed=False,
+        )
+        model._by_context[("wait", legacy_key)] = bucket
+
+        named = observation()
+        named["nearby_entities"][0]["name"] = "zombie"
+        prediction = model.predict(named, "wait")
+        self.assertIsNotNone(prediction)
+        self.assertEqual(prediction["source_level"], "action_context")
+        self.assertEqual(prediction["support"], 1)
 
     def test_nested_environment_schema_matches_flat_legacy_context(self):
         flat = observation(biome="forest")

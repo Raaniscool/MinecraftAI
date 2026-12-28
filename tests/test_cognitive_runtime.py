@@ -91,6 +91,34 @@ class CognitiveRuntimeTests(unittest.TestCase):
         self.assertIsNotNone(executed["prediction_error"])
         self.assertGreaterEqual(executed["prediction_error"], 0.0)
 
+    def test_concurrent_agent_updates_are_serialized_and_persisted(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        database_path = Path(self.temp_dir.name) / "runtime.sqlite3"
+        runtime = CognitiveRuntime(self.connection, "runtime-agent")
+
+        def update(index: int) -> None:
+            connection = open_database(database_path)
+            try:
+                runtime.complete_transition(
+                    connection,
+                    observation(),
+                    "wait",
+                    observation(x=float(index + 1)),
+                    reward=0.25,
+                    policy_action_executed=True,
+                )
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            list(executor.map(update, range(24)))
+
+        restored = CognitiveRuntime(self.connection, "runtime-agent")
+        prediction = restored.predict(observation(), "wait")
+        self.assertIsNotNone(prediction)
+        self.assertEqual(prediction["support"], 24)
+
     def test_death_is_counted_only_when_explicitly_observed(self):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")
         runtime.complete_transition(

@@ -477,17 +477,19 @@ class BrainServer(socketserver.ThreadingTCPServer):
         self.agent = agent
         self.agent_lock = threading.Lock()
         self.cognitive_runtimes: dict[str, CognitiveRuntime] = {}
+        self.cognitive_runtimes_lock = threading.Lock()
         super().__init__((HOST, port), BrainRequestHandler)
 
     def get_cognitive_runtime(
         self, connection: sqlite3.Connection, agent_id: str
     ) -> CognitiveRuntime:
         """Reuse one persisted cognitive runtime per agent across runs/connections."""
-        runtime = self.cognitive_runtimes.get(agent_id)
-        if runtime is None:
-            runtime = CognitiveRuntime(connection, agent_id)
-            self.cognitive_runtimes[agent_id] = runtime
-        return runtime
+        with self.cognitive_runtimes_lock:
+            runtime = self.cognitive_runtimes.get(agent_id)
+            if runtime is None:
+                runtime = CognitiveRuntime(connection, agent_id)
+                self.cognitive_runtimes[agent_id] = runtime
+            return runtime
 
 
 def main() -> None:
