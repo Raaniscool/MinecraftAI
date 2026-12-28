@@ -1027,16 +1027,19 @@ function applyAction(action, policy, observationSequence) {
   }
   activeMovementLease = movementLease;
 
-  for (const control of controlList) {
-    bot.setControlState(control, true);
-  }
-
+  // The movement lease is granted, so the policy has now dispatched this
+  // action. Record the attempt before applying controls so a partial control
+  // failure cannot erase evidence that the policy tried to act.
   recordEvent("neural_action_attempted", {
     source: "neural_policy",
     action_name: executedActionName,
     attempted: true,
     observation_sequence: observationSequence
   });
+
+  for (const control of controlList) {
+    bot.setControlState(control, true);
+  }
 
   actionTimer = setTimeout(() => {
     clearControls();

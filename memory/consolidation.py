@@ -426,6 +426,7 @@ def _summary_for(scored: ScoredEpisode) -> tuple[dict[str, Any], dict[str, Any]]
         "causal_claim_allowed": False,
     }
     evidence = {
+        "summary_version": summary["summary_version"],
         "source_memory_id": item.memory_id,
         "source_record_id": item.record_id,
         "run_id": item.run_id,

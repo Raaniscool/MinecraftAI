@@ -260,6 +260,13 @@ class ConsolidationTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual(sum(row["episode_count"] for row in clusters), 3)
         self.assertTrue(all(row["causal_claim_allowed"] == 0 for row in clusters))
+        stored_evidence = json.loads(
+            self.connection.execute(
+                "SELECT evidence_json FROM episode_consolidation_links LIMIT 1"
+            ).fetchone()["evidence_json"]
+        )
+        self.assertEqual(stored_evidence["summary_version"], 2)
+        self.assertIn("entity_names", stored_evidence)
 
     def test_apply_is_idempotent(self):
         self.add_episode(1)
