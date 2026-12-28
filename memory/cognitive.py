@@ -731,10 +731,15 @@ class CognitiveMemory:
             previous, include_entity_cues=False
         ))
         current_concepts = _risk_concepts(current, include_entity_cues=False)
-        context_concept_set.update(
-            cue for cue in current_concepts
-            if cue.startswith("damage_source:")
-        )
+        if harmful and not death:
+            # The post-transition frame may contain the newly entered hazard or
+            # effect that coincided with the damage. Include it for this outcome.
+            context_concept_set.update(current_concepts)
+        else:
+            context_concept_set.update(
+                cue for cue in current_concepts
+                if cue.startswith("damage_source:")
+            )
         death_credit_concepts: list[str] = []
         if death:
             death_credit_concepts = self._death_credit_concepts()
