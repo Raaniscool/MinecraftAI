@@ -787,6 +787,11 @@ async function runCuriosityExperiment(
 }
 
 function dispatchWorldAction(actionName, observationSequence, operation) {
+  // Keep the selected action visible in the compact body console.
+  recordEvent("policy_action", {
+    action_name: actionName,
+    observation_sequence: observationSequence
+  });
   // Record that the policy issued this action before waiting for its asynchronous
   // result. This matters if a death or disconnect event interrupts the operation.
   recordEvent("neural_action_attempted", {
