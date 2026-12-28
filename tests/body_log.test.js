@@ -31,7 +31,7 @@ test("summarizes explicit damage sources", () => {
     source_type: "mob",
     source_type_id: 54
   });
-  assert.match(line, /^\\[\\d{2}:\\d{2}:\\d{2}\\] BODY HIT BY zombie$/);
+  assert.match(line, /^\[\d{2}:\d{2}:\d{2}\] BODY HIT BY zombie$/);
   assert.ok(line.length < 56);
 });
 
