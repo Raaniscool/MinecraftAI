@@ -63,3 +63,16 @@ the database or checkpoints.
 - GitHub Actions has not been able to allocate a runner for the draft PR, so run
   the focused test modules and full project regression in a working environment
   before merging or applying to a live database.
+
+
+## Live cognitive runtime side channel
+
+When `brain.server` receives an observation, it loads/reuses the agent's
+`CognitiveRuntime`, updates and persists bounded motivation signals, and includes
+those signals in the response. After a selected policy action receives matching
+body execution telemetry, the empirical world model records the subsequent observed
+outcome and persists its updated snapshot.
+
+This is diagnostic/predictive infrastructure only. It does not choose actions,
+change reward, override the policy, or alter PPO checkpoint dimensions. Use an
+isolated database first and run the full regression suite before live testing.

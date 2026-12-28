@@ -84,23 +84,38 @@ by it.
 - Compares context-aware forecasts with a global-only baseline.
 - Reports coverage and MAE/Brier metrics, not survival or policy skill.
 
-## Not yet integrated
+## Brain-server lifecycle integration on this research branch
 
-These components are standalone modules on this research branch. They are not yet
-automatically invoked by CognitiveMemory or the brain server. The new world-model
-and motivation state are not currently used as PPO inputs or rewards. Semantic and
-transferred-memory retrieval are not yet exposed to the live policy. No checkpoint
-dimensions are changed by this branch.
+The research branch now connects the empirical world model and intrinsic motivation
+state to the brain-server lifecycle through `brain.cognitive_runtime.CognitiveRuntime`.
 
-Integration into the user's newer local v11 checkout requires a deliberate merge
-and interface review, followed by:
+- A runtime is loaded once per agent by `BrainServer`, then reused across runs and
+  connections handled by that server.
+- Versioned predictor and motivation snapshots are loaded from SQLite and saved
+  with optimistic revision checks.
+- Every received observation updates bounded need and context-novelty signals.
+- The server returns motivation diagnostics and a prediction for the selected action
+  in an additive `cognition` response field.
+- Completed transitions update the world model only when matching body telemetry
+  confirms that the pending policy action was executed.
+- Unexecuted, failed, overridden, or mismatched action events are excluded from the
+  predictor and prediction-progress estimate.
+- Death frequency is updated only when an explicit death event is observed.
+- The predictor and motivation state do not select actions, change reward, override
+  the policy, or add PPO inputs. Existing checkpoint dimensions are unchanged.
+
+This is a side-channel integration, not evidence that PPO has learned to use these
+signals. Semantic-memory and transferred-memory retrieval are still not exposed to
+the live policy.
+
+The research branch remains based on an older feature-branch snapshot, not the
+user's newer local v11 checkout. Porting this integration to local v11 still requires
+a deliberate interface review, then:
 1. additive database migration tests on a verified copy,
-2. server lifecycle and persistence hooks,
-3. explicit policy-input schema changes where justified,
-4. checkpoint migration preserving existing weights,
-5. ablation tests that isolate each new signal,
-6. full Python/Node regression,
-7. controlled live-Minecraft evaluation.
+2. lifecycle integration tests and full Python/Node regression,
+3. optional policy-input experiments with checkpoint migration preserving weights,
+4. ablation tests that isolate each new signal,
+5. controlled live-Minecraft evaluation.
 
 ## Remaining major intelligence goals
 
