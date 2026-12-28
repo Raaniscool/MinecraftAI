@@ -87,6 +87,37 @@ class TransitionOutcomeModelTests(unittest.TestCase):
         self.assertEqual(prediction["source_level"], "action_context")
         self.assertEqual(prediction["support"], 1)
 
+    def test_sparse_stable_context_does_not_shadow_supported_legacy_context(self):
+        before = observation()
+        legacy_key = legacy_context_key_for_observation(before)
+        named = observation()
+        named["nearby_entities"][0]["name"] = "zombie"
+        stable_key = context_key_for_observation(named)
+
+        model = TransitionOutcomeModel(minimum_context_samples=2)
+        legacy_bucket = OutcomeBucket()
+        legacy_bucket.update(
+            reward=2.0, health_delta=None, hunger_delta=None,
+            movement_distance=None, death_observed=False,
+        )
+        legacy_bucket.update(
+            reward=4.0, health_delta=None, hunger_delta=None,
+            movement_distance=None, death_observed=False,
+        )
+        sparse_stable_bucket = OutcomeBucket()
+        sparse_stable_bucket.update(
+            reward=-10.0, health_delta=None, hunger_delta=None,
+            movement_distance=None, death_observed=False,
+        )
+        model._by_context[("wait", legacy_key)] = legacy_bucket
+        model._by_context[("wait", stable_key)] = sparse_stable_bucket
+
+        prediction = model.predict(named, "wait")
+        self.assertIsNotNone(prediction)
+        self.assertEqual(prediction["source_level"], "action_context")
+        self.assertEqual(prediction["support"], 2)
+        self.assertEqual(prediction["expected_reward"], 3.0)
+
     def test_nested_environment_schema_matches_flat_legacy_context(self):
         flat = observation(biome="forest")
         nested = {

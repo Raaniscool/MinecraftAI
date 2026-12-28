@@ -356,15 +356,16 @@ class TransitionOutcomeModel:
         if not isinstance(action_name, str) or not action_name.strip() or len(action_name) > 96:
             raise ValueError("action_name must be a non-empty string up to 96 characters.")
         context_key = context_key_for_observation(observation)
-        bucket = self._by_context.get((action_name, context_key))
-        if bucket is None:
-            # Older snapshots keyed contexts by numeric entity registry IDs.
-            # Query those legacy buckets as a fallback without writing new
-            # samples into the less-portable identity scheme.
-            legacy_key = legacy_context_key_for_observation(observation)
-            bucket = self._by_context.get((action_name, legacy_key))
-        if bucket is not None and bucket.count >= self.minimum_context_samples:
-            return self._prediction(bucket, "action_context", context_key)
+        # Prefer a sufficiently supported stable-name context, but do not let a
+        # sparse new bucket shadow a better-supported legacy numeric-ID bucket.
+        context_keys = [context_key]
+        legacy_key = legacy_context_key_for_observation(observation)
+        if legacy_key != context_key:
+            context_keys.append(legacy_key)
+        for candidate_key in context_keys:
+            bucket = self._by_context.get((action_name, candidate_key))
+            if bucket is not None and bucket.count >= self.minimum_context_samples:
+                return self._prediction(bucket, "action_context", context_key)
         bucket = self._by_action.get(action_name)
         if bucket is not None and bucket.count >= self.minimum_action_samples:
             return self._prediction(bucket, "action", context_key)
