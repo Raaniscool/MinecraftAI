@@ -433,6 +433,14 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         response["cognition"] = {
             "motivation": observation.get("cognitive_signals", {}),
             "selected_action_prediction": selected_prediction,
+            "memory": {
+                "consolidated_memories": memory_context.get("consolidated_memories", []),
+                "semantic_associations": memory_context.get("semantic_associations", []),
+                "transferred_memories": memory_context.get("transferred_memories", []),
+                "transferred_semantic_associations": memory_context.get(
+                    "transferred_semantic_associations", []
+                ),
+            },
         }
         response["action"] = {
             "name": decision["action_name"],
