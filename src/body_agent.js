@@ -126,6 +126,38 @@ function readRecentDamageSources(now = Date.now()) {
   }));
 }
 
+function readDeathEnvironmentSnapshot() {
+  const fallback = lastObservation && lastObservation.environment
+    ? { ...lastObservation.environment }
+    : null;
+  if (!bot || !bot.entity || !bot.entity.position) return fallback;
+
+  try {
+    const position = bot.entity.position;
+    const blockBelow = bot.blockAt(position.offset(0, -1, 0));
+    return {
+      ...(fallback || {}),
+      block_below: blockBelow ? blockBelow.name : null,
+      block_below_type_id: blockBelow && Number.isInteger(blockBelow.type)
+        ? blockBelow.type
+        : null,
+      dimension: bot.game ? bot.game.dimension : (fallback ? fallback.dimension : null),
+      time_of_day: bot.time && Number.isFinite(Number(bot.time.timeOfDay))
+        ? Number(bot.time.timeOfDay)
+        : (fallback ? fallback.time_of_day : null),
+      day: bot.time && Number.isFinite(Number(bot.time.day))
+        ? Number(bot.time.day)
+        : (fallback ? fallback.day : null),
+      is_day: bot.time && typeof bot.time.isDay === "boolean"
+        ? bot.time.isDay
+        : (fallback ? fallback.is_day : null),
+      weather: bot.isRaining ? "rain" : "clear"
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 function recordEvent(eventType, details = {}) {
   const event = {
     ...details,
@@ -1939,9 +1971,7 @@ function startBody() {
     const deathContext = {
       recent_damage_sources: readRecentDamageSources(),
       status_effects: readStatusEffects(bot.entity, bot.registry),
-      environment: lastObservation && lastObservation.environment
-        ? { ...lastObservation.environment }
-        : null
+      environment: readDeathEnvironmentSnapshot()
     };
     recentDamageSources.length = 0;
     if (navigator) navigator.stop("death");
