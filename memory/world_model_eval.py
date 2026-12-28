@@ -86,9 +86,10 @@ def _payload_columns(connection: sqlite3.Connection, prefix: str) -> str:
     )
 
 
-def _load_excluded_sequences(
+def _load_action_execution_evidence(
     connection: sqlite3.Connection, agent_id: str
-) -> set[tuple[str, int]]:
+) -> tuple[dict[tuple[str, int, str], bool], set[tuple[str, int]]]:
+    """Read action execution evidence, keeping overrides separate from outcomes."""
     payload_columns = _payload_columns(connection, "record")
     events = connection.execute(
         f"""
@@ -98,6 +99,7 @@ def _load_excluded_sequences(
         """,
         (agent_id,),
     ).fetchall()
+    execution: dict[tuple[str, int, str], bool] = {}
     excluded: set[tuple[str, int]] = set()
     for row in events:
         payload = _decode_record(
@@ -108,20 +110,52 @@ def _load_excluded_sequences(
         event_type = payload.get("event_type")
         sequence = payload.get("observation_sequence")
         if (
-            event_type in OVERRIDE_EVENTS
-            and isinstance(sequence, int)
-            and not isinstance(sequence, bool)
-            and sequence > 0
+            isinstance(sequence, bool)
+            or not isinstance(sequence, int)
+            or sequence <= 0
         ):
-            excluded.add((str(row["run_id"]), sequence))
-    return excluded
+            continue
+        run_id = str(row["run_id"])
+        if event_type in OVERRIDE_EVENTS:
+            excluded.add((run_id, sequence))
+            continue
+
+        action_name = payload.get("action_name")
+        executed: bool | None = None
+        if event_type == "neural_action_outcome":
+            if payload.get("source") == "neural_policy" and isinstance(payload.get("success"), bool):
+                executed = payload["success"]
+        elif event_type == "action_applied":
+            if isinstance(payload.get("success"), bool):
+                executed = payload["success"]
+            elif (
+                isinstance(action_name, str)
+                and payload.get("policy_action_name") == action_name
+                and payload.get("safety_overridden") is False
+            ):
+                executed = True
+
+        if isinstance(action_name, str) and action_name.strip() and executed is not None:
+            key = (run_id, sequence, action_name)
+            # Conflicting telemetry is treated conservatively: any explicit
+            # failure wins over success for the same selected action.
+            if executed is False or key not in execution:
+                execution[key] = executed
+    return execution, excluded
+
+
+def _load_excluded_sequences(
+    connection: sqlite3.Connection, agent_id: str
+) -> set[tuple[str, int]]:
+    """Compatibility helper exposing only explicit override events."""
+    return _load_action_execution_evidence(connection, agent_id)[1]
 
 
 def _load_transition_samples(
     connection: sqlite3.Connection,
     agent_id: str,
 ) -> tuple[list[dict[str, Any]], int, int]:
-    excluded = _load_excluded_sequences(connection, agent_id)
+    execution_evidence, excluded = _load_action_execution_evidence(connection, agent_id)
     previous_columns = _payload_columns(connection, "previous_record")
     next_columns = _payload_columns(connection, "next_record")
     query = f"""
@@ -151,7 +185,15 @@ def _load_transition_samples(
     for row in rows:
         run_id = str(row["run_id"])
         sequence = int(row["observation_sequence"])
-        if (run_id, sequence) in excluded:
+        action_name = row["action_name"]
+        if (
+            (run_id, sequence) in excluded
+            or not isinstance(action_name, str)
+            or not action_name.strip()
+            or execution_evidence.get((run_id, sequence, action_name)) is not True
+        ):
+            # A transition without matching success telemetry is unexecuted or
+            # unconfirmed. Do not let it contaminate action-outcome predictions.
             excluded_count += 1
             continue
         try:

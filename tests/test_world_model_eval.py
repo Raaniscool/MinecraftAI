@@ -28,7 +28,10 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.connection.close()
         self.temp_dir.cleanup()
 
-    def add_transition(self, index: int, *, override: bool = False) -> None:
+    def add_transition(
+        self, index: int, *, override: bool = False,
+        action_success: bool | None = True,
+    ) -> None:
         run_id = f"run-{index:03d}"
         previous = {
             "health": 20.0,
@@ -69,6 +72,25 @@ class WorldModelEvaluationTests(unittest.TestCase):
                     "sent_at_ms": BASE_TIME + index * 10000 + 3,
                     "payload": {
                         "event_type": "control_override",
+                        "observation_sequence": 1,
+                    },
+                },
+            )
+        elif action_success is not None:
+            record_message(
+                self.connection,
+                {
+                    "protocol_version": 1,
+                    "message_type": "event",
+                    "agent_id": self.agent_id,
+                    "run_id": run_id,
+                    "sequence": 3,
+                    "sent_at_ms": BASE_TIME + index * 10000 + 3,
+                    "payload": {
+                        "event_type": "neural_action_outcome",
+                        "source": "neural_policy",
+                        "action_name": "move_forward",
+                        "success": action_success,
                         "observation_sequence": 1,
                     },
                 },
@@ -116,6 +138,59 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(len(samples), 17)
         self.assertEqual(excluded, 3)
         self.assertEqual(invalid, 0)
+
+    def test_failed_and_unconfirmed_policy_actions_are_excluded(self):
+        self.add_transition(1, action_success=True)
+        self.add_transition(2, action_success=False)
+        self.add_transition(3, action_success=None)
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(excluded, 2)
+        self.assertEqual(invalid, 0)
+
+    def test_action_applied_success_telemetry_is_accepted(self):
+        run_id = "direct-action-run"
+        previous = {
+            "health": 20.0, "hunger": 20.0, "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+        }
+        current = {
+            "health": 20.0, "hunger": 20.0, "position": {"x": 1.0, "y": 64.0, "z": 0.0},
+        }
+        for sequence, payload in ((1, previous), (2, current)):
+            record_message(self.connection, {
+                "protocol_version": 1, "message_type": "observation",
+                "agent_id": self.agent_id, "run_id": run_id,
+                "sequence": sequence, "sent_at_ms": BASE_TIME + sequence,
+                "payload": payload,
+            })
+        record_message(self.connection, {
+            "protocol_version": 1, "message_type": "event",
+            "agent_id": self.agent_id, "run_id": run_id,
+            "sequence": 3, "sent_at_ms": BASE_TIME + 3,
+            "payload": {
+                "event_type": "action_applied", "action_name": "move_forward",
+                "policy_action_name": "move_forward", "safety_overridden": False,
+                "observation_sequence": 1,
+            },
+        })
+        self.connection.execute(
+            """
+            INSERT INTO transitions(
+                agent_id, run_id, observation_sequence, next_observation_sequence,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            ) VALUES (?, ?, 1, 2, 0, 'move_forward', '{}', -0.5, 0.1, 0.5, '{}', 0, ?)
+            """,
+            (self.agent_id, run_id, "2026-12-25T00:00:00.000+00:00"),
+        )
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 1)
+        self.assertEqual((excluded, invalid), (0, 0))
 
     def test_evaluation_does_not_mutate_database(self):
         for index in range(15):
@@ -190,6 +265,24 @@ class WorldModelEvaluationTests(unittest.TestCase):
                 "sequence": 1,
                 "sent_at_ms": BASE_TIME,
                 "payload": payload,
+            },
+        )
+        record_message(
+            self.connection,
+            {
+                "protocol_version": 1,
+                "message_type": "event",
+                "agent_id": self.agent_id,
+                "run_id": run_id,
+                "sequence": 2,
+                "sent_at_ms": BASE_TIME + 1,
+                "payload": {
+                    "event_type": "neural_action_outcome",
+                    "source": "neural_policy",
+                    "action_name": "wait",
+                    "success": True,
+                    "observation_sequence": 1,
+                },
             },
         )
         self.connection.execute(
