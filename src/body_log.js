@@ -72,6 +72,7 @@ const DETAIL_KEYS = [
   "category",
   "requested_count",
   "inventory_count",
+  "slots",
   "controller"
 ];
 
