@@ -152,3 +152,12 @@ Cognitive snapshots are also flushed when a body connection closes, in addition
 to transition boundaries and clean server shutdown. This protects the latest
 batched memory state when the body process is restarted while the brain server
 remains running.
+
+
+## Interrupted body connections
+
+If a body process loses its TCP connection without sending `run_ended`, the
+server treats any still-pending action as censored. It closes the PPO trajectory
+boundary, flushes a valid batch or discards an undersized remainder, persists an
+interrupted run-end event, and flushes per-agent cognitive snapshots. This keeps
+GAE and database run status from silently leaking across body restarts.

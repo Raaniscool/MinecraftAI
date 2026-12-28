@@ -214,3 +214,18 @@ evidence without inventing zero health, hunger, or movement deltas.
 A normal `run_ended` event is different: the last pending action has no observed
 result. Its decision and event records remain stored, but no PPO transition or
 world-model sample is created from that censored action.
+
+
+## Bug-audit corrections on the research branch
+
+The subsequent review added regression coverage and corrected several edge cases:
+
+- Context prediction now falls back to a sufficiently supported legacy registry-ID bucket when the newer stable-name bucket is still sparse. The stable-name builder also consistently falls back to `entity_name` when `name` is the literal `unknown`.
+- Only confirmed dispatched actions enter PPO. A terminal death before dispatch is retained as an environmental/death record but is not trained as though the selected policy action had executed.
+- A normal `run_ended` event with a pending action is censored rather than converted into a fabricated zero-reward outcome.
+- Controller-interrupted actions remain recorded as attempts, but their predictive outcome is censored when no state snapshot exists at the interruption point.
+- Abrupt body disconnects now close GAE at the run boundary, flush a valid PPO batch, discard undersized leftovers, and write an explicit interrupted run-end event when the database still marks the run active.
+- The offline evaluator accepts compressed-only observation rows where the plain JSON column is null, and its legacy `action_applied` evidence rule matches the brain server.
+- Look-direction actions are applied only after movement authority has been granted.
+
+These changes have focused regression tests, but none has been confirmed by a completed CI run or local execution in this environment.
