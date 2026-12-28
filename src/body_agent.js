@@ -18,6 +18,7 @@ const {
 const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature, isFoodItem } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
+const { formatBodyLog } = require("./body_log");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
@@ -111,7 +112,8 @@ function recordEvent(eventType, details = {}) {
     timestamp: new Date().toISOString()
   };
 
-  console.log("[MINEBRAIN EVENT]", eventType, details);
+  const bodyLogLine = formatBodyLog(eventType, details);
+  if (bodyLogLine) console.log(bodyLogLine);
   memory.send("event", event);
   dashboardTelemetry.send({
     type: "event",
