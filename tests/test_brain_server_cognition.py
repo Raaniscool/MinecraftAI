@@ -15,6 +15,7 @@ from brain.server import (
     _policy_transition_is_trainable,
     _finalize_disconnected_policy_rollout,
     _mark_run_interrupted,
+    _merge_death_context,
     _terminal_event_has_observed_outcome,
 )
 
@@ -166,6 +167,34 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         item = pending()
         item["policy_trainable"] = True
         self.assertFalse(_policy_transition_is_trainable(item, 1))
+
+    def test_death_context_refreshes_damage_and_effect_sensors_without_overwriting_health(self):
+        previous = {
+            "health": 1.0,
+            "hunger": 3,
+            "status_effects": [],
+            "recent_damage_sources": [],
+            "environment": {"block_below": "stone"},
+        }
+        payload = {
+            "death_context": {
+                "status_effects": [{"id": 17, "name": "hunger"}],
+                "recent_damage_sources": [{
+                    "name": "zombie", "entity_type_id": 54, "type": "mob"
+                }],
+                "environment": {"block_below": "lava"},
+                "health": 0,
+                "hunger": 0,
+            }
+        }
+        merged = _merge_death_context(previous, payload)
+        self.assertEqual(merged["health"], 1.0)
+        self.assertEqual(merged["hunger"], 3)
+        self.assertEqual(merged["environment"]["block_below"], "lava")
+        self.assertEqual(merged["status_effects"][0]["name"], "hunger")
+        self.assertEqual(
+            merged["recent_damage_sources"][0]["name"], "zombie"
+        )
 
     def test_only_explicit_death_is_an_observed_terminal_outcome(self):
         self.assertTrue(_terminal_event_has_observed_outcome("death"))
