@@ -202,8 +202,9 @@ def _load_transition_samples(
             or not action_name.strip()
             or execution_evidence.get((run_id, sequence, action_name)) is not True
         ):
-            # A transition without matching success telemetry is unexecuted or
-            # unconfirmed. Do not let it contaminate action-outcome predictions.
+            # A transition without matching positive attempt telemetry was
+            # never issued or remains unconfirmed. Failed task outcomes with a
+            # confirmed attempt are intentionally retained as learning evidence.
             excluded_count += 1
             continue
         try:

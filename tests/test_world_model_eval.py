@@ -153,6 +153,51 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.assertEqual(excluded, 2)
         self.assertEqual(invalid, 0)
 
+    def test_action_applied_failed_but_attempted_action_is_included(self):
+        run_id = "direct-failed-attempt-run"
+        previous = {
+            "health": 20.0, "hunger": 20.0, "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+        }
+        current = {
+            "health": 18.0, "hunger": 20.0, "position": {"x": 0.5, "y": 64.0, "z": 0.0},
+        }
+        for sequence, payload in ((1, previous), (2, current)):
+            record_message(self.connection, {
+                "protocol_version": 1, "message_type": "observation",
+                "agent_id": self.agent_id, "run_id": run_id,
+                "sequence": sequence, "sent_at_ms": BASE_TIME + sequence + 100,
+                "payload": payload,
+            })
+        record_message(self.connection, {
+            "protocol_version": 1, "message_type": "event",
+            "agent_id": self.agent_id, "run_id": run_id,
+            "sequence": 3, "sent_at_ms": BASE_TIME + 103,
+            "payload": {
+                "event_type": "action_applied", "source": "neural_policy",
+                "action_name": "move_forward",
+                "policy_action_name": "move_forward", "safety_overridden": False,
+                "attempted": True, "success": False,
+                "observation_sequence": 1,
+            },
+        })
+        self.connection.execute(
+            """
+            INSERT INTO transitions(
+                agent_id, run_id, observation_sequence, next_observation_sequence,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            ) VALUES (?, ?, 1, 2, 0, 'move_forward', '{}', -0.5, 0.1, -1.0, '{}', 0, ?)
+            """,
+            (self.agent_id, run_id, "2026-12-25T00:00:00.000+00:00"),
+        )
+        samples, excluded, invalid = _load_transition_samples(
+            self.connection, self.agent_id
+        )
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0]["reward"], -1.0)
+        self.assertEqual((excluded, invalid), (0, 0))
+
     def test_action_applied_success_telemetry_is_accepted(self):
         run_id = "direct-action-run"
         previous = {
