@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import logging
 import socketserver
@@ -72,6 +73,42 @@ def _policy_transition_is_trainable(
         and policy_action_attempted is True
         and pending.get("policy_trainable", True) is True
     )
+
+
+def _mark_run_interrupted(
+    connection: sqlite3.Connection,
+    agent_id: str,
+    run_id: str,
+) -> bool:
+    """Close an active run with explicit interruption provenance after body EOF."""
+    row = connection.execute(
+        "SELECT status FROM runs WHERE agent_id = ? AND run_id = ?",
+        (agent_id, run_id),
+    ).fetchone()
+    if row is None or row["status"] != "active":
+        return False
+    sequence = int(connection.execute(
+        """
+        SELECT COALESCE(MAX(sequence), 0) + 1
+        FROM records WHERE agent_id = ? AND run_id = ?
+        """,
+        (agent_id, run_id),
+    ).fetchone()[0])
+    sent_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    record_message(connection, {
+        "protocol_version": 1,
+        "message_type": "event",
+        "agent_id": agent_id,
+        "run_id": run_id,
+        "sequence": sequence,
+        "sent_at_ms": sent_at_ms,
+        "payload": {
+            "event_type": "run_ended",
+            "reason": "body_connection_closed_without_run_ended",
+            "interrupted": True,
+        },
+    })
+    return True
 
 
 def _finalize_disconnected_policy_rollout(
@@ -400,6 +437,19 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     rollout_result = _finalize_disconnected_policy_rollout(
                         self.server.agent, abandoned_pending
                     )
+                    if cognitive_holder[0] is not None:
+                        run_closed = _mark_run_interrupted(
+                            connection,
+                            cognitive_holder[0].agent_id,
+                            cognitive_holder[0].run_id,
+                        )
+                        if run_closed:
+                            logging.warning(
+                                "Marked body run %s/%s as interrupted after its "
+                                "connection closed without run_ended.",
+                                cognitive_holder[0].agent_id,
+                                cognitive_holder[0].run_id,
+                            )
                     if rollout_result["discarded_samples"]:
                         logging.warning(
                             "Discarded %s undersized PPO sample(s) at body "

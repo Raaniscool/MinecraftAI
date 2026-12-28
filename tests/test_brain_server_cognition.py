@@ -1,7 +1,10 @@
 """Tests for policy-action execution evidence consumed by cognitive learning."""
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from brain.server import (
     BrainServer,
@@ -11,8 +14,11 @@ from brain.server import (
     _policy_transition_has_observed_outcome,
     _policy_transition_is_trainable,
     _finalize_disconnected_policy_rollout,
+    _mark_run_interrupted,
     _terminal_event_has_observed_outcome,
 )
+
+from memory.store import open_database, record_message
 
 
 def pending() -> dict:
@@ -24,6 +30,55 @@ def pending() -> dict:
 
 
 class PolicyExecutionEvidenceTests(unittest.TestCase):
+    def test_unexpected_body_disconnect_closes_run_with_interruption_event(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        connection = open_database(Path(temp_dir.name) / "memory.sqlite3")
+        try:
+            record_message(connection, {
+                "protocol_version": 1,
+                "message_type": "observation",
+                "agent_id": "disconnect-agent",
+                "run_id": "disconnect-run",
+                "sequence": 1,
+                "sent_at_ms": 1_798_000_000_000,
+                "payload": {"health": 20, "hunger": 20},
+            })
+            self.assertTrue(
+                _mark_run_interrupted(connection, "disconnect-agent", "disconnect-run")
+            )
+            run = connection.execute(
+                "SELECT status FROM runs WHERE agent_id = ? AND run_id = ?",
+                ("disconnect-agent", "disconnect-run"),
+            ).fetchone()
+            self.assertEqual(run["status"], "completed")
+            event = connection.execute(
+                """
+                SELECT payload_json FROM records
+                WHERE agent_id = ? AND run_id = ? AND message_type = 'event'
+                ORDER BY sequence DESC LIMIT 1
+                """,
+                ("disconnect-agent", "disconnect-run"),
+            ).fetchone()
+            payload = json.loads(event["payload_json"])
+            self.assertEqual(payload["event_type"], "run_ended")
+            self.assertTrue(payload["interrupted"])
+            self.assertEqual(
+                payload["reason"], "body_connection_closed_without_run_ended"
+            )
+            self.assertFalse(
+                _mark_run_interrupted(connection, "disconnect-agent", "disconnect-run")
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM records WHERE agent_id = ? AND run_id = ?",
+                    ("disconnect-agent", "disconnect-run"),
+                ).fetchone()[0],
+                2,
+            )
+        finally:
+            connection.close()
+            temp_dir.cleanup()
+
     def test_disconnect_rollout_finalizer_marks_boundary_and_discards_single_sample(self):
         calls = []
 
