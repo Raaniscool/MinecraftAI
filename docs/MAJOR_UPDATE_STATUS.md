@@ -48,6 +48,8 @@ by it.
 - Rejects samples by default unless the caller explicitly confirms the policy action
   actually executed.
 - Supports versioned JSON snapshots.
+- Context identity prefers stable entity names and falls back to legacy numeric
+  registry identifiers, preserving recall from older snapshots.
 
 ### Intrinsic motivation state
 - Tracks health and hunger need signals, context novelty, prediction error, and
@@ -94,12 +96,17 @@ The research branch now connects the empirical world model and intrinsic motivat
 state to the brain-server lifecycle through `brain.cognitive_runtime.CognitiveRuntime`.
 
 - A runtime is loaded once per agent by `BrainServer`, then reused across runs and
-  connections handled by that server.
+  connections handled by that server, with per-agent synchronization for concurrent
+  request handlers.
 - Versioned predictor and motivation snapshots are loaded from SQLite and saved
   with optimistic revision checks.
+- Motivation snapshots are batched across 16 observations; world-model snapshots
+  are batched across 16 confirmed transitions. Both flush at transition boundaries
+  where appropriate and on clean server shutdown.
 - Every received observation updates bounded need and context-novelty signals.
-- The server returns motivation diagnostics and a prediction for the selected action
-  in an additive `cognition` response field.
+- The server returns motivation diagnostics, a prediction for the selected action,
+  and bounded consolidated/semantic/transferred-memory recall in an additive
+  `cognition` response field. These remain diagnostic side-channel data.
 - Completed transitions update the world model only when matching body telemetry
   confirms that the pending policy action was executed.
 - Unexecuted, failed, overridden, or mismatched action events are excluded from the
@@ -109,8 +116,26 @@ state to the brain-server lifecycle through `brain.cognitive_runtime.CognitiveRu
   the policy, or add PPO inputs. Existing checkpoint dimensions are unchanged.
 
 This is a side-channel integration, not evidence that PPO has learned to use these
-signals. Semantic-memory and transferred-memory retrieval are still not exposed to
-the live policy.
+signals. Consolidated, semantic, and transferred memories are exposed to the response
+for inspection, but they are not PPO inputs and do not choose actions.
+
+## Policy autonomy and hard-coded behavior audit
+
+See [BEHAVIORAL_AUTONOMY_AUDIT.md](BEHAVIORAL_AUTONOMY_AUDIT.md). The current source
+review found that resource/crafting automatic choosers are reserved for explicit
+user-command paths; the neural-policy paths require a supplied selected candidate.
+Navigation requires an explicit destination, and curiosity records questions and
+evidence without choosing movement goals.
+
+Changes include replacing the hard-coded food-name set with registry food metadata,
+removing the positive crafting-output whitelist in favor of live recipe discovery
+with rotating candidate windows, and requiring explicit source/action/sequence
+identity in execution telemetry. Low-level affordance validation and manual user
+commands remain intentionally available.
+
+The fixed exploration bonus can now be ablated with
+`python -m brain.server --discovery-reward 0`; default reward behavior remains
+unchanged pending matched experiments.
 
 The research branch remains based on an older feature-branch snapshot, not the
 user's newer local v11 checkout. Porting this integration to local v11 still requires
