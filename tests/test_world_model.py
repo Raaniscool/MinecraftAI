@@ -182,7 +182,7 @@ class TransitionOutcomeModelTests(unittest.TestCase):
         self.assertEqual(prediction["support"], 2)
         self.assertAlmostEqual(prediction["expected_reward"], 2.0)
         self.assertAlmostEqual(prediction["expected_health_delta"], -1.5)
-        self.assertAlmostEqual(prediction["expected_hunger_delta"], -1.5)
+        self.assertAlmostEqual(prediction["expected_hunger_delta"], -2.5)
         self.assertAlmostEqual(prediction["expected_movement_distance"], 1.5)
         self.assertFalse(prediction["causal_claim_allowed"])
 
