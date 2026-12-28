@@ -56,6 +56,7 @@ def _database_summary(connection: sqlite3.Connection) -> dict[str, Any]:
         "episode_consolidation_links",
         "consolidated_memory_clusters",
         "semantic_episode_pairs",
+        "semantic_episode_scans",
         "semantic_associations",
     ):
         if table in tables:
@@ -205,6 +206,7 @@ def run_major_update(
                 "episode_consolidation_links",
                 "consolidated_memory_clusters",
                 "semantic_episode_pairs",
+                "semantic_episode_scans",
                 "semantic_associations",
             ]
         else:

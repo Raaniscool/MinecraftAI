@@ -232,6 +232,21 @@ def initialize_semantic_memory_schema(connection: sqlite3.Connection) -> None:
             CREATE INDEX IF NOT EXISTS idx_semantic_episode_pair_run
                 ON semantic_episode_pairs(agent_id, run_id, context_key);
 
+            CREATE TABLE IF NOT EXISTS semantic_episode_scans (
+                agent_id TEXT NOT NULL,
+                memory_id INTEGER NOT NULL,
+                run_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                concept_count INTEGER NOT NULL CHECK (concept_count >= 0),
+                pair_count INTEGER NOT NULL CHECK (pair_count >= 0),
+                processed_at TEXT NOT NULL,
+                PRIMARY KEY (agent_id, memory_id),
+                FOREIGN KEY (agent_id) REFERENCES agents(agent_id),
+                FOREIGN KEY (memory_id) REFERENCES important_episodes(memory_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_semantic_episode_scans_agent
+                ON semantic_episode_scans(agent_id, memory_id);
+
             CREATE TABLE IF NOT EXISTS semantic_associations (
                 agent_id TEXT NOT NULL,
                 concept_a TEXT NOT NULL,
@@ -251,6 +266,23 @@ def initialize_semantic_memory_schema(connection: sqlite3.Connection) -> None:
             );
             """
         )
+        # Backfill scan markers for episodes already represented by pair links
+        # before this incremental cursor existed.
+        now_text = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        with connection:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO semantic_episode_scans(
+                    agent_id, memory_id, run_id, sequence,
+                    concept_count, pair_count, processed_at
+                )
+                SELECT agent_id, memory_id, MIN(run_id), MIN(sequence),
+                       0, COUNT(*), ?
+                FROM semantic_episode_pairs
+                GROUP BY agent_id, memory_id
+                """,
+                (now_text,),
+            )
 
 
 def preview_semantic_associations(
@@ -403,6 +435,7 @@ def mine_semantic_associations(
         missing = ", ".join(sorted(required - tables))
         raise RuntimeError(f"Database is missing required semantic tables: {missing}")
 
+    initialize_semantic_memory_schema(connection)
     record_columns = {
         row["name"] for row in connection.execute("PRAGMA table_info(records)")
     }
@@ -424,13 +457,17 @@ def mine_semantic_associations(
          AND r.sequence = episode.sequence
          AND r.message_type = 'observation'
         WHERE episode.agent_id = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM semantic_episode_scans AS scan
+              WHERE scan.agent_id = episode.agent_id
+                AND scan.memory_id = episode.memory_id
+          )
         ORDER BY episode.memory_id
         LIMIT ?
         """,
         (agent_id, episode_limit),
     ).fetchall()
 
-    initialize_semantic_memory_schema(connection)
     impacted_pairs: set[tuple[str, str]] = set()
     inserted_pairs = 0
     skipped_episodes = 0
@@ -443,7 +480,6 @@ def mine_semantic_associations(
             pairs = list(itertools.combinations(sorted(nodes), 2))[:MAX_PAIRS_PER_EPISODE]
             if not pairs:
                 skipped_episodes += 1
-                continue
             context_key = _context_key(payload)
             memory_id = int(row["memory_id"])
             for concept_a, concept_b in pairs:
@@ -462,7 +498,20 @@ def mine_semantic_associations(
                 )
                 if cursor.rowcount:
                     inserted_pairs += 1
-                    impacted_pairs.add((concept_a, concept_b))
+                impacted_pairs.add((concept_a, concept_b))
+
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO semantic_episode_scans(
+                    agent_id, memory_id, run_id, sequence,
+                    concept_count, pair_count, processed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    agent_id, memory_id, str(row["run_id"]),
+                    int(row["sequence"]), len(nodes), len(pairs), now_text,
+                ),
+            )
 
         for concept_a, concept_b in sorted(impacted_pairs):
             aggregate = connection.execute(
@@ -514,11 +563,30 @@ def mine_semantic_associations(
                 ),
             )
 
+    pending = connection.execute(
+        """
+        SELECT COUNT(*)
+        FROM important_episodes AS episode
+        JOIN records AS record
+          ON record.agent_id = episode.agent_id
+         AND record.run_id = episode.run_id
+         AND record.sequence = episode.sequence
+         AND record.message_type = 'observation'
+        WHERE episode.agent_id = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM semantic_episode_scans AS scan
+              WHERE scan.agent_id = episode.agent_id
+                AND scan.memory_id = episode.memory_id
+          )
+        """,
+        (agent_id,),
+    ).fetchone()[0]
     return {
         "episodes_scanned": len(rows),
         "episodes_without_pairs": skipped_episodes,
         "new_episode_pair_links": inserted_pairs,
         "association_pairs_updated": len(impacted_pairs),
+        "pending_episodes_remaining": int(pending),
         "raw_records_preserved": True,
         "causal_claims_created": 0,
     }

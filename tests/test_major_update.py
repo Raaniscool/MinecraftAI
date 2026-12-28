@@ -155,6 +155,10 @@ class MajorUpdateMaintenanceTests(unittest.TestCase):
             report["applied"]["semantic"]["new_episode_pair_links"],
             0,
         )
+        self.assertEqual(
+            report["after"]["counts"]["semantic_episode_scans"], 2
+        )
+        self.assertIn("semantic_episode_scans", report["write_scope"])
         self.assertEqual(report["causal_claims_created"], 0)
         self.assertEqual(
             self.connection.execute("PRAGMA foreign_key_check").fetchall(),

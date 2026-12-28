@@ -249,6 +249,8 @@ class SemanticMemoryTests(unittest.TestCase):
         second = mine_semantic_associations(self.connection, self.agent_id)
         self.assertGreater(first["new_episode_pair_links"], 0)
         self.assertEqual(second["new_episode_pair_links"], 0)
+        self.assertEqual(second["episodes_scanned"], 0)
+        self.assertEqual(second["pending_episodes_remaining"], 0)
         self.assertEqual(
             self.connection.execute(
                 """
@@ -260,6 +262,78 @@ class SemanticMemoryTests(unittest.TestCase):
             ).fetchone()[0],
             3,
         )
+
+    def test_incremental_batches_reach_episodes_beyond_the_first_limit(self):
+        for index in range(5):
+            self.add_episode(index)
+        first = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        second = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        third = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(first["episodes_scanned"], 2)
+        self.assertEqual(first["pending_episodes_remaining"], 3)
+        self.assertEqual(second["episodes_scanned"], 2)
+        self.assertEqual(second["pending_episodes_remaining"], 1)
+        self.assertEqual(third["episodes_scanned"], 1)
+        self.assertEqual(third["pending_episodes_remaining"], 0)
+        row = self.connection.execute(
+            """
+            SELECT support_count FROM semantic_associations
+            WHERE agent_id = ? AND concept_a = 'entity:zombie'
+              AND concept_b = 'item:iron_ingot'
+            """,
+            (self.agent_id,),
+        ).fetchone()
+        self.assertEqual(row["support_count"], 5)
+
+    def test_episodes_without_concepts_do_not_block_later_batches(self):
+        for index in range(2):
+            run_id = f"empty-run-{index}"
+            record_message(self.connection, {
+                "protocol_version": 1, "message_type": "observation",
+                "agent_id": self.agent_id, "run_id": run_id,
+                "sequence": 1, "sent_at_ms": BASE_TIME + index,
+                "payload": {"health": 20, "hunger": 20, "nearby_entities": []},
+            })
+            self.connection.execute(
+                """
+                INSERT INTO important_episodes(
+                    agent_id, run_id, sequence, salience, surprise, reason_code, created_at
+                ) VALUES (?, ?, 1, 0.8, 0.7, 'empty_context', ?)
+                """,
+                (self.agent_id, run_id, "2026-12-25T00:00:00.000+00:00"),
+            )
+        self.connection.commit()
+        self.add_episode(10)
+        self.add_episode(11)
+        first = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        second = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(first["episodes_scanned"], 2)
+        self.assertEqual(first["episodes_without_pairs"], 2)
+        self.assertEqual(first["pending_episodes_remaining"], 2)
+        self.assertEqual(second["episodes_scanned"], 2)
+        self.assertEqual(second["new_episode_pair_links"] > 0, True)
+        self.assertEqual(second["pending_episodes_remaining"], 0)
+
+    def test_legacy_pair_rows_backfill_scan_markers(self):
+        self.add_episode(1)
+        mine_semantic_associations(self.connection, self.agent_id)
+        self.connection.execute("DELETE FROM semantic_episode_scans")
+        self.connection.commit()
+        initialize_semantic_memory_schema(self.connection)
+        count = self.connection.execute(
+            "SELECT COUNT(*) FROM semantic_episode_scans"
+        ).fetchone()[0]
+        self.assertEqual(count, 1)
 
     def test_one_episode_does_not_get_promoted(self):
         self.add_episode(1)
