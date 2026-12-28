@@ -45,6 +45,11 @@ def _build_cognition_payload(
         "motivation": observation.get("cognitive_signals", {}),
         "selected_action_prediction": selected_prediction,
         "memory": {
+            "negative_experience": memory_context.get("negative_experience", {
+                "observed_concepts": [],
+                "evidence_basis": "observed_context_outcome_co_occurrence",
+                "causal_claim_allowed": False,
+            }),
             "consolidated_memories": memory_context.get("consolidated_memories", []),
             "semantic_associations": memory_context.get("semantic_associations", []),
             "transferred_memories": memory_context.get("transferred_memories", []),
@@ -309,6 +314,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             reward_components=reward_components,
             done=done,
             observation_sequence=pending["observation_sequence"],
+            policy_action_attempted=policy_action_attempted,
         )
         # A terminal transition may have no subsequent observation record.
         # Do not feed the previous observation back as if it were unchanged state.
