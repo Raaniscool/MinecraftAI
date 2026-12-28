@@ -584,13 +584,13 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     )
                     if death_observation != pending["observation"]:
                         cognitive.refresh_latest_observation(death_observation)
-                    death_pending = {
-                        **pending,
-                        "observation": death_observation,
-                    }
+                    # Keep the original policy observation intact for the
+                    # persisted transition and PPO. The terminal snapshot is the
+                    # next state supplied to cognitive memory, not a replacement
+                    # for the state on which the action was selected.
                     self._finish_transition(
                         connection,
-                        death_pending,
+                        pending,
                         agent_id=agent_id,
                         run_id=run_id,
                         next_observation=death_observation,
