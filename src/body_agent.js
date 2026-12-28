@@ -1,6 +1,7 @@
 "use strict";
 
 const mineflayer = require("mineflayer");
+const { formatBodyLog } = require("./body_log");
 const readline = require("node:readline");
 const { parseUserInstruction, COMMAND_HELP } = require("./command_interface");
 const { findNearestRipeSweetBerryBush } = require("./food_foraging");
@@ -111,7 +112,8 @@ function recordEvent(eventType, details = {}) {
     timestamp: new Date().toISOString()
   };
 
-  console.log("[MINEBRAIN EVENT]", eventType, details);
+  const bodyLogLine = formatBodyLog(eventType, details);
+  if (bodyLogLine) console.log(bodyLogLine);
   memory.send("event", event);
   dashboardTelemetry.send({
     type: "event",
