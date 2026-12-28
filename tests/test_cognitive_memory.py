@@ -430,6 +430,7 @@ class CognitiveMemoryTests(unittest.TestCase):
                 "weather": "rain",
                 "dimension": "overworld",
             },
+            "recent_damage_sources": [{"name": "zombie", "entity_type_id": 54}],
         }
         final = {
             **middle,
@@ -470,6 +471,7 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(rows["environment:block_below:lava"]["death_count"], 1)
         self.assertEqual(rows["environment:weather:rain"]["death_count"], 1)
         self.assertEqual(rows["status_effect:hunger"]["death_count"], 1)
+        self.assertEqual(rows["damage_source:zombie"]["death_count"], 1)
         self.assertNotIn("environment:dimension:the_nether", rows)
         self.assertEqual(rows["outcome:death"]["death_count"], 1)
         self.assertIn("environment:block_below:lava", result["death_credit_concepts"])
@@ -478,6 +480,8 @@ class CognitiveMemoryTests(unittest.TestCase):
         recalled = self.memory.build_context(final)
         self.assertEqual(recalled["death_experience"]["observed_deaths"], 1)
         self.assertTrue(recalled["death_experience"]["death_is_negative"])
+        # The old life's short-term context is cleared after recording death.
+        self.assertEqual(len(self.memory.working), 0)
 
     def test_unattempted_death_learns_environment_but_does_not_blame_nearby_mob(self) -> None:
         previous = {
