@@ -43,6 +43,25 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertAlmostEqual(repeat_visit, -0.01)
         self.assertEqual(repeat_components["discovery"], 0.0)
 
+    def test_discovery_reward_can_be_ablated_without_changing_observed_costs(self) -> None:
+        reward = ExplorationReward(discovery_reward=0.0)
+        start = self.observation(0, 0)
+        reward.observe_initial(start)
+        value, components = reward.step_reward(
+            start,
+            self.observation(4.1, 0, health=18, hunger=19),
+        )
+        self.assertAlmostEqual(value, -0.23)
+        self.assertEqual(components["discovery"], 0.0)
+        self.assertAlmostEqual(components["health_loss"], -0.2)
+        self.assertAlmostEqual(components["hunger_loss"], -0.02)
+
+    def test_discovery_reward_rejects_invalid_values(self) -> None:
+        for invalid in (-1.0, float("nan"), float("inf"), True, "1"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    ExplorationReward(discovery_reward=invalid)
+
     def test_health_and_hunger_losses_are_penalized(self) -> None:
         value, components = self.reward.step_reward(
             self.observation(0, 0, health=20, hunger=20),

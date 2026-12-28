@@ -32,7 +32,16 @@ class ExplorationReward:
     LOW_HEALTH_STEP_COST = 0.10
     LOW_HUNGER_STEP_COST = 0.06
     DEATH_PENALTY = 8.0
-    def __init__(self) -> None:
+    def __init__(self, *, discovery_reward: float = DISCOVERY_REWARD) -> None:
+        if (
+            isinstance(discovery_reward, bool)
+            or not isinstance(discovery_reward, (int, float))
+            or not math.isfinite(float(discovery_reward))
+            or float(discovery_reward) < 0.0
+            or float(discovery_reward) > 1000.0
+        ):
+            raise ValueError("discovery_reward must be finite and between 0 and 1000.")
+        self.discovery_reward = float(discovery_reward)
         self.visited_cells: set[tuple[int, int]] = set()
         self.initialized = False
 
@@ -99,8 +108,8 @@ class ExplorationReward:
         cell = self._cell(current)
         if cell not in self.visited_cells:
             self.visited_cells.add(cell)
-            reward += self.DISCOVERY_REWARD
-            components["discovery"] = self.DISCOVERY_REWARD
+            reward += self.discovery_reward
+            components["discovery"] = self.discovery_reward
 
         old_health = previous.get("health")
         new_health = current.get("health")

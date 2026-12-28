@@ -212,7 +212,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         peer = self.client_address
         logging.info("Body connected from %s", peer)
         connection = open_database(self.server.database_path)
-        reward_tracker = ExplorationReward()
+        reward_tracker = ExplorationReward(
+            discovery_reward=self.server.discovery_reward
+        )
         pending_holder: list[dict[str, Any] | None] = [None]
         cognitive_holder: list[CognitiveMemory | None] = [None]
 
@@ -480,9 +482,15 @@ class BrainServer(socketserver.ThreadingTCPServer):
         port: int,
         database_path: str | Path,
         agent: BrainAgent,
+        *,
+        discovery_reward: float = ExplorationReward.DISCOVERY_REWARD,
     ) -> None:
         self.database_path = Path(database_path)
         self.agent = agent
+        # Reuse the reward class's finite-range validation before opening sockets.
+        self.discovery_reward = ExplorationReward(
+            discovery_reward=discovery_reward
+        ).discovery_reward
         self.agent_lock = threading.Lock()
         self.cognitive_runtimes: dict[str, CognitiveRuntime] = {}
         self.cognitive_runtimes_lock = threading.Lock()
@@ -525,6 +533,15 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument(
+        "--discovery-reward",
+        type=float,
+        default=ExplorationReward.DISCOVERY_REWARD,
+        help=(
+            "Reward for entering a newly observed 4x4 cell. Set to 0 to ablate "
+            "the hand-designed exploration bonus while retaining observed outcome feedback."
+        ),
+    )
     policy_group = parser.add_mutually_exclusive_group()
     policy_group.add_argument(
         "--baseline",
@@ -586,6 +603,7 @@ def main() -> None:
         policy_mode = "PPO learning enabled"
     logging.info("Policy mode: %s", policy_mode)
     logging.info("Seed: %s", args.seed if args.seed is not None else "random")
+    logging.info("Exploration discovery reward: %.4f", args.discovery_reward)
     if agent.training_enabled:
         logging.info("PPO rollout size: %s transitions", agent.trainer.rollout_size)
         logging.info(
@@ -603,7 +621,12 @@ def main() -> None:
             agent.checkpoint_path.resolve(),
         )
 
-    with BrainServer(args.port, args.db, agent) as server:
+    with BrainServer(
+        args.port,
+        args.db,
+        agent,
+        discovery_reward=args.discovery_reward,
+    ) as server:
         logging.info("Listening only on %s:%s", HOST, args.port)
         logging.info("Database: %s", args.db.resolve())
         try:
