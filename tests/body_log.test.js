@@ -45,7 +45,7 @@ test("summarizes health, food, and status-effect changes", () => {
 test("keeps errors and deaths visually distinct", () => {
   assert.match(
     formatBodyLog("adapter_error", { message: "socket closed" }),
-    /^\[\d{2}:\d{2}:\d{2}\] ERROR ERROR socket closed$/
+    /^\[\d{2}:\d{2}:\d{2}\] ERROR socket closed$/
   );
   assert.match(
     formatBodyLog("death", {}),
