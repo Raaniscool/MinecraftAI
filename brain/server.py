@@ -62,6 +62,11 @@ NON_EXECUTION_EVENTS = frozenset({
 })
 
 
+def _terminal_event_has_observed_outcome(event_name: str) -> bool:
+    """Only explicit death events provide an observed terminal transition."""
+    return event_name == "death"
+
+
 def _record_policy_override_evidence(
     pending: dict[str, Any] | None,
     event_name: str,
@@ -427,22 +432,33 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     )
 
             if event_name in ("death", "run_ended") and pending is not None:
-                reward, components = reward_tracker.terminal_reward(event_name)
-                self._finish_transition(
-                    connection,
-                    pending,
-                    agent_id=agent_id,
-                    run_id=run_id,
-                    next_observation=pending["observation"],
-                    next_observation_sequence=None,
-                    reward=reward,
-                    reward_components=components,
-                    done=True,
-                    cognitive=cognitive,
-                    cognitive_runtime=cognitive_runtime,
-                    policy_action_attempted=bool(pending.get("policy_action_attempted", False)),
-                    death_observed=(event_name == "death"),
-                )
+                if _terminal_event_has_observed_outcome(event_name):
+                    reward, components = reward_tracker.terminal_reward(event_name)
+                    self._finish_transition(
+                        connection,
+                        pending,
+                        agent_id=agent_id,
+                        run_id=run_id,
+                        next_observation=pending["observation"],
+                        next_observation_sequence=None,
+                        reward=reward,
+                        reward_components=components,
+                        done=True,
+                        cognitive=cognitive,
+                        cognitive_runtime=cognitive_runtime,
+                        policy_action_attempted=bool(pending.get("policy_action_attempted", False)),
+                        death_observed=True,
+                    )
+                else:
+                    # A clean run shutdown is not an observed result for the
+                    # action still in flight. Keep its decision/event records,
+                    # but do not manufacture a zero-reward transition for PPO
+                    # or the empirical world model.
+                    logging.info(
+                        "Run ended with pending action %s; outcome was unobserved, "
+                        "so the censored transition was not used for learning.",
+                        pending["action_name"],
+                    )
                 pending = None
                 pending_holder[0] = None
 

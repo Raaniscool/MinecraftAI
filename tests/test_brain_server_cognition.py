@@ -8,6 +8,7 @@ from brain.server import (
     _build_cognition_payload,
     _record_policy_execution_evidence,
     _record_policy_override_evidence,
+    _terminal_event_has_observed_outcome,
 )
 
 
@@ -43,6 +44,12 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             ("get", connection, "agent-7"),
             ("flush", connection),
         ])
+
+    def test_only_explicit_death_is_an_observed_terminal_outcome(self):
+        self.assertTrue(_terminal_event_has_observed_outcome("death"))
+        self.assertFalse(_terminal_event_has_observed_outcome("run_ended"))
+        self.assertFalse(_terminal_event_has_observed_outcome("kicked"))
+        self.assertFalse(_terminal_event_has_observed_outcome("respawn"))
 
     def test_cognition_response_defaults_missing_memory_context_safely(self):
         payload = _build_cognition_payload(
