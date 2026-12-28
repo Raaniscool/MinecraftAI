@@ -7,7 +7,7 @@ without mixing their identities, raw records, model weights, or PPO rollouts.
 
 ## Transfer format
 
-A transfer bundle contains:
+New exports use transfer format v2 and contain:
 - source agent ID and format version,
 - exported timestamp and SHA-256 digest,
 - compact context-cluster summaries,
@@ -30,8 +30,11 @@ model checkpoints, or optimizer state.
 5. Recall context-matched imported knowledge with retrieve_transferred_memories.
 
 Imports require an existing target agent identity. Self-transfer is rejected.
-Bundles are capped at 256 clusters and 1 MiB. A SHA-256 integrity digest is checked
-before any imported row is written. This digest detects changes to the bundle, but
+Bundles are capped at 256 clusters and 1 MiB. The importer continues to accept
+legacy v1 bundles that contain only numeric entity IDs; those memories use the
+registry-ID recall fallback. V1 bundles containing v2-only name fields are rejected
+rather than silently interpreting an unknown schema. A SHA-256 integrity digest
+is checked before any imported row is written. This digest detects changes to the bundle, but
 it is **not an author signature** and does not prove that the claimed source agent
 created it. Source identity is self-asserted in the bundle. Only import bundles
 received through a trusted channel or otherwise authenticated out of band.
@@ -49,7 +52,7 @@ with reduced support is ignored.
 
 Cluster recall prefers stable entity names when both source and target have them,
 so registry-ID changes across Minecraft versions or modpacks do not break entity
-matching. Older bundles and observations without names fall back to numeric IDs.
+matching. V1 bundles and observations without names fall back to numeric IDs.
 
 Imported knowledge is a candidate source of context, not ground truth. Its outcomes
 remain observational, and causal_claim_allowed is always false. The transfer system
@@ -60,7 +63,8 @@ actions.
 
 - This is summary-level knowledge transfer, not behavior cloning.
 - Numeric entity registry IDs are only meaningful when the agents use compatible
-  Minecraft versions/registries.
+  Minecraft versions/registries; stable names are preferred when both sides supply
+  them.
 - Context matching currently uses dimension, biome, and visible entity-type overlap.
 - There is no trust/reputation system for source agents yet.
 - The receiver must explicitly call context-summary or semantic-association retrieval

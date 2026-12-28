@@ -94,7 +94,7 @@ class AgentTransferTests(unittest.TestCase):
         bundle = export_memory_bundle(
             self.connection, "agent-source", minimum_support=2
         )
-        self.assertEqual(bundle["format_version"], 1)
+        self.assertEqual(bundle["format_version"], 2)
         self.assertEqual(bundle["source_agent_id"], "agent-source")
         self.assertEqual(len(bundle["clusters"]), 1)
         cluster = bundle["clusters"][0]
@@ -402,10 +402,47 @@ class AgentTransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "entity_names"):
             import_memory_bundle(self.connection, "agent-target", bundle)
 
+    def test_legacy_v1_bundle_without_entity_names_remains_importable(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        bundle["format_version"] = 1
+        for cluster in bundle["clusters"]:
+            cluster["context"].pop("entity_names", None)
+        unsigned = {
+            key: value for key, value in bundle.items() if key != "bundle_sha256"
+        }
+        bundle["bundle_sha256"] = hashlib.sha256(
+            json.dumps(unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+
+        result = import_memory_bundle(self.connection, "agent-target", bundle)
+        self.assertEqual(result["clusters_imported"], 1)
+        recalled = retrieve_transferred_memories(
+            self.connection,
+            "agent-target",
+            {
+                "environment": {"dimension": "overworld", "biome": "plains"},
+                "nearby_entities": [{"entity_type_id": 731}],
+            },
+        )
+        self.assertEqual(len(recalled), 1)
+        self.assertEqual(recalled[0]["entity_match_basis"], "legacy_registry_ids")
+
     def test_unknown_transfer_version_is_rejected(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
         bundle["format_version"] = 999
         with self.assertRaisesRegex(ValueError, "unsupported"):
+            import_memory_bundle(self.connection, "agent-target", bundle)
+
+    def test_boolean_transfer_version_is_rejected(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        bundle["format_version"] = True
+        unsigned = {
+            key: value for key, value in bundle.items() if key != "bundle_sha256"
+        }
+        bundle["bundle_sha256"] = hashlib.sha256(
+            json.dumps(unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        with self.assertRaisesRegex(ValueError, "unsupported transfer bundle version"):
             import_memory_bundle(self.connection, "agent-target", bundle)
 
     def test_transfer_schema_is_additive(self):

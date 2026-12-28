@@ -15,7 +15,7 @@ import math
 import sqlite3
 from typing import Any
 
-TRANSFER_FORMAT_VERSION = 1
+TRANSFER_FORMAT_VERSION = 2
 MAX_CLUSTERS_PER_BUNDLE = 256
 MAX_SEMANTIC_ASSOCIATIONS_PER_BUNDLE = 512
 MAX_BUNDLE_BYTES = 1024 * 1024
@@ -284,7 +284,12 @@ def export_memory_bundle(
 def _validate_bundle(bundle: Any) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:
     if not isinstance(bundle, dict):
         raise ValueError("transfer bundle must be an object.")
-    if bundle.get("format_version") != TRANSFER_FORMAT_VERSION:
+    bundle_version = bundle.get("format_version")
+    if (
+        isinstance(bundle_version, bool)
+        or not isinstance(bundle_version, int)
+        or bundle_version not in (1, TRANSFER_FORMAT_VERSION)
+    ):
         raise ValueError("unsupported transfer bundle version.")
     source_agent_id = _nonempty(bundle.get("source_agent_id"), "source_agent_id")
     exported_at = _nonempty(bundle.get("exported_at"), "exported_at", 64)
@@ -305,6 +310,13 @@ def _validate_bundle(bundle: Any) -> tuple[str, str, list[dict[str, Any]], list[
     for raw in clusters:
         if not isinstance(raw, dict):
             raise ValueError("each transferred cluster must be an object.")
+        raw_context = raw.get("context")
+        if (
+            bundle_version == 1
+            and isinstance(raw_context, dict)
+            and "entity_names" in raw_context
+        ):
+            raise ValueError("version 1 transfer contexts cannot contain entity_names.")
         key = _nonempty(raw.get("cluster_key"), "cluster_key", 64)
         if key in seen_keys:
             raise ValueError("duplicate cluster_key in transfer bundle.")
