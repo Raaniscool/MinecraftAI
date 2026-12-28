@@ -81,13 +81,14 @@ isolated database first and run the full regression suite before live testing.
 ## Execution evidence for predictive evaluation
 
 The offline evaluator only trains and scores on transitions whose action has a
-matching positive execution event for the same run, observation sequence, and
-action name. It accepts successful `neural_action_outcome` records from the
-neural policy and body `action_applied` records. Explicit failures, overrides,
-and transitions with missing or mismatched execution evidence are excluded.
-This prevents the predictor from learning outcomes for an action that the body
-never actually carried out. Older logs without these events are conservatively
-treated as unconfirmed and will not contribute to evaluation.
+matching attempt event for the same run, observation sequence, and action name.
+New `neural_action_outcome` and `action_applied` events carry an explicit
+`attempted` field. A failed task with `attempted: true` remains an observed
+outcome and is included; an action with `attempted: false`, a recorded
+override, or missing/mismatched evidence is excluded. The separate `success`
+field describes the outcome, not whether the policy issued the action. Older
+logs without the attempted flag are treated conservatively: only legacy positive
+success events are accepted.
 
 
 ## Exploration-reward ablation
@@ -110,3 +111,13 @@ intrinsic motivation has replaced reward shaping.
 See [BEHAVIORAL_AUTONOMY_AUDIT.md](BEHAVIORAL_AUTONOMY_AUDIT.md) for the source-path
 review, changes to hard-coded capability filters, and the distinction between
 policy-selected goals, manual user commands, and low-level validity checks.
+
+
+## Separating action attempts from task outcomes
+
+The live body emits `attempted: true` after a policy action has been dispatched,
+regardless of whether the requested task succeeds. The brain uses attempt
+evidence to decide whether a transition belongs in predictive learning; reward,
+health/hunger changes, movement, and explicitly observed death describe the
+result. Actions rejected before dispatch or overridden by another controller
+are not counted as attempted.
