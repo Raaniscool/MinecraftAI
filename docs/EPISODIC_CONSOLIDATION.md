@@ -101,3 +101,10 @@ the numeric registry IDs in their context and evidence. This is a summary-format
 version change; the original source observations and transitions remain unchanged.
 Legacy stored cluster contexts without names remain readable through the numeric-ID
 fallback during recall.
+
+
+Each consolidation evidence record now also stores its `summary_version`. Version 2
+records include normalized stable entity names in addition to numeric registry IDs,
+so later audits can tell which context representation was used. Earlier stored
+context JSON without names remains valid and is recalled through the legacy
+registry-ID fallback.
