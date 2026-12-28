@@ -405,6 +405,13 @@ class CognitiveMemoryTests(unittest.TestCase):
 
         self.assertTrue(result["death_observed"])
         self.assertTrue(result["episode_stored"])
+        self.assertEqual(result["entity_types_updated"], 0)
+        self.assertEqual(result["context_concepts_updated"], 3)
+        linked_entities = self.connection.execute(
+            "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
+            ("minebrain-test",),
+        ).fetchone()[0]
+        self.assertEqual(linked_entities, 0)
         entity_row = self.connection.execute(
             """
             SELECT observations, harm_count
@@ -468,6 +475,13 @@ class CognitiveMemoryTests(unittest.TestCase):
             self.assertEqual(row["observations"], 1)
             self.assertEqual(row["harm_count"], 0)
             self.assertEqual(row["health_loss_total"], 0.0)
+
+        self.assertGreater(result["salience"], 0.65)
+        episode_links = self.connection.execute(
+            "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
+            ("minebrain-test",),
+        ).fetchone()[0]
+        self.assertEqual(episode_links, 0)
 
     def test_working_memory_is_bounded(self) -> None:
         for sequence in range(40):
