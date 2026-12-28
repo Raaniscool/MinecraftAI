@@ -14,7 +14,8 @@ This is a memory organization and retrieval capability. It is not a new action c
 4. Compute a score from salience, surprise, reward magnitude, health/hunger impact, novelty, recurrence, and age.
 5. Select a context-diverse batch so one repeated situation cannot consume the whole batch.
 6. Write a compact episode reference and update a summary cluster.
-7. Recall clusters using current entity overlap, dimension, and biome.
+7. Recall clusters using stable entity-name overlap when available, falling back
+   to numeric registry IDs for older observations, plus dimension and biome.
 
 The source record and transition remain unchanged. The new tables link to the source observation using the existing agent/run/sequence key. The compact summary records its evidence basis and explicitly stores causal_claim_allowed=false.
 
@@ -81,3 +82,13 @@ Retrieval is informational. The caller can expose these values to a future polic
 ## Tests
 
 The focused test module covers schema additivity, read-only preview, context diversity, preservation of positive/negative/death experiences, age decay, idempotent writes, retrieval relevance, compressed payload compatibility, and foreign-key integrity.
+
+
+## Stable entity identity across versions
+
+Each new context summary includes normalized entity names from the observation
+(e.g. `zombie`) alongside the original numeric registry IDs. Recall prefers
+matching stable names when both the stored and current context contain names.
+Older records that lack names continue to use the numeric-ID fallback. These
+labels improve cross-version matching but remain descriptive identity hints, not
+causal evidence.

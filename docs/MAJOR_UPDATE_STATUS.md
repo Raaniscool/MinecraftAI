@@ -64,6 +64,7 @@ by it.
 
 ### Cross-agent memory transfer
 - Exports compact context clusters and semantic concept associations.
+- Includes stable entity names alongside numeric registry IDs for cross-version recall.
 - Uses a SHA-256 integrity digest and strict bundle validation.
 - Imports summaries into tables separate from the target agent's own memories.
 - Keeps source-agent provenance, is idempotent, and permits support-increasing
@@ -188,9 +189,11 @@ at 2,048 by default and reports when that candidate cap is reached.
 ## Fixed cognitive feature adapter
 
 A port-ready fixed-schema encoder now lives in `brain/cognitive_features.py`.
-It produces 250 normalized features: motivation signals with known-value masks,
-plus per-action empirical outcome predictions. The feature schema has a version
-and SHA-256 fingerprint. It does not select actions, change rewards, mutate the
+Schema v2 produces 261 normalized features: motivation signals with known-value
+masks plus empirical outcome predictions for all 23 policy actions, including
+`attack_entity`. The schema has a version and SHA-256 fingerprint, and
+`append_cognitive_features` validates the base width and exact schema identity
+before concatenation. It does not select actions, change rewards, mutate the
 cognitive models, or change the research branch's PPO/checkpoint dimensions.
 See `docs/COGNITIVE_FEATURE_SCHEMA.md` for the exact order and the required v11
 checkpoint migration steps.

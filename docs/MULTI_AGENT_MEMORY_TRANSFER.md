@@ -11,6 +11,7 @@ A transfer bundle contains:
 - source agent ID and format version,
 - exported timestamp and SHA-256 digest,
 - compact context-cluster summaries,
+- stable entity names and legacy numeric entity registry IDs,
 - episode support count and mean observed outcomes,
 - visible entity support counts,
 - a short list of representative source memory IDs,
@@ -45,6 +46,10 @@ The source agent ID and source cluster key remain attached to every imported row
 Re-importing the same bundle is idempotent. A later bundle from the same source can
 refresh the same cluster when its episode support is equal or greater; a bundle
 with reduced support is ignored.
+
+Cluster recall prefers stable entity names when both source and target have them,
+so registry-ID changes across Minecraft versions or modpacks do not break entity
+matching. Older bundles and observations without names fall back to numeric IDs.
 
 Imported knowledge is a candidate source of context, not ground truth. Its outcomes
 remain observational, and causal_claim_allowed is always false. The transfer system
