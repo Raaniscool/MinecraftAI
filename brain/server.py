@@ -62,6 +62,18 @@ NON_EXECUTION_EVENTS = frozenset({
 })
 
 
+def _policy_transition_is_trainable(
+    pending: dict[str, Any] | None,
+    policy_action_attempted: bool,
+) -> bool:
+    """PPO may train only on a valid, undisrupted transition that was dispatched."""
+    return (
+        isinstance(pending, dict)
+        and policy_action_attempted is True
+        and pending.get("policy_trainable", True) is True
+    )
+
+
 def _terminal_event_has_observed_outcome(event_name: str) -> bool:
     """Only explicit death events provide an observed terminal transition."""
     return event_name == "death"
@@ -281,7 +293,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             )
 
         metrics = None
-        if pending.get("policy_trainable", True):
+        if _policy_transition_is_trainable(pending, policy_action_attempted):
             metrics = self.server.agent.add_transition(
                 {
                     "observation": pending["observation"],
@@ -296,8 +308,8 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             )
         else:
             logging.info(
-                "Transition persisted but excluded from PPO because the body "
-                "overrode or delegated policy action %s.",
+                "Transition persisted but excluded from PPO because policy action "
+                "%s was not dispatched or the transition was overridden.",
                 pending["action_name"],
             )
         self._save_update(connection, agent_id, run_id, metrics)

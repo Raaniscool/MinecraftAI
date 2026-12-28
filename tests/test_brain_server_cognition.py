@@ -9,6 +9,7 @@ from brain.server import (
     _record_policy_execution_evidence,
     _record_policy_override_evidence,
     _policy_transition_has_observed_outcome,
+    _policy_transition_is_trainable,
     _terminal_event_has_observed_outcome,
 )
 
@@ -45,6 +46,22 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             ("get", connection, "agent-7"),
             ("flush", connection),
         ])
+
+    def test_ppo_requires_actual_dispatch_as_well_as_no_override(self):
+        item = pending()
+        item["policy_trainable"] = True
+        self.assertFalse(_policy_transition_is_trainable(item, False))
+        self.assertTrue(_policy_transition_is_trainable(item, True))
+
+        item["policy_trainable"] = False
+        self.assertFalse(_policy_transition_is_trainable(item, True))
+
+    def test_ppo_gate_rejects_missing_or_invalid_pending_state(self):
+        self.assertFalse(_policy_transition_is_trainable(None, True))
+        self.assertFalse(_policy_transition_is_trainable({}, True))
+        item = pending()
+        item["policy_trainable"] = True
+        self.assertFalse(_policy_transition_is_trainable(item, 1))
 
     def test_only_explicit_death_is_an_observed_terminal_outcome(self):
         self.assertTrue(_terminal_event_has_observed_outcome("death"))
