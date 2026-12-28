@@ -374,9 +374,11 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
     def test_direct_action_applied_event_requires_policy_identity_and_no_override(self):
         item = pending()
         payload = {
+            "source": "neural_policy",
             "action_name": "move_forward",
             "policy_action_name": "move_forward",
             "safety_overridden": False,
+            "attempted": True,
             "observation_sequence": 12,
         }
         self.assertTrue(_record_policy_execution_evidence(item, "action_applied", payload))
