@@ -188,6 +188,14 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             payload["memory"]["transferred_semantic_associations"], []
         )
         self.assertEqual(
+            payload["memory"]["death_experience"],
+            {
+                "observed_deaths": 0,
+                "death_is_negative": False,
+                "evidence_basis": "explicit_terminal_death_event",
+            },
+        )
+        self.assertEqual(
             payload["memory"]["negative_experience"],
             {
                 "observed_concepts": [],
@@ -202,6 +210,11 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             "semantic_associations": [{"concept_a": "a", "concept_b": "b"}],
             "transferred_memories": [{"source_agent_id": "other"}],
             "transferred_semantic_associations": [{"source_agent_id": "other"}],
+            "death_experience": {
+                "observed_deaths": 2,
+                "death_is_negative": True,
+                "evidence_basis": "explicit_terminal_death_event",
+            },
             "negative_experience": {
                 "observed_concepts": [{"concept_key": "environment:block_below:lava"}],
                 "evidence_basis": "observed_context_outcome_co_occurrence",
