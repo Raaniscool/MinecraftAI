@@ -186,11 +186,16 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             done=done,
             observation_sequence=pending["observation_sequence"],
         )
+        # A terminal transition may have no subsequent observation record.
+        # Do not feed the previous observation back as if it were unchanged state.
+        runtime_next_observation = (
+            next_observation if next_observation_sequence is not None else {}
+        )
         runtime_update = cognitive_runtime.complete_transition(
             connection,
             pending["observation"],
             pending["action_name"],
-            next_observation,
+            runtime_next_observation,
             reward=reward,
             policy_action_attempted=policy_action_attempted,
             death_observed=death_observed,

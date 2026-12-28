@@ -156,18 +156,24 @@ class CognitiveRuntimeTests(unittest.TestCase):
     def test_death_is_counted_only_when_explicitly_observed(self):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")
         runtime.complete_transition(
-            self.connection, observation(), "wait", observation(),
+            self.connection, observation(), "wait", {},
             reward=-8.0, policy_action_attempted=True, death_observed=False,
         )
-        bucket = next(iter(runtime.world_model._by_context.values()))
+        bucket = runtime.world_model._by_action["wait"]
         self.assertEqual(bucket.death_count, 0)
+        self.assertEqual(bucket.health_delta.count, 0)
+        self.assertEqual(bucket.hunger_delta.count, 0)
+        self.assertEqual(bucket.movement_distance.count, 0)
 
         runtime.complete_transition(
-            self.connection, observation(), "wait", observation(),
+            self.connection, observation(), "wait", {},
             reward=-8.0, policy_action_attempted=True, death_observed=True,
         )
-        bucket = next(iter(runtime.world_model._by_context.values()))
+        bucket = runtime.world_model._by_action["wait"]
         self.assertEqual(bucket.death_count, 1)
+        self.assertEqual(bucket.health_delta.count, 0)
+        self.assertEqual(bucket.hunger_delta.count, 0)
+        self.assertEqual(bucket.movement_distance.count, 0)
 
 
 if __name__ == "__main__":
