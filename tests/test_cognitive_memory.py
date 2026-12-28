@@ -503,6 +503,40 @@ class CognitiveMemoryTests(unittest.TestCase):
         # The old life's short-term context is cleared after recording death.
         self.assertEqual(len(self.memory.working), 0)
 
+    def test_terminal_refresh_updates_last_frame_without_double_counting(self) -> None:
+        initial = {
+            "health": 2.0,
+            "hunger": 4,
+            "environment": {"block_below": "stone"},
+            "nearby_entities": [],
+        }
+        self.record_observation(1, initial)
+        self.memory.observe(initial, sequence=1)
+        before_size = len(self.memory.working)
+
+        terminal = {
+            **initial,
+            "environment": {"block_below": "lava"},
+            "recent_damage_sources": [{
+                "name": "zombie", "entity_type_id": 54, "type": "mob"
+            }],
+        }
+        self.memory.refresh_latest_observation(terminal)
+        self.assertEqual(len(self.memory.working), before_size)
+
+        result = self.memory.learn_transition(
+            terminal,
+            terminal,
+            reward=-8.0,
+            reward_components={"death": -8.0},
+            done=True,
+            observation_sequence=1,
+            policy_action_attempted=False,
+        )
+        self.assertIn("environment:block_below:lava", result["death_credit_concepts"])
+        self.assertIn("damage_source:zombie", result["death_credit_concepts"])
+        self.assertEqual(result["death_credit_window_observations"], 1)
+
     def test_unattempted_death_learns_environment_but_does_not_blame_nearby_mob(self) -> None:
         previous = {
             "health": 2.0,
