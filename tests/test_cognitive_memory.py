@@ -404,6 +404,81 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(after["negative_count"], 4)
         self.assertLess(after["risk_signal"], before["risk_signal"])
 
+    def test_death_credits_repeated_recent_context_and_active_status_effects(self) -> None:
+        earlier = {
+            "health": 20.0,
+            "hunger": 18,
+            "environment": {
+                "block_below": "lava",
+                "weather": "rain",
+                "dimension": "the_nether",
+            },
+            "status_effects": [{
+                "id": 17,
+                "name": "hunger",
+                "amplifier": 0,
+                "duration": 180,
+            }],
+            "nearby_entities": [],
+        }
+        middle = {
+            **earlier,
+            "health": 10.0,
+            "hunger": 12,
+            "environment": {
+                "block_below": "lava",
+                "weather": "rain",
+                "dimension": "overworld",
+            },
+        }
+        final = {
+            **middle,
+            "health": 1.0,
+            "hunger": 2,
+            "environment": {
+                "block_below": "stone",
+                "weather": "clear",
+                "dimension": "overworld",
+            },
+        }
+
+        for sequence, observation in enumerate((earlier, middle, final), start=1):
+            self.record_observation(sequence, observation)
+            self.memory.observe(observation, sequence=sequence)
+
+        result = self.memory.learn_transition(
+            final,
+            final,
+            reward=-8.0,
+            reward_components={"death": -8.0},
+            done=True,
+            observation_sequence=3,
+            policy_action_attempted=False,
+        )
+
+        rows = {
+            row["concept_key"]: dict(row)
+            for row in self.connection.execute(
+                """
+                SELECT concept_key, observations, negative_count, death_count
+                FROM nel_concept_associations
+                WHERE agent_id = ?
+                """,
+                ("minebrain-test",),
+            )
+        }
+        self.assertEqual(rows["environment:block_below:lava"]["death_count"], 1)
+        self.assertEqual(rows["environment:weather:rain"]["death_count"], 1)
+        self.assertEqual(rows["status_effect:hunger"]["death_count"], 1)
+        self.assertNotIn("environment:dimension:the_nether", rows)
+        self.assertEqual(rows["outcome:death"]["death_count"], 1)
+        self.assertIn("environment:block_below:lava", result["death_credit_concepts"])
+        self.assertEqual(result["death_credit_window_observations"], 3)
+
+        recalled = self.memory.build_context(final)
+        self.assertEqual(recalled["death_experience"]["observed_deaths"], 1)
+        self.assertTrue(recalled["death_experience"]["death_is_negative"])
+
     def test_unattempted_death_learns_environment_but_does_not_blame_nearby_mob(self) -> None:
         previous = {
             "health": 2.0,
