@@ -139,6 +139,24 @@ def _finalize_disconnected_policy_rollout(
     }
 
 
+def _merge_death_context(
+    observation: dict[str, Any],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge latest body sensors into the last valid frame for a death outcome."""
+    merged = dict(observation) if isinstance(observation, dict) else {}
+    context = payload.get("death_context") if isinstance(payload, dict) else None
+    if not isinstance(context, dict):
+        return merged
+    for key in ("environment", "status_effects", "recent_damage_sources"):
+        value = context.get(key)
+        if key == "environment" and isinstance(value, dict):
+            merged[key] = value
+        elif key in ("status_effects", "recent_damage_sources") and isinstance(value, list):
+            merged[key] = value
+    return merged
+
+
 def _terminal_event_has_observed_outcome(event_name: str) -> bool:
     """Only explicit death events provide an observed terminal transition."""
     return event_name == "death"
@@ -561,9 +579,18 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             if event_name in ("death", "run_ended") and pending is not None:
                 if _terminal_event_has_observed_outcome(event_name):
                     reward, components = reward_tracker.terminal_reward(event_name)
+                    death_observation = _merge_death_context(
+                        pending["observation"], payload
+                    )
+                    if death_observation != pending["observation"]:
+                        cognitive.refresh_latest_observation(death_observation)
+                    death_pending = {
+                        **pending,
+                        "observation": death_observation,
+                    }
                     self._finish_transition(
                         connection,
-                        pending,
+                        death_pending,
                         agent_id=agent_id,
                         run_id=run_id,
                         next_observation=pending["observation"],
