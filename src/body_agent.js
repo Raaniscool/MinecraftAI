@@ -79,6 +79,9 @@ let observationNumber = 0;
 let previousHealth = null;
 let previousFood = null;
 let previousNearbyEntityIds = new Set();
+const recentDamageSources = [];
+const DAMAGE_SOURCE_MEMORY_MS = 6000;
+const DAMAGE_SOURCE_MEMORY_LIMIT = 8;
 let observationTimer = null;
 let actionTimer = null;
 let lastObservation = null;
@@ -1106,6 +1109,18 @@ function getObservation() {
     })
     .sort((a, b) => a.distance - b.distance);
   const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
+  const now = Date.now();
+  while (
+    recentDamageSources.length > 0 &&
+    now - recentDamageSources[0].observed_at_ms > DAMAGE_SOURCE_MEMORY_MS
+  ) {
+    recentDamageSources.shift();
+  }
+  const recentDamageSourceSnapshot = recentDamageSources.map(source => ({
+    name: source.name,
+    entity_type_id: source.entity_type_id,
+    age_ms: Math.max(0, now - source.observed_at_ms)
+  }));
   const navigation = scanNavigation(bot);
   navigation.entity_count = nearbyEntitiesAll.length;
   navigation.nearest_entity = nearbyEntitiesAll.length > 0
@@ -1139,6 +1154,7 @@ function getObservation() {
     health: Number.isFinite(bot.health) ? bot.health : null,
     hunger: Number.isFinite(bot.food) ? bot.food : null,
     status_effects: readStatusEffects(bot.entity, bot.registry),
+    recent_damage_sources: recentDamageSourceSnapshot,
 
     environment: {
       block_below: blockBelow ? blockBelow.name : null,
@@ -1821,6 +1837,29 @@ function startBody() {
     observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
   });
 
+  bot.on("entityHurt", (entity, source) => {
+    if (!bot || entity !== bot.entity || !source || !source.name) return;
+    const registryEntity = bot.registry && bot.registry.entitiesByName
+      ? bot.registry.entitiesByName[source.name]
+      : null;
+    const observedAt = Date.now();
+    const sourceRecord = {
+      name: String(source.name),
+      entity_type_id: registryEntity && Number.isInteger(registryEntity.id)
+        ? registryEntity.id
+        : null,
+      observed_at_ms: observedAt
+    };
+    recentDamageSources.push(sourceRecord);
+    while (recentDamageSources.length > DAMAGE_SOURCE_MEMORY_LIMIT) {
+      recentDamageSources.shift();
+    }
+    recordEvent("damage_taken", {
+      source_name: sourceRecord.name,
+      source_type_id: sourceRecord.entity_type_id
+    });
+  });
+
   bot.on("entityEffect", (entity, effect) => {
     if (!bot || entity !== bot.entity) return;
     const normalized = normalizeStatusEffect(effect, bot.registry);
@@ -1883,6 +1922,7 @@ function startBody() {
   });
 
   bot.on("death", () => {
+    recentDamageSources.length = 0;
     if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
     if (blockInteraction && blockInteraction.isBusy()) {
@@ -1895,6 +1935,7 @@ function startBody() {
   });
 
   bot.on("respawn", () => {
+    recentDamageSources.length = 0;
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
 
