@@ -33,43 +33,12 @@ const EXCLUDED_OUTPUT_PATTERN =
   /(^|_)(sword|bow|crossbow|trident|mace|arrow|tnt|firework|shield|helmet|chestplate|leggings|boots)(_|$)/;
 
 function isSafeCraftOutput(name) {
-  const value = String(name || "").toLowerCase();
-  if (!value || EXCLUDED_OUTPUT_PATTERN.test(value)) return false;
-
-  if (
-    BASIC_PRIORITY.has(value) ||
-    /^(wooden|stone|iron|golden|diamond|netherite)_(pickaxe|shovel|hoe)$/.test(value) ||
-    /_(planks|stairs|slab|fence|fence_gate|door|trapdoor|button|pressure_plate|sign|hanging_sign)$/.test(value)
-  ) return true;
-
-  return new Set([
-    "barrel",
-    "bowl",
-    "brick",
-    "bricks",
-    "campfire",
-    "ladder",
-    "lantern",
-    "soul_lantern",
-    "soul_torch",
-    "glass_pane",
-    "stone_bricks",
-    "mossy_stone_bricks",
-    "bookshelf",
-    "scaffolding",
-    "composter",
-    "lectern",
-    "cartography_table",
-    "fletching_table",
-    "smithing_table",
-    "loom",
-    "grindstone",
-    "stonecutter",
-    "smoker",
-    "blast_furnace",
-    "beehive",
-    "bee_nest"
-  ]).has(value);
+  // Candidate discovery is registry-backed rather than a hand-maintained
+  // positive whitelist. Keep exclusions for restricted combat/volatile item
+  // families, then let the live recipe API determine everything else.
+  return typeof name === "string" &&
+    /^[a-z0-9_]{1,96}$/i.test(name) &&
+    !EXCLUDED_OUTPUT_PATTERN.test(name.toLowerCase());
 }
 
 function itemCount(bot, name) {
@@ -166,6 +135,8 @@ function createCraftingAutonomy(bot, options = {}) {
   let memory = normalizeCraftingMemory(null);
   let actionsThisRun = 0;
   let busy = false;
+  let recipeScanOffset = 0;
+  let policyCandidateOffset = 0;
   let availabilityCachedAt = 0;
   let availabilityCache = { available: false, action: "idle", output: null, reason: "not_checked" };
 
@@ -212,7 +183,42 @@ function createCraftingAutonomy(bot, options = {}) {
     }
   }
 
-  function recipeCandidates(table) {
+  function recipeCandidateForItem(item, table) {
+    if (
+      !bot ||
+      !bot.registry ||
+      !bot.registry.itemsByName ||
+      !item ||
+      !Number.isInteger(item.id) ||
+      typeof item.name !== "string" ||
+      !isSafeCraftOutput(item.name) ||
+      typeof bot.recipesFor !== "function"
+    ) return null;
+
+    try {
+      const recipes = bot.recipesFor(item.id, null, 1, table || null);
+      if (!Array.isArray(recipes) || recipes.length === 0) return null;
+      const recipe = recipes.find(candidate =>
+        candidate && (!candidate.requiresTable || Boolean(table))
+      );
+      if (!recipe) return null;
+
+      return {
+        output: item.name,
+        output_id: item.id,
+        recipe,
+        priority: BASIC_PRIORITY.has(item.name) ? BASIC_PRIORITY.get(item.name) : 100,
+        already_known: memory.craftedOutputs.includes(item.name),
+        current_count: itemCount(bot, item.name)
+      };
+    } catch {
+      // Registry recipes differ by Minecraft version. A bad candidate must not
+      // block discovery of other live recipes.
+      return null;
+    }
+  }
+
+  function recipeCandidates(table, { rotateRegistryWindow = false } = {}) {
     if (
       !bot ||
       !bot.registry ||
@@ -221,46 +227,47 @@ function createCraftingAutonomy(bot, options = {}) {
     ) return [];
 
     const entries = Object.values(bot.registry.itemsByName)
-      .filter(item => item && Number.isInteger(item.id) && isSafeCraftOutput(item.name))
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)))
-      .slice(0, MAX_RECIPE_TARGETS_TO_CHECK);
+      .filter(item =>
+        item && Number.isInteger(item.id) &&
+        typeof item.name === "string" && isSafeCraftOutput(item.name)
+      )
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
 
-    const candidates = [];
-    for (const item of entries) {
-      try {
-        const recipes = bot.recipesFor(item.id, null, 1, table || null);
-        if (!Array.isArray(recipes) || recipes.length === 0) continue;
-
-        const recipe = recipes.find(candidate =>
-          candidate && (!candidate.requiresTable || Boolean(table))
-        );
-        if (!recipe) continue;
-
-        const priority = BASIC_PRIORITY.has(item.name)
-          ? BASIC_PRIORITY.get(item.name)
-          : 100;
-        const alreadyKnown = memory.craftedOutputs.includes(item.name);
-        const currentCount = itemCount(bot, item.name);
-
-        candidates.push({
-          output: item.name,
-          output_id: item.id,
-          recipe,
-          priority,
-          already_known: alreadyKnown,
-          current_count: currentCount
-        });
-      } catch {
-        // A malformed or version-specific recipe should not stop discovery of others.
-      }
+    let scannedEntries = entries.slice(0, MAX_RECIPE_TARGETS_TO_CHECK);
+    if (rotateRegistryWindow && entries.length > MAX_RECIPE_TARGETS_TO_CHECK) {
+      const start = recipeScanOffset % entries.length;
+      scannedEntries = Array.from(
+        { length: MAX_RECIPE_TARGETS_TO_CHECK },
+        (_, index) => entries[(start + index) % entries.length]
+      );
+      recipeScanOffset = (start + MAX_RECIPE_TARGETS_TO_CHECK) % entries.length;
     }
 
+    const candidates = [];
+    for (const item of scannedEntries) {
+      const candidate = recipeCandidateForItem(item, table);
+      if (candidate) candidates.push(candidate);
+    }
     return candidates;
   }
 
   function candidates() {
     const table = nearestCraftingTable();
-    return recipeCandidates(table).slice(0, 8).map(candidate => ({
+    const available = recipeCandidates(table, { rotateRegistryWindow: true });
+    if (available.length === 0) return [];
+
+    // The policy parameter head has eight fixed indices. Rotate the visible
+    // window through all currently discovered candidates so alphabetical order
+    // cannot permanently hide later recipe families from the policy.
+    const visibleCount = Math.min(8, available.length);
+    const start = policyCandidateOffset % available.length;
+    const visible = Array.from(
+      { length: visibleCount },
+      (_, index) => available[(start + index) % available.length]
+    );
+    policyCandidateOffset = (start + visibleCount) % available.length;
+
+    return visible.map(candidate => ({
       output: candidate.output,
       output_id: candidate.output_id,
       current_count: candidate.current_count,
@@ -277,11 +284,14 @@ function createCraftingAutonomy(bot, options = {}) {
     if (!candidate || typeof candidate.output !== "string") {
       return { action: "idle", reason: "invalid_policy_recipe_target" };
     }
+    const item = bot && bot.registry && bot.registry.itemsByName
+      ? bot.registry.itemsByName[candidate.output]
+      : null;
+    if (!item || item.id !== candidate.output_id || item.name !== candidate.output) {
+      return { action: "idle", reason: "policy_recipe_target_changed" };
+    }
     const table = nearestCraftingTable();
-    const selected = recipeCandidates(table).find(entry =>
-      entry.output === candidate.output &&
-      entry.output_id === candidate.output_id
-    );
+    const selected = recipeCandidateForItem(item, table);
     if (!selected) return { action: "idle", reason: "policy_recipe_no_longer_available" };
     return {
       action: "craft",

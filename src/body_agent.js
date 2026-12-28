@@ -16,7 +16,7 @@ const {
   collectNearestItemDrop
 } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
-const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
+const { createInventorySnapshot, inventorySignature, isFoodItem } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
@@ -63,14 +63,6 @@ const ACTION_CONTROLS = {
 
 const ACTION_INTERVAL_MS = 1000;
 const CURIOSITY_INTERVAL_MS = 5000;
-const FOOD_ITEM_NAMES = new Set([
-  "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
-  "cooked_rabbit", "cooked_salmon", "cooked_cod", "baked_potato",
-  "bread", "pumpkin_pie", "golden_carrot", "carrot", "apple",
-  "melon_slice", "sweet_berries", "glow_berries", "dried_kelp",
-  "cookie", "beetroot", "chorus_fruit", "beetroot_soup",
-  "mushroom_stew", "rabbit_stew", "golden_apple"
-]);
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
@@ -658,7 +650,7 @@ async function runEatFoodAction(
   }
   const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
   const availableFoods = (Array.isArray(items) ? items : [])
-    .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
+    .filter(item => item && isFoodItem(item, bot.registry) && Number(item.count) > 0);
   const food = Number.isInteger(requestedSlot)
     ? availableFoods.find(item =>
         item.slot === requestedSlot &&
@@ -773,6 +765,14 @@ async function runCuriosityExperiment(
 }
 
 function dispatchWorldAction(actionName, observationSequence, operation) {
+  // Record that the policy issued this action before waiting for its asynchronous
+  // result. This matters if a death or disconnect event interrupts the operation.
+  recordEvent("neural_action_attempted", {
+    source: "neural_policy",
+    action_name: actionName,
+    attempted: true,
+    observation_sequence: observationSequence
+  });
   Promise.resolve()
     .then(operation)
     .then(result => {
@@ -781,13 +781,18 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
       recordEvent("neural_action_outcome", {
         source: "neural_policy",
         action_name: actionName,
+        attempted: true,
         success,
         answered: result && result.answered === true,
         reason,
         observation_sequence: observationSequence
       });
       recordEvent("action_applied", {
+        source: "neural_policy",
         action_name: actionName,
+        policy_action_name: actionName,
+        safety_overridden: false,
+        attempted: true,
         success,
         reason,
         observation_sequence: observationSequence
@@ -798,6 +803,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
       recordEvent("neural_action_outcome", {
         source: "neural_policy",
         action_name: actionName,
+        attempted: true,
         success: false,
         reason: "action_failed",
         observation_sequence: observationSequence
@@ -990,14 +996,6 @@ function applyAction(action, policy, observationSequence) {
   const controlList = [...policyControls];
   const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
 
-  if (action.name === "look_left" || action.name === "look_right") {
-    const direction = action.name === "look_left" ? -1 : 1;
-    const nextYaw = bot.entity.yaw + direction * 0.35;
-    bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
-      console.warn("[BODY] Look action failed:", error.message);
-    });
-  }
-
   if (actionTimer) clearTimeout(actionTimer);
   clearControls();
 
@@ -1020,6 +1018,24 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
   activeMovementLease = movementLease;
+
+  // The movement lease is granted, so the policy has now dispatched this
+  // action. Record the attempt before applying controls so a partial control
+  // failure cannot erase evidence that the policy tried to act.
+  recordEvent("neural_action_attempted", {
+    source: "neural_policy",
+    action_name: executedActionName,
+    attempted: true,
+    observation_sequence: observationSequence
+  });
+
+  if (action.name === "look_left" || action.name === "look_right") {
+    const direction = action.name === "look_left" ? -1 : 1;
+    const nextYaw = bot.entity.yaw + direction * 0.35;
+    bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
+      console.warn("[BODY] Look action failed:", error.message);
+    });
+  }
 
   for (const control of controlList) {
     bot.setControlState(control, true);
@@ -1049,9 +1065,12 @@ function applyAction(action, policy, observationSequence) {
   );
 
   recordEvent("action_applied", {
+    source: "neural_policy",
     action_name: executedActionName,
     policy_action_name: action.name,
     safety_overridden: false,
+    attempted: true,
+    success: true,
     duration_ticks: durationTicks,
     observation_sequence: observationSequence
   });

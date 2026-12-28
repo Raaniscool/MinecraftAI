@@ -265,6 +265,29 @@ class CognitiveMemory:
         ):
             entity_features.extend([0.0] * MEMORY_ENTITY_FEATURES_PER_TARGET)
 
+        # These richer memories remain descriptive side-channel context for
+        # diagnostics and later experiments. They are deliberately not appended
+        # to PPO's fixed-size feature vector or used to choose actions.
+        from memory.agent_transfer import (
+            retrieve_transferred_memories,
+            retrieve_transferred_semantic_associations,
+        )
+        from memory.consolidation import retrieve_consolidated_memories
+        from memory.semantic import recall_semantic_associations
+
+        consolidated_memories = retrieve_consolidated_memories(
+            self.connection, self.agent_id, observation, limit=4
+        )
+        semantic_associations = recall_semantic_associations(
+            self.connection, self.agent_id, observation, limit=8
+        )
+        transferred_memories = retrieve_transferred_memories(
+            self.connection, self.agent_id, observation, limit=4
+        )
+        transferred_semantic_associations = retrieve_transferred_semantic_associations(
+            self.connection, self.agent_id, observation, limit=8
+        )
+
         return {
             "features": [_unit(value) for value in features],
             "entity_features": entity_features,
@@ -274,6 +297,10 @@ class CognitiveMemory:
             "unknown_entity_types": unknown_count,
             "working_memory_size": len(self.working),
             "recent_harm_rate": round(_unit(recent_harm_rate), 5),
+            "consolidated_memories": consolidated_memories,
+            "semantic_associations": semantic_associations,
+            "transferred_memories": transferred_memories,
+            "transferred_semantic_associations": transferred_semantic_associations,
         }
 
     def observe(

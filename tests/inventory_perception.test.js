@@ -6,6 +6,7 @@ const test = require("node:test");
 const {
   createInventorySnapshot,
   inventorySignature,
+  isFoodItem,
   slotDescriptor
 } = require("../src/inventory_perception");
 
@@ -48,4 +49,26 @@ test("captures all 46 slots and totals without losing empty-slot information", (
   assert.equal(snapshot.totals.torch, 8);
   assert.equal(snapshot.slots[10].item, null);
   assert.equal(inventorySignature(snapshot), inventorySignature(snapshot));
+});
+
+test("detects food from the versioned Minecraft registry, including new item names", () => {
+  const registry = {
+    foodsByName: {
+      unfamiliar_mod_food: { foodPoints: 7, saturation: 8.4 }
+    }
+  };
+  const food = { name: "unfamiliar_mod_food", count: 2, slot: 9 };
+  assert.equal(isFoodItem(food, registry), true);
+  assert.equal(isFoodItem({ name: "stone", count: 1 }, registry), false);
+
+  const slots = Array(46).fill(null);
+  slots[9] = food;
+  const snapshot = createInventorySnapshot({
+    registry,
+    inventory: { slots },
+    heldItem: null
+  });
+  assert.equal(snapshot.slots[9].item.is_food, true);
+  assert.equal(snapshot.slots[9].item.food_points, 7);
+  assert.equal(snapshot.slots[9].item.food_saturation, 8.4);
 });

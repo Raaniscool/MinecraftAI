@@ -122,16 +122,6 @@ def _is_valid_placement_candidate(candidate: object) -> bool:
     return math.isfinite(float(distance)) and 0.0 <= float(distance) <= 4.5
 
 
-FOOD_ITEM_NAMES = {
-    "apple", "baked_potato", "beetroot", "beetroot_soup", "bread",
-    "carrot", "chorus_fruit", "cooked_beef", "cooked_chicken",
-    "cooked_cod", "cooked_mutton", "cooked_porkchop", "cooked_rabbit",
-    "cooked_salmon", "cookie", "dried_kelp", "glow_berries",
-    "golden_apple", "golden_carrot", "melon_slice", "mushroom_stew",
-    "pumpkin_pie", "rabbit_stew", "sweet_berries"
-}
-
-
 def build_action_masks(
     observation: dict,
     *,
@@ -265,7 +255,7 @@ def build_action_masks(
         if (
             9 <= slot <= 44
             and _is_item(item)
-            and item.get("name") in FOOD_ITEM_NAMES
+            and item.get("is_food") is True
             and _has_positive_count(item.get("count", 0))
         ):
             food_slot_mask[slot] = True

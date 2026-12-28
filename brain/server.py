@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import logging
 import socketserver
@@ -12,6 +13,7 @@ from typing import Any
 
 from .actions import ACTION_NAMES
 from .agent import BrainAgent, DEFAULT_TRAINED_CHECKPOINT_PATH
+from .cognitive_runtime import CognitiveRuntime
 from .encoder import OBSERVATION_SIZE
 from .rewards import ExplorationReward
 from memory.cognitive import CognitiveMemory
@@ -27,6 +29,211 @@ from memory.store import (
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_LINE_BYTES = 1_048_576
+
+
+def _build_cognition_payload(
+    observation: dict[str, Any],
+    memory_context: dict[str, Any],
+    selected_prediction: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build additive cognitive diagnostics without changing policy inputs."""
+    if not isinstance(observation, dict):
+        observation = {}
+    if not isinstance(memory_context, dict):
+        memory_context = {}
+    return {
+        "motivation": observation.get("cognitive_signals", {}),
+        "selected_action_prediction": selected_prediction,
+        "memory": {
+            "consolidated_memories": memory_context.get("consolidated_memories", []),
+            "semantic_associations": memory_context.get("semantic_associations", []),
+            "transferred_memories": memory_context.get("transferred_memories", []),
+            "transferred_semantic_associations": memory_context.get(
+                "transferred_semantic_associations", []
+            ),
+        },
+    }
+
+
+NON_EXECUTION_EVENTS = frozenset({
+    "safety_override",
+    "control_override",
+    "action_rejected",
+    "movement_action_rejected",
+})
+
+
+def _policy_transition_is_trainable(
+    pending: dict[str, Any] | None,
+    policy_action_attempted: bool,
+) -> bool:
+    """PPO may train only on a valid, undisrupted transition that was dispatched."""
+    return (
+        isinstance(pending, dict)
+        and policy_action_attempted is True
+        and pending.get("policy_trainable", True) is True
+    )
+
+
+def _mark_run_interrupted(
+    connection: sqlite3.Connection,
+    agent_id: str,
+    run_id: str,
+) -> bool:
+    """Close an active run with explicit interruption provenance after body EOF."""
+    row = connection.execute(
+        "SELECT status FROM runs WHERE agent_id = ? AND run_id = ?",
+        (agent_id, run_id),
+    ).fetchone()
+    if row is None or row["status"] != "active":
+        return False
+    sequence = int(connection.execute(
+        """
+        SELECT COALESCE(MAX(sequence), 0) + 1
+        FROM records WHERE agent_id = ? AND run_id = ?
+        """,
+        (agent_id, run_id),
+    ).fetchone()[0])
+    sent_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    record_message(connection, {
+        "protocol_version": 1,
+        "message_type": "event",
+        "agent_id": agent_id,
+        "run_id": run_id,
+        "sequence": sequence,
+        "sent_at_ms": sent_at_ms,
+        "payload": {
+            "event_type": "run_ended",
+            "reason": "body_connection_closed_without_run_ended",
+            "interrupted": True,
+        },
+    })
+    return True
+
+
+def _finalize_disconnected_policy_rollout(
+    agent: Any,
+    pending: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Close GAE at a body-connection boundary and discard undersized batches."""
+    boundary_marked = agent.mark_rollout_boundary()
+    metrics = agent.flush_rollout(minimum_size=2)
+    discarded = 0
+    if metrics is None:
+        discarded = agent.discard_partial_rollout()
+    return {
+        "pending_action_censored": isinstance(pending, dict),
+        "boundary_marked": bool(boundary_marked),
+        "discarded_samples": int(discarded),
+        "rollout_flushed": metrics is not None,
+    }
+
+
+def _terminal_event_has_observed_outcome(event_name: str) -> bool:
+    """Only explicit death events provide an observed terminal transition."""
+    return event_name == "death"
+
+
+def _policy_transition_has_observed_outcome(
+    pending: dict[str, Any] | None,
+) -> bool:
+    """Return true only when an attempted action has an uncensored next outcome."""
+    return (
+        isinstance(pending, dict)
+        and pending.get("policy_action_attempted") is True
+        and pending.get("policy_outcome_observed", True) is not False
+    )
+
+
+def _record_policy_override_evidence(
+    pending: dict[str, Any] | None,
+    event_name: str,
+    payload: dict[str, Any],
+) -> bool:
+    """Exclude PPO training on an override without erasing prior attempt evidence."""
+    if (
+        not isinstance(pending, dict)
+        or event_name not in NON_EXECUTION_EVENTS
+        or not isinstance(payload, dict)
+    ):
+        return False
+    sequence = payload.get("observation_sequence")
+    if (
+        isinstance(sequence, bool)
+        or not isinstance(sequence, int)
+        or sequence != pending.get("observation_sequence")
+    ):
+        return False
+
+    # An override before dispatch proves the policy action was never attempted.
+    # An override after dispatch only truncates/changes the action outcome; keep
+    # that partial experience for the empirical world model, but not PPO.
+    if pending.get("policy_action_attempted") is not True:
+        pending["policy_action_attempted"] = False
+    # Once another controller intervenes, the next observation may include that
+    # controller's actions. The attempt remains recorded, but without a snapshot
+    # captured at the interruption point its outcome is censored for prediction.
+    pending["policy_outcome_observed"] = False
+    pending["policy_trainable"] = False
+    return True
+
+
+def _record_policy_execution_evidence(
+    pending: dict[str, Any] | None,
+    event_name: str,
+    payload: dict[str, Any],
+) -> bool:
+    """Record explicit body evidence for the currently pending policy action."""
+    if not isinstance(pending, dict) or not isinstance(payload, dict):
+        return False
+    sequence = payload.get("observation_sequence")
+    if (
+        isinstance(sequence, bool)
+        or not isinstance(sequence, int)
+        or sequence != pending.get("observation_sequence")
+        or payload.get("action_name") != pending.get("action_name")
+    ):
+        return False
+
+    if event_name == "neural_action_attempted":
+        if payload.get("source") != "neural_policy" or payload.get("attempted") is not True:
+            return False
+        pending["policy_action_attempted"] = True
+        return True
+
+    if event_name == "neural_action_outcome":
+        if payload.get("source") != "neural_policy":
+            return False
+        attempted = payload.get("attempted")
+        if isinstance(attempted, bool):
+            pending["policy_action_attempted"] = attempted
+            return True
+        # Legacy positive events predate the attempted/success split.
+        if payload.get("success") is True:
+            pending["policy_action_attempted"] = True
+            return True
+        return False
+
+    if event_name == "action_applied":
+        # A generic action_applied event may originate from a user command or
+        # another controller. Only count it when the body explicitly identifies
+        # the selected policy action and confirms that no controller overrode it.
+        policy_identity_matches = (
+            payload.get("source") == "neural_policy"
+            and payload.get("policy_action_name") == pending.get("action_name")
+            and payload.get("safety_overridden") is False
+        )
+        if not policy_identity_matches:
+            return False
+        attempted = payload.get("attempted")
+        if isinstance(attempted, bool):
+            pending["policy_action_attempted"] = attempted
+            return True
+        # Legacy success-only telemetry can confirm positive execution.
+        if payload.get("success") is True or payload.get("success") is None:
+            pending["policy_action_attempted"] = True
+            return True
+    return False
 
 
 class BrainRequestHandler(socketserver.StreamRequestHandler):
@@ -76,6 +283,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         reward_components: dict[str, float],
         done: bool,
         cognitive: CognitiveMemory,
+        cognitive_runtime: CognitiveRuntime,
+        policy_action_attempted: bool,
+        death_observed: bool = False,
     ) -> None:
         record_transition(
             connection,
@@ -100,6 +310,27 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             done=done,
             observation_sequence=pending["observation_sequence"],
         )
+        # A terminal transition may have no subsequent observation record.
+        # Do not feed the previous observation back as if it were unchanged state.
+        runtime_next_observation = (
+            next_observation if next_observation_sequence is not None else {}
+        )
+        runtime_update = cognitive_runtime.complete_transition(
+            connection,
+            pending["observation"],
+            pending["action_name"],
+            runtime_next_observation,
+            reward=reward,
+            policy_action_attempted=policy_action_attempted,
+            death_observed=death_observed,
+            prediction=pending.get("predicted_outcome"),
+        )
+        if runtime_update["world_model_updated"]:
+            logging.info(
+                "World model updated | action=%s | prediction_error=%s",
+                pending["action_name"],
+                runtime_update["prediction_error"],
+            )
         if memory_update["episode_stored"]:
             logging.info(
                 "Memory consolidated | reason=%s | salience=%.3f | surprise=%.3f",
@@ -112,9 +343,12 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             next_observation["memory_context"] = cognitive.observe(
                 next_observation, next_observation_sequence
             )
+            next_observation["cognitive_signals"] = cognitive_runtime.observe(
+                connection, next_observation
+            )
 
         metrics = None
-        if pending.get("policy_trainable", True):
+        if _policy_transition_is_trainable(pending, policy_action_attempted):
             metrics = self.server.agent.add_transition(
                 {
                     "observation": pending["observation"],
@@ -129,8 +363,8 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             )
         else:
             logging.info(
-                "Transition persisted but excluded from PPO because the body "
-                "overrode or delegated policy action %s.",
+                "Transition persisted but excluded from PPO because policy action "
+                "%s was not dispatched or the transition was overridden.",
                 pending["action_name"],
             )
         self._save_update(connection, agent_id, run_id, metrics)
@@ -145,7 +379,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         peer = self.client_address
         logging.info("Body connected from %s", peer)
         connection = open_database(self.server.database_path)
-        reward_tracker = ExplorationReward()
+        reward_tracker = ExplorationReward(
+            discovery_reward=self.server.discovery_reward
+        )
         pending_holder: list[dict[str, Any] | None] = [None]
         cognitive_holder: list[CognitiveMemory | None] = [None]
 
@@ -188,6 +424,49 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     self._reply({"ok": False, "error": str(error)})
                     logging.warning("Rejected message from %s: %s", peer, error)
         finally:
+            try:
+                with self.server.agent_lock:
+                    abandoned_pending = pending_holder[0]
+                    pending_holder[0] = None
+                    if abandoned_pending is not None:
+                        logging.warning(
+                            "Body disconnected with pending policy action %s; "
+                            "its unobserved outcome was censored.",
+                            abandoned_pending.get("action_name", "unknown"),
+                        )
+                    rollout_result = _finalize_disconnected_policy_rollout(
+                        self.server.agent, abandoned_pending
+                    )
+                    if cognitive_holder[0] is not None:
+                        run_closed = _mark_run_interrupted(
+                            connection,
+                            cognitive_holder[0].agent_id,
+                            cognitive_holder[0].run_id,
+                        )
+                        if run_closed:
+                            logging.warning(
+                                "Marked body run %s/%s as interrupted after its "
+                                "connection closed without run_ended.",
+                                cognitive_holder[0].agent_id,
+                                cognitive_holder[0].run_id,
+                            )
+                    if rollout_result["discarded_samples"]:
+                        logging.warning(
+                            "Discarded %s undersized PPO sample(s) at body "
+                            "disconnect; GAE was not allowed to cross the run boundary.",
+                            rollout_result["discarded_samples"],
+                        )
+            except Exception:
+                logging.exception("Failed to finalize PPO rollout after body disconnect")
+            if cognitive_holder[0] is not None:
+                try:
+                    self.server.flush_agent_cognitive_state(
+                        connection, cognitive_holder[0].agent_id
+                    )
+                except Exception:
+                    logging.exception(
+                        "Failed to flush cognitive snapshots after body disconnect"
+                    )
             connection.close()
             logging.info("Body disconnected from %s", peer)
 
@@ -214,6 +493,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         ):
             raise ValueError("A brain connection cannot switch agent or run identity.")
         cognitive = cognitive_holder[0]
+        cognitive_runtime = self.server.get_cognitive_runtime(connection, agent_id)
 
         response: dict[str, Any] = {
             "ok": True,
@@ -234,28 +514,14 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     ),
                 )
 
-            non_executed_action_events = {
-                "safety_override",
-                "control_override",
-                "action_rejected",
-                "movement_action_rejected",
-            }
-            event_sequence = payload.get("observation_sequence")
-            pending_sequence = (
-                pending.get("observation_sequence")
-                if pending is not None else None
+            # Execution telemetry is separate from reward. Only matching body
+            # evidence may mark a policy action as executed.
+            _record_policy_execution_evidence(pending, event_name, payload)
+
+            override_recorded = _record_policy_override_evidence(
+                pending, event_name, payload
             )
-            event_matches_pending = (
-                isinstance(event_sequence, int)
-                and not isinstance(event_sequence, bool)
-                and event_sequence == pending_sequence
-            )
-            if (
-                event_name in non_executed_action_events
-                and pending is not None
-                and event_matches_pending
-            ):
-                pending["policy_trainable"] = False
+            if override_recorded:
                 boundary_marked = self.server.agent.mark_rollout_boundary()
                 exclusion_label = {
                     "safety_override": "Safety override",
@@ -263,28 +529,52 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     "action_rejected": "Rejected policy action",
                     "movement_action_rejected": "Rejected movement action",
                 }[event_name]
-                logging.info(
-                    "%s detected; excluded unexecuted policy action %s from PPO. "
-                    "Earlier valid rollout samples were preserved%s.",
-                    exclusion_label,
-                    pending["action_name"],
-                    " and a GAE boundary was recorded" if boundary_marked else "",
-                )
+                if pending.get("policy_action_attempted") is True:
+                    logging.info(
+                        "%s interrupted already-attempted policy action %s; "
+                        "excluded it from PPO and censored the predictive outcome "
+                        "because no interruption-time state snapshot was captured%s.",
+                        exclusion_label,
+                        pending["action_name"],
+                        " and a GAE boundary was recorded" if boundary_marked else "",
+                    )
+                else:
+                    logging.info(
+                        "%s occurred before policy action %s was attempted; "
+                        "excluded it from PPO and predictive learning%s.",
+                        exclusion_label,
+                        pending["action_name"],
+                        " and a GAE boundary was recorded" if boundary_marked else "",
+                    )
 
             if event_name in ("death", "run_ended") and pending is not None:
-                reward, components = reward_tracker.terminal_reward(event_name)
-                self._finish_transition(
-                    connection,
-                    pending,
-                    agent_id=agent_id,
-                    run_id=run_id,
-                    next_observation=pending["observation"],
-                    next_observation_sequence=None,
-                    reward=reward,
-                    reward_components=components,
-                    done=True,
-                    cognitive=cognitive,
-                )
+                if _terminal_event_has_observed_outcome(event_name):
+                    reward, components = reward_tracker.terminal_reward(event_name)
+                    self._finish_transition(
+                        connection,
+                        pending,
+                        agent_id=agent_id,
+                        run_id=run_id,
+                        next_observation=pending["observation"],
+                        next_observation_sequence=None,
+                        reward=reward,
+                        reward_components=components,
+                        done=True,
+                        cognitive=cognitive,
+                        cognitive_runtime=cognitive_runtime,
+                        policy_action_attempted=_policy_transition_has_observed_outcome(pending),
+                        death_observed=True,
+                    )
+                else:
+                    # A clean run shutdown is not an observed result for the
+                    # action still in flight. Keep its decision/event records,
+                    # but do not manufacture a zero-reward transition for PPO
+                    # or the empirical world model.
+                    logging.info(
+                        "Run ended with pending action %s; outcome was unobserved, "
+                        "so the censored transition was not used for learning.",
+                        pending["action_name"],
+                    )
                 pending = None
                 pending_holder[0] = None
 
@@ -319,12 +609,20 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 reward_components=components,
                 done=False,
                 cognitive=cognitive,
+                cognitive_runtime=cognitive_runtime,
+                policy_action_attempted=_policy_transition_has_observed_outcome(pending),
             )
         else:
             reward_tracker.observe_initial(observation)
             observation["memory_context"] = cognitive.observe(observation, sequence)
+            observation["cognitive_signals"] = cognitive_runtime.observe(
+                connection, observation
+            )
 
         decision = self.server.agent.choose_action(observation)
+        selected_prediction = cognitive_runtime.predict(
+            observation, decision["action_name"]
+        )
         decision_id = record_decision(
             connection,
             agent_id,
@@ -348,16 +646,21 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             "old_log_probability": decision["log_probability"],
             "value_estimate": decision["value_estimate"],
             "policy_trainable": True,
+            "policy_action_attempted": False,
+            "predicted_outcome": selected_prediction,
         }
         pending_holder[0] = pending
 
         response["decision_id"] = decision_id
+        memory_context = observation.get("memory_context", {})
+        response["cognition"] = _build_cognition_payload(
+            observation, memory_context, selected_prediction
+        )
         response["action"] = {
             "name": decision["action_name"],
             **decision["action_parameters"],
             "duration_ticks": decision["duration_ticks"],
         }
-        memory_context = observation.get("memory_context", {})
         response["policy"] = {
             "value_estimate": decision["value_estimate"],
             "probabilities": decision["probabilities"],
@@ -382,11 +685,55 @@ class BrainServer(socketserver.ThreadingTCPServer):
         port: int,
         database_path: str | Path,
         agent: BrainAgent,
+        *,
+        discovery_reward: float = ExplorationReward.DISCOVERY_REWARD,
     ) -> None:
         self.database_path = Path(database_path)
         self.agent = agent
+        # Reuse the reward class's finite-range validation before opening sockets.
+        self.discovery_reward = ExplorationReward(
+            discovery_reward=discovery_reward
+        ).discovery_reward
         self.agent_lock = threading.Lock()
+        self.cognitive_runtimes: dict[str, CognitiveRuntime] = {}
+        self.cognitive_runtimes_lock = threading.Lock()
         super().__init__((HOST, port), BrainRequestHandler)
+
+    def server_close(self) -> None:
+        # ThreadingMixIn.server_close waits for non-daemon request handlers;
+        # then buffered per-agent motivation snapshots can be flushed safely.
+        super().server_close()
+        if not self.cognitive_runtimes:
+            return
+        connection = open_database(self.database_path)
+        try:
+            with self.cognitive_runtimes_lock:
+                runtimes = tuple(self.cognitive_runtimes.values())
+            for runtime in runtimes:
+                runtime.flush(connection)
+        except Exception:
+            logging.exception("Failed to flush cognitive snapshots during shutdown")
+        finally:
+            connection.close()
+
+    def flush_agent_cognitive_state(
+        self, connection: sqlite3.Connection, agent_id: str
+    ) -> None:
+        """Flush one agent's buffered cognition at a body-connection boundary."""
+        with self.agent_lock:
+            runtime = self.get_cognitive_runtime(connection, agent_id)
+            runtime.flush(connection)
+
+    def get_cognitive_runtime(
+        self, connection: sqlite3.Connection, agent_id: str
+    ) -> CognitiveRuntime:
+        """Reuse one persisted cognitive runtime per agent across runs/connections."""
+        with self.cognitive_runtimes_lock:
+            runtime = self.cognitive_runtimes.get(agent_id)
+            if runtime is None:
+                runtime = CognitiveRuntime(connection, agent_id)
+                self.cognitive_runtimes[agent_id] = runtime
+            return runtime
 
 
 def main() -> None:
@@ -397,6 +744,15 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument(
+        "--discovery-reward",
+        type=float,
+        default=ExplorationReward.DISCOVERY_REWARD,
+        help=(
+            "Reward for entering a newly observed 4x4 cell. Set to 0 to ablate "
+            "the hand-designed exploration bonus while retaining observed outcome feedback."
+        ),
+    )
     policy_group = parser.add_mutually_exclusive_group()
     policy_group.add_argument(
         "--baseline",
@@ -458,6 +814,7 @@ def main() -> None:
         policy_mode = "PPO learning enabled"
     logging.info("Policy mode: %s", policy_mode)
     logging.info("Seed: %s", args.seed if args.seed is not None else "random")
+    logging.info("Exploration discovery reward: %.4f", args.discovery_reward)
     if agent.training_enabled:
         logging.info("PPO rollout size: %s transitions", agent.trainer.rollout_size)
         logging.info(
@@ -475,7 +832,12 @@ def main() -> None:
             agent.checkpoint_path.resolve(),
         )
 
-    with BrainServer(args.port, args.db, agent) as server:
+    with BrainServer(
+        args.port,
+        args.db,
+        agent,
+        discovery_reward=args.discovery_reward,
+    ) as server:
         logging.info("Listening only on %s:%s", HOST, args.port)
         logging.info("Database: %s", args.db.resolve())
         try:

@@ -44,7 +44,15 @@ function slotDescriptor(slot) {
   return { area: "other" };
 }
 
-function cleanItem(item) {
+function isFoodItem(item, registry = null) {
+  if (!item || typeof item.name !== "string" || !registry) return false;
+  const foodsByName = registry.foodsByName;
+  if (!foodsByName || typeof foodsByName !== "object") return false;
+  return Object.prototype.hasOwnProperty.call(foodsByName, item.name) &&
+    Boolean(foodsByName[item.name] && typeof foodsByName[item.name] === "object");
+}
+
+function cleanItem(item, registry = null) {
   if (!item || typeof item !== "object") return null;
 
   const result = {
@@ -59,7 +67,18 @@ function cleanItem(item) {
     max_durability: Number.isFinite(Number(item.maxDurability))
       ? Number(item.maxDurability)
       : null,
-    slot: Number.isInteger(item.slot) ? item.slot : null
+    slot: Number.isInteger(item.slot) ? item.slot : null,
+    is_food: isFoodItem(item, registry),
+    food_points: registry && registry.foodsByName &&
+      registry.foodsByName[item.name] &&
+      Number.isFinite(Number(registry.foodsByName[item.name].foodPoints))
+      ? Number(registry.foodsByName[item.name].foodPoints)
+      : null,
+    food_saturation: registry && registry.foodsByName &&
+      registry.foodsByName[item.name] &&
+      Number.isFinite(Number(registry.foodsByName[item.name].saturation))
+      ? Number(registry.foodsByName[item.name].saturation)
+      : null
   };
 
   if (Array.isArray(item.enchants) && item.enchants.length > 0) {
@@ -77,10 +96,11 @@ function createInventorySnapshot(bot) {
   const sourceSlots = inventory && Array.isArray(inventory.slots)
     ? inventory.slots
     : [];
+  const registry = bot && bot.registry ? bot.registry : null;
   const slots = [];
 
   for (let slot = 0; slot <= 45; slot += 1) {
-    const item = cleanItem(sourceSlots[slot] || null);
+    const item = cleanItem(sourceSlots[slot] || null, registry);
     slots.push({
       slot,
       ...slotDescriptor(slot),
@@ -99,7 +119,7 @@ function createInventorySnapshot(bot) {
     chestplate: slots[6].item,
     leggings: slots[7].item,
     boots: slots[8].item,
-    main_hand: bot && bot.heldItem ? cleanItem(bot.heldItem) : null,
+    main_hand: bot && bot.heldItem ? cleanItem(bot.heldItem, registry) : null,
     offhand: slots[45].item
   };
 
@@ -128,7 +148,8 @@ function inventorySignature(snapshot) {
       entry.item && entry.item.name,
       entry.item && entry.item.count,
       entry.item && entry.item.metadata,
-      entry.item && entry.item.durability_used
+      entry.item && entry.item.durability_used,
+      entry.item && entry.item.is_food
     ])
   });
 }
@@ -138,5 +159,6 @@ module.exports = {
   cleanItem,
   createInventorySnapshot,
   inventorySignature,
+  isFoodItem,
   slotDescriptor
 };

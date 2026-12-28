@@ -228,6 +228,100 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(result["entity_types_updated"], 0)
         self.assertEqual(self.memory.summary()["learned_entity_associations"], 0)
 
+    def test_extended_memory_recall_is_available_without_optional_tables(self) -> None:
+        context = self.memory.build_context(self.observation(731))
+        self.assertEqual(context["consolidated_memories"], [])
+        self.assertEqual(context["semantic_associations"], [])
+        self.assertEqual(context["transferred_memories"], [])
+        self.assertEqual(context["transferred_semantic_associations"], [])
+        self.assertEqual(len(context["features"]), MEMORY_SUMMARY_FEATURE_COUNT)
+        self.assertEqual(
+            len(context["entity_features"]),
+            MEMORY_ENTITY_TARGET_COUNT * MEMORY_ENTITY_FEATURES_PER_TARGET,
+        )
+
+    def test_extended_memory_recall_exposes_local_and_transferred_knowledge(self) -> None:
+        from memory.agent_transfer import initialize_transfer_schema
+        from memory.consolidation import initialize_consolidation_schema
+        from memory.semantic import initialize_semantic_memory_schema
+
+        observation = self.observation(731)
+        self.record_observation(1, observation)
+        initialize_consolidation_schema(self.connection)
+        initialize_semantic_memory_schema(self.connection)
+        initialize_transfer_schema(self.connection)
+        timestamp = "2026-12-25T00:00:00.000+00:00"
+
+        self.connection.execute(
+            """
+            INSERT INTO consolidated_memory_clusters(
+                agent_id, cluster_key, episode_count, score_sum, reward_sum,
+                health_loss_sum, hunger_loss_sum, death_count, first_seen_ms,
+                last_seen_ms, context_json, entity_support_json,
+                representative_memory_ids_json, evidence_basis,
+                causal_claim_allowed, updated_at
+            ) VALUES (?, 'plains-entity-cluster', 2, 1.6, -1.0, 2.0, 1.0,
+                      0, 100, 200, ?, '{}', '[1,2]',
+                      'observed_episode_summary', 0, ?)
+            """,
+            (
+                "minebrain-test",
+                '{"dimension":"overworld","biome":"plains","entity_type_ids":[731]}',
+                timestamp,
+            ),
+        )
+        self.connection.execute(
+            """
+            INSERT INTO semantic_associations(
+                agent_id, concept_a, concept_b, support_count, distinct_run_count,
+                distinct_context_count, first_seen_ms, last_seen_ms, evidence_label,
+                causal_claim_allowed, updated_at
+            ) VALUES (?, 'entity:unfamiliar_registry_entry', 'item:iron_ingot',
+                      3, 2, 2, 100, 200, 'co_occurrence_only', 0, ?)
+            """,
+            ("minebrain-test", timestamp),
+        )
+        self.connection.execute(
+            """
+            INSERT INTO transferred_memory_clusters(
+                target_agent_id, source_agent_id, source_cluster_key, transfer_hash,
+                episode_count, mean_score, mean_reward, mean_health_loss,
+                mean_hunger_loss, death_fraction, context_json, entity_support_json,
+                representative_memory_ids_json, evidence_basis,
+                causal_claim_allowed, imported_at
+            ) VALUES (?, 'other-agent', 'shared-cluster', 'digest', 3, 0.8, -1.0,
+                      1.0, 0.5, 0.0,
+                      '{"dimension":"overworld","biome":"plains","entity_type_ids":[731]}',
+                      '{"731":2}', '[1,2,3]', 'transferred_observational_summary',
+                      0, ?)
+            """,
+            ("minebrain-test", timestamp),
+        )
+        self.connection.execute(
+            """
+            INSERT INTO transferred_semantic_associations(
+                target_agent_id, source_agent_id, concept_a, concept_b, transfer_hash,
+                support_count, distinct_run_count, distinct_context_count,
+                evidence_label, causal_claim_allowed, imported_at
+            ) VALUES (?, 'other-agent', 'entity:unfamiliar_registry_entry',
+                      'item:iron_ingot', 'digest', 4, 3, 2,
+                      'co_occurrence_only', 0, ?)
+            """,
+            ("minebrain-test", timestamp),
+        )
+        self.connection.commit()
+
+        context = self.memory.build_context(observation)
+        self.assertEqual(context["consolidated_memories"][0]["cluster_key"], "plains-entity-cluster")
+        self.assertEqual(context["semantic_associations"][0]["related_concepts"], ["item:iron_ingot"])
+        self.assertEqual(context["transferred_memories"][0]["source_agent_id"], "other-agent")
+        self.assertEqual(
+            context["transferred_semantic_associations"][0]["source_agent_id"],
+            "other-agent",
+        )
+        self.assertFalse(context["semantic_associations"][0]["causal_claim_allowed"])
+        self.assertFalse(context["transferred_semantic_associations"][0]["causal_claim_allowed"])
+
     def test_working_memory_is_bounded(self) -> None:
         for sequence in range(40):
             self.memory.observe(
