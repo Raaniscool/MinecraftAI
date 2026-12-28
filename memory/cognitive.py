@@ -121,7 +121,10 @@ def _risk_concepts(
             if not isinstance(source, dict):
                 continue
             # A damage-source cue comes from the body's explicit entityHurt
-            # event, not merely from an entity being nearby.
+            # event, not merely from an entity being nearby. Player sources
+            # are kept out of learned mob-risk associations.
+            if source.get("type") == "player" or source.get("username"):
+                continue
             source_name = _concept_token(source.get("name"))
             if source_name is not None:
                 concepts.add(f"damage_source:{source_name}")
@@ -214,6 +217,28 @@ def _risk_concepts(
             )
 
     return sorted(concepts)[:24]
+
+
+def _damage_source_entity_ids(observation: dict[str, Any]) -> tuple[int, ...]:
+    """Return non-player entity IDs explicitly reported as recent damage sources."""
+    sources = observation.get("recent_damage_sources")
+    if not isinstance(sources, list):
+        return ()
+    identifiers: set[int] = set()
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        if source.get("type") == "player" or source.get("username"):
+            continue
+        raw_id = source.get("entity_type_id")
+        if (
+            isinstance(raw_id, bool)
+            or not isinstance(raw_id, int)
+            or raw_id <= 0
+        ):
+            continue
+        identifiers.add(raw_id)
+    return tuple(sorted(identifiers))[:8]
 
 
 def _finite_number(value: Any) -> float | None:
@@ -636,11 +661,10 @@ class CognitiveMemory:
         if not isinstance(policy_action_attempted, bool):
             raise ValueError("policy_action_attempted must be a boolean.")
         groups = _entity_groups(previous)
-        # Environmental/state cues are valid observed experience even when a
-        # policy action was overridden. Individual mob cues are only updated
-        # from a dispatched policy transition to avoid false action attribution.
+        # Nearby entities are context, not evidence that they caused harm.
+        # Only explicit body damage-source telemetry can create entity cues.
         context_concept_set = set(_risk_concepts(
-            previous, include_entity_cues=policy_action_attempted
+            previous, include_entity_cues=False
         ))
         old_health = _number(previous.get("health"), 0.0)
         new_health = _number(current.get("health"), old_health)
@@ -650,11 +674,11 @@ class CognitiveMemory:
         if death:
             death_credit_concepts = self._death_credit_concepts()
             context_concept_set.update(death_credit_concepts)
-        context_concepts_updated = len(context_concept_set)
         # Store an explicit, durable marker for the observed terminal event.
         # It is never inferred from a disconnect, kick, or ordinary run end.
         if death:
             context_concept_set.add("outcome:death")
+        context_concepts_updated = len(context_concept_set)
         context_concepts = sorted(context_concept_set)
 
         low_state_penalty = (
@@ -706,13 +730,16 @@ class CognitiveMemory:
         )
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        death_credit_window_observations = (
+            min(len(self.working), DEATH_CREDIT_WINDOW) if death else 0
+        )
+        attributable_entity_ids = (
+            _damage_source_entity_ids(previous)
+            if health_loss > 0.01 or death
+            else ()
+        )
 
         with self.connection:
-            attributable_entity_ids = (
-                groups
-                if policy_action_attempted and len(groups) == 1
-                else ()
-            )
             for entity_type_id in attributable_entity_ids:
                 self.connection.execute(
                     """
@@ -777,11 +804,7 @@ class CognitiveMemory:
 
                 if episode_stored:
                     episode_id = int(cursor.lastrowid)
-                    attributable_entities = (
-                        groups
-                        if policy_action_attempted and len(groups) == 1
-                        else ()
-                    )
+                    attributable_entities = attributable_entity_ids
                     for entity_type_id in attributable_entities:
                         self.connection.execute(
                             """
@@ -813,9 +836,7 @@ class CognitiveMemory:
             "entity_types_updated": len(attributable_entity_ids),
             "context_concepts_updated": context_concepts_updated,
             "death_credit_concepts": death_credit_concepts[:8],
-            "death_credit_window_observations": min(
-                len(self.working), DEATH_CREDIT_WINDOW
-            ) if death else 0,
+            "death_credit_window_observations": death_credit_window_observations,
             "harm_observed": harmful,
             "death_observed": death,
             "surprise": round(_unit(surprise), 5),
