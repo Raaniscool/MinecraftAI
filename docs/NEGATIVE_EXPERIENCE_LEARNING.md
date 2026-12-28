@@ -18,7 +18,7 @@ Context cues include:
 - Nearby non-player entity types as ordinary exposure counts.
 - A mob receives a negative update only when Mineflayer explicitly reports it as a recent damage source. Nearby presence alone is never treated as evidence of harm.
 
-The body supplies active status-effect ID, name, amplifier, and remaining duration from Mineflayer's entity state. Effect-applied and effect-ended events are recorded. The body also records Mineflayer's `entityHurt(entity, source)` event for MINEBRAIN and carries recent non-player source identity into the next observations. Effects and entities are not pre-labelled as good or bad. For example, a Hunger effect becomes a negative cue only when observed outcomes provide evidence for that association.
+The body supplies active status-effect ID, name, amplifier, and remaining duration from Mineflayer's entity state. Effect-applied and effect-ended events are recorded. The body also records Mineflayer's `entityHurt(entity, source)` event for MINEBRAIN and carries recent non-player source identity and its event timestamp into the next observations. Repeated one-second snapshots of the same hit are deduplicated for ordinary learning updates; an explicit death may still reuse that recent hit as separate terminal evidence. Effects and entities are not pre-labelled as good or bad. For example, a Hunger effect becomes a negative cue only when observed outcomes provide evidence for that association.
 
 ## Death and temporal credit
 
