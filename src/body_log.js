@@ -71,7 +71,8 @@ const DETAIL_KEYS = [
   "command",
   "category",
   "requested_count",
-  "inventory_count"
+  "inventory_count",
+  "controller"
 ];
 
 function shortText(value, maxLength = 48) {
@@ -111,7 +112,7 @@ function compactSummary(eventType, details) {
     case "death": return "DEATH";
     case "respawn": return "RESPAWN";
     case "kicked": return `KICKED${reason ? ` ${reason}` : ""}`;
-    case "adapter_error": return `ERROR${reason ? ` ${reason}` : ""}`;
+    case "adapter_error": return reason || "ERROR";
     case "adapter_disconnected": return "DISCONNECTED";
     case "health_decreased":
     case "health_increased": return `HP ${transition}`.trim();
