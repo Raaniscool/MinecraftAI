@@ -148,8 +148,6 @@ def _risk_concepts(
                     continue
                 item = equipment.get(slot)
                 if not isinstance(item, dict):
-                    if slot in armor_slots:
-                        concepts.add(f"equipment:{slot}:empty")
                     continue
                 item_name = _concept_token(item.get("name"))
                 if item_name is not None:
