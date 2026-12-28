@@ -622,9 +622,9 @@ class CognitiveMemory:
             "entity_type_ids": tuple(sorted(groups)),
             "health": _unit(_number(observation.get("health"), 0.0) / 20.0),
             "hunger": _unit(_number(observation.get("hunger"), 0.0) / 20.0),
-            # Keep only compact non-entity cues for temporal death credit.
-            # Entity attribution remains separately gated by an observed
-            # single-mob context and a dispatched policy action.
+            # Keep compact non-entity cues for temporal death credit.
+            # Mob harm attribution is derived separately from explicit damage
+            # source events, never from the nearby-entity list.
             "risk_concepts": tuple(
                 _risk_concepts(observation, include_entity_cues=False)
             ),
