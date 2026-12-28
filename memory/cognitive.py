@@ -86,7 +86,9 @@ def _concept_token(value: Any) -> str | None:
     return token[:72]
 
 
-def _risk_concepts(observation: dict[str, Any]) -> list[str]:
+def _risk_concepts(
+    observation: dict[str, Any], *, include_entity_cues: bool = True
+) -> list[str]:
     """Return observed context cues; these are predictive associations, not causes."""
     concepts: set[str] = set()
     environment = observation.get("environment")
@@ -114,7 +116,7 @@ def _risk_concepts(observation: dict[str, Any]) -> list[str]:
     # With several types nearby, the transition cannot fairly identify which
     # one mattered; the episode still preserves the full co-occurring context.
     groups = _entity_groups(observation)
-    if len(groups) == 1:
+    if include_entity_cues and len(groups) == 1:
         nearby = observation.get("nearby_entities")
         if isinstance(nearby, list):
             target_id = next(iter(groups))
@@ -517,21 +519,13 @@ class CognitiveMemory:
         """Learn negative context associations only from dispatched policy outcomes."""
         if not isinstance(policy_action_attempted, bool):
             raise ValueError("policy_action_attempted must be a boolean.")
-        if not policy_action_attempted:
-            return {
-                "entity_types_updated": 0,
-                "context_concepts_updated": 0,
-                "harm_observed": False,
-                "death_observed": False,
-                "surprise": 0.0,
-                "novelty": 0.0,
-                "salience": 0.0,
-                "episode_stored": False,
-                "reason_code": "unattempted_or_censored_action",
-            }
-
         groups = _entity_groups(previous)
-        context_concepts = _risk_concepts(previous)
+        # Environmental/state cues are valid observed experience even when a
+        # policy action was overridden. Individual mob cues are only updated
+        # from a dispatched policy transition to avoid false action attribution.
+        context_concepts = _risk_concepts(
+            previous, include_entity_cues=policy_action_attempted
+        )
         old_health = _number(previous.get("health"), 0.0)
         new_health = _number(current.get("health"), old_health)
         health_loss = max(0.0, old_health - new_health)
@@ -587,7 +581,7 @@ class CognitiveMemory:
         created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
         with self.connection:
-            for entity_type_id in groups:
+            for entity_type_id in (groups if policy_action_attempted else ()):
                 self.connection.execute(
                     """
                     INSERT INTO entity_associations(
