@@ -15,9 +15,9 @@ Context cues include:
 - Low-health and low-hunger states.
 - Food availability, armor coverage, equipped item names, and equipment wear state.
 - Active status effects, including their registry name when available.
-- A nearby entity type only when exactly one distinct non-player entity type is visible and the policy action was actually dispatched.
+- A non-player entity type explicitly reported by Mineflayer as a recent damage source. Nearby presence alone is not treated as evidence of harm.
 
-The body supplies the active status-effect ID, name, amplifier, and remaining duration from Mineflayer's entity state. Effect-applied and effect-ended events are also recorded. Effects are not pre-labelled as good or bad. For example, a Hunger effect becomes a negative cue only when observed outcomes provide evidence for that association.
+The body supplies active status-effect ID, name, amplifier, and remaining duration from Mineflayer's entity state. Effect-applied and effect-ended events are recorded. The body also records Mineflayer's `entityHurt(entity, source)` event for MINEBRAIN and carries recent non-player source identity into the next observations. Effects and entities are not pre-labelled as good or bad. For example, a Hunger effect becomes a negative cue only when observed outcomes provide evidence for that association.
 
 ## Death and temporal credit
 
@@ -28,7 +28,7 @@ The working memory keeps a bounded window of the latest eight policy observation
 
 Each selected cue receives one update for that death, not one update per repeated frame. This helps retain conditions that persisted or worsened before death while avoiding automatic blame for a one-off earlier cue. The dedicated `outcome:death` record persists the explicit death count, and the episode is stored with high salience.
 
-Death attribution is deliberately conservative. Nearby mobs are not added to the temporal cue window. An entity-specific association still requires one distinct visible non-player entity type and an actually dispatched policy action. This prevents a crowded scene from marking every nearby mob as responsible.
+Death attribution is deliberately conservative. Nearby mobs are not added to the temporal cue window. An entity-specific association requires explicit recent damage-source evidence, not merely a nearby entity or a dispatched policy action. If the source is not available, MINEBRAIN learns from environmental, state, and status-effect cues instead of guessing which mob caused the outcome.
 
 ## How associations change
 
@@ -40,7 +40,7 @@ The existing fixed-size memory feature vector and PPO input shape are unchanged.
 
 ## Attribution limits
 
-These are time-linked observations, not proof of physical cause. A cue that precedes death may be correlated with another unseen cause. The diagnostics keep `causal_claim_allowed=false`; temporal proximity alone is not presented as certainty.
+These are time-linked observations, not proof of physical cause. A status or environmental cue that precedes death may be correlated with another unseen cause. The explicit damage-source event is stronger evidence that an entity caused a damage event, but it still does not prove it was the only or ultimate cause of death. The diagnostics keep `causal_claim_allowed=false`.
 
 The eight-observation window is short-term working memory and resets with a new brain connection. Learned associations and death episodes remain persistent in SQLite. This first pass does not solve long-delay credit assignment or guarantee improved survival.
 
