@@ -137,10 +137,12 @@ function readDeathEnvironmentSnapshot() {
     const blockBelow = bot.blockAt(position.offset(0, -1, 0));
     return {
       ...(fallback || {}),
-      block_below: blockBelow ? blockBelow.name : null,
+      block_below: blockBelow
+        ? blockBelow.name
+        : (fallback ? fallback.block_below : null),
       block_below_type_id: blockBelow && Number.isInteger(blockBelow.type)
         ? blockBelow.type
-        : null,
+        : (fallback ? fallback.block_below_type_id : null),
       dimension: bot.game ? bot.game.dimension : (fallback ? fallback.dimension : null),
       time_of_day: bot.time && Number.isFinite(Number(bot.time.timeOfDay))
         ? Number(bot.time.timeOfDay)
