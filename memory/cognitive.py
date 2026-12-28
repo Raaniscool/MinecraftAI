@@ -631,7 +631,12 @@ class CognitiveMemory:
         created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
         with self.connection:
-            for entity_type_id in (groups if policy_action_attempted else ()):
+            attributable_entity_ids = (
+                groups
+                if policy_action_attempted and len(groups) == 1
+                else ()
+            )
+            for entity_type_id in attributable_entity_ids:
                 self.connection.execute(
                     """
                     INSERT INTO entity_associations(
@@ -647,9 +652,9 @@ class CognitiveMemory:
                     """,
                     (
                         self.agent_id, entity_type_id,
-                        1 if harmful and len(groups) == 1 else 0,
-                        health_loss if len(groups) == 1 else 0.0,
-                        1 if death and len(groups) == 1 else 0,
+                        1 if harmful else 0,
+                        health_loss,
+                        1 if death else 0,
                         now_ms,
                     ),
                 )
@@ -724,7 +729,7 @@ class CognitiveMemory:
 
         self.recent_outcomes.append(1 if harmful else 0)
         return {
-            "entity_types_updated": len(groups) if policy_action_attempted else 0,
+            "entity_types_updated": len(attributable_entity_ids),
             "context_concepts_updated": len(context_concepts),
             "harm_observed": harmful,
             "death_observed": death,
