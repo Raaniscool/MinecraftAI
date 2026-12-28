@@ -115,6 +115,17 @@ def _risk_concepts(
 
     # Status effects are observed state, not pre-labelled as harmful. Their
     # association changes only after MINEBRAIN experiences damage or death.
+    damage_sources = observation.get("recent_damage_sources")
+    if isinstance(damage_sources, list):
+        for source in damage_sources:
+            if not isinstance(source, dict):
+                continue
+            # A damage-source cue comes from the body's explicit entityHurt
+            # event, not merely from an entity being nearby.
+            source_name = _concept_token(source.get("name"))
+            if source_name is not None:
+                concepts.add(f"damage_source:{source_name}")
+
     status_effects = observation.get("status_effects")
     if isinstance(status_effects, list):
         for effect in status_effects:
@@ -794,6 +805,10 @@ class CognitiveMemory:
                     )
 
         self.recent_outcomes.append(1 if harmful else 0)
+        if death:
+            # Start a clean short-term context for the next life. Persistent
+            # death and risk associations remain in SQLite.
+            self.working.clear()
         return {
             "entity_types_updated": len(attributable_entity_ids),
             "context_concepts_updated": context_concepts_updated,
