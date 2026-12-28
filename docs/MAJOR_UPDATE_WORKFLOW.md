@@ -131,3 +131,14 @@ by support and recency before contextual similarity ranking. Each returned item
 includes `candidate_scan_capped`, which is true when the configured candidate
 limit was reached. The optional `candidate_limit` argument can lower or raise
 the cap (up to 10,000) for controlled diagnostics.
+
+
+## Port-ready cognitive policy feature adapter
+
+`brain.cognitive_features.encode_cognitive_features` creates a fixed 250-value
+normalized feature vector from motivation signals and world-model predictions.
+The schema order is fixed and fingerprinted. It is not yet connected to PPO.
+Porting to the newer local v11 checkout requires increasing the observation width
+by 250, preserving all existing input-weight columns, zero-initializing the new
+tail, bumping schema/checkpoint versions, and testing migration on disposable
+copies. See `COGNITIVE_FEATURE_SCHEMA.md`.
