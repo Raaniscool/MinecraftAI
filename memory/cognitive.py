@@ -623,6 +623,26 @@ class CognitiveMemory:
         context["working_memory_size"] = len(self.working)
         return context
 
+    def refresh_latest_observation(self, observation: dict[str, Any]) -> dict[str, Any]:
+        """Refresh the last working-memory frame with terminal sensor details."""
+        if not self.working:
+            return self.observe(observation)
+
+        groups = _entity_groups(observation)
+        latest_sequence = self.working[-1].get("sequence")
+        self.working[-1] = {
+            "sequence": latest_sequence,
+            "entity_type_ids": tuple(sorted(groups)),
+            "health": _unit(_number(observation.get("health"), 0.0) / 20.0),
+            "hunger": _unit(_number(observation.get("hunger"), 0.0) / 20.0),
+            "risk_concepts": tuple(
+                _risk_concepts(observation, include_entity_cues=False)
+            ),
+        }
+        context = self.build_context(observation)
+        context["working_memory_size"] = len(self.working)
+        return context
+
     def _death_credit_concepts(self) -> list[str]:
         """Return final or repeatedly observed cues from the short pre-death window."""
         recent = list(self.working)[-DEATH_CREDIT_WINDOW:]
