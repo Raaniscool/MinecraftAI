@@ -51,6 +51,7 @@ def _synchronized(method):
 
 
 MOTIVATION_PERSIST_EVERY_OBSERVATIONS = 16
+WORLD_MODEL_PERSIST_EVERY_TRANSITIONS = 16
 
 
 class CognitiveRuntime:
@@ -69,6 +70,8 @@ class CognitiveRuntime:
             self.world_model_revision: int | None = None
         else:
             self.world_model, self.world_model_revision = loaded_world
+        self._world_model_dirty = False
+        self._world_model_transitions_since_save = 0
 
         loaded_motivation = load_intrinsic_motivation_state(connection, self.agent_id)
         if loaded_motivation is None:
@@ -78,6 +81,18 @@ class CognitiveRuntime:
             self.motivation, self.motivation_revision = loaded_motivation
         self._motivation_dirty = False
         self._motivation_observations_since_save = 0
+
+    def _save_world_model_if_dirty(self, connection: Any) -> dict[str, Any] | None:
+        if not self._world_model_dirty:
+            return None
+        saved = save_world_model_state(
+            connection, self.agent_id, self.world_model,
+            expected_revision=self.world_model_revision,
+        )
+        self.world_model_revision = int(saved["revision"])
+        self._world_model_dirty = False
+        self._world_model_transitions_since_save = 0
+        return saved
 
     def _save_motivation_if_dirty(self, connection: Any) -> dict[str, Any] | None:
         if not self._motivation_dirty:
@@ -109,6 +124,7 @@ class CognitiveRuntime:
     @_synchronized
     def flush(self, connection: Any) -> None:
         """Persist buffered cognitive state before a clean server shutdown."""
+        self._save_world_model_if_dirty(connection)
         self._save_motivation_if_dirty(connection)
 
     @_synchronized
@@ -158,11 +174,15 @@ class CognitiveRuntime:
             death_observed=death_observed, policy_action_executed=True,
         )
         if updated:
-            saved_world = save_world_model_state(
-                connection, self.agent_id, self.world_model,
-                expected_revision=self.world_model_revision,
-            )
-            self.world_model_revision = int(saved_world["revision"])
+            self._world_model_dirty = True
+            self._world_model_transitions_since_save += 1
+            if (
+                self.world_model_revision is None
+                or self._world_model_transitions_since_save
+                >= WORLD_MODEL_PERSIST_EVERY_TRANSITIONS
+                or death_observed
+            ):
+                self._save_world_model_if_dirty(connection)
         if prediction_error is not None:
             self._motivation_dirty = True
         # A completed transition is a natural durability boundary. Observations

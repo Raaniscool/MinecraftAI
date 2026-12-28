@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from brain.cognitive_runtime import CognitiveRuntime
+from brain.cognitive_runtime import (
+    CognitiveRuntime,
+    WORLD_MODEL_PERSIST_EVERY_TRANSITIONS,
+)
 from memory.cognitive_state import load_intrinsic_motivation_state, load_world_model_state
 from memory.store import open_database, record_message
 
@@ -66,11 +69,38 @@ class CognitiveRuntimeTests(unittest.TestCase):
                 reward=0.5, policy_action_executed=True,
             )
             self.assertTrue(result["world_model_updated"])
+        self.assertTrue(runtime._world_model_dirty)
+        runtime.flush(self.connection)
         restored = CognitiveRuntime(self.connection, "runtime-agent")
         prediction = restored.predict(observation(), "move_forward")
         self.assertIsNotNone(prediction)
         self.assertEqual(prediction["support"], 4)
         self.assertAlmostEqual(prediction["expected_reward"], 0.5)
+
+    def test_world_model_snapshots_are_batched_and_flushed_at_threshold(self):
+        runtime = CognitiveRuntime(self.connection, "runtime-agent")
+        runtime.complete_transition(
+            self.connection, observation(), "wait", observation(x=1.0),
+            reward=0.25, policy_action_executed=True,
+        )
+        initial = load_world_model_state(self.connection, "runtime-agent")
+        self.assertEqual(initial[1], 1)
+
+        for index in range(WORLD_MODEL_PERSIST_EVERY_TRANSITIONS - 1):
+            runtime.complete_transition(
+                self.connection, observation(), "wait",
+                observation(x=float(index + 2)),
+                reward=0.25, policy_action_executed=True,
+            )
+        still_initial = load_world_model_state(self.connection, "runtime-agent")
+        self.assertEqual(still_initial[1], 1)
+
+        runtime.complete_transition(
+            self.connection, observation(), "wait", observation(x=100.0),
+            reward=0.25, policy_action_executed=True,
+        )
+        updated = load_world_model_state(self.connection, "runtime-agent")
+        self.assertEqual(updated[1], 2)
 
     def test_prediction_error_is_updated_only_after_confirmed_execution(self):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")
@@ -116,6 +146,7 @@ class CognitiveRuntimeTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=6) as executor:
             list(executor.map(update, range(24)))
+        runtime.flush(self.connection)
 
         restored = CognitiveRuntime(self.connection, "runtime-agent")
         prediction = restored.predict(observation(), "wait")
