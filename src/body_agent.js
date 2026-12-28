@@ -996,14 +996,6 @@ function applyAction(action, policy, observationSequence) {
   const controlList = [...policyControls];
   const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
 
-  if (action.name === "look_left" || action.name === "look_right") {
-    const direction = action.name === "look_left" ? -1 : 1;
-    const nextYaw = bot.entity.yaw + direction * 0.35;
-    bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
-      console.warn("[BODY] Look action failed:", error.message);
-    });
-  }
-
   if (actionTimer) clearTimeout(actionTimer);
   clearControls();
 
@@ -1036,6 +1028,14 @@ function applyAction(action, policy, observationSequence) {
     attempted: true,
     observation_sequence: observationSequence
   });
+
+  if (action.name === "look_left" || action.name === "look_right") {
+    const direction = action.name === "look_left" ? -1 : 1;
+    const nextYaw = bot.entity.yaw + direction * 0.35;
+    bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
+      console.warn("[BODY] Look action failed:", error.message);
+    });
+  }
 
   for (const control of controlList) {
     bot.setControlState(control, true);
