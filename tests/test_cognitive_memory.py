@@ -106,6 +106,69 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertAlmostEqual(context["entity_features"][3], 0.25)
         self.assertEqual(context["salient_entities"][0]["entity_type_id"], 731)
 
+    def test_same_damage_source_event_is_not_counted_twice_across_frames(self) -> None:
+        previous = self.observation(731, health=20.0)
+        current = self.observation(731, health=18.0)
+        current["recent_damage_sources"] = [{
+            "name": "zombie",
+            "entity_type_id": 54,
+            "type": "mob",
+            "observed_at_ms": 123456789,
+            "age_ms": 100,
+        }]
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+
+        self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.21,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+        )
+
+        repeated_previous = current
+        repeated_current = {
+            **current,
+            "recent_damage_sources": [{
+                **current["recent_damage_sources"][0],
+                "age_ms": 900,
+            }],
+        }
+        self.record_observation(3, repeated_current)
+        self.memory.learn_transition(
+            repeated_previous,
+            repeated_current,
+            reward=-0.01,
+            reward_components={"step_cost": -0.01},
+            done=False,
+            observation_sequence=2,
+        )
+
+        entity = self.connection.execute(
+            """
+            SELECT observations, harm_count, death_count
+            FROM entity_associations
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 731),
+        ).fetchone()
+        self.assertEqual(entity["observations"], 2)
+        self.assertEqual(entity["harm_count"], 1)
+        self.assertEqual(entity["death_count"], 0)
+
+        damage_cue = self.connection.execute(
+            """
+            SELECT observations, negative_count
+            FROM nel_concept_associations
+            WHERE agent_id = ? AND concept_key = ?
+            """,
+            ("minebrain-test", "damage_source:zombie"),
+        ).fetchone()
+        self.assertEqual(damage_cue["observations"], 1)
+        self.assertEqual(damage_cue["negative_count"], 1)
+
     def test_repeated_safe_exposure_reduces_learned_harm_estimate(self) -> None:
         entity_id = 911
         for sequence in range(1, 13):
