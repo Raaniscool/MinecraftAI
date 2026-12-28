@@ -14,13 +14,11 @@ from typing import Any
 from brain.actions import ACTION_NAMES
 from brain.world_model import TransitionOutcomeModel
 
-COGNITIVE_FEATURE_SCHEMA_VERSION = 1
+COGNITIVE_FEATURE_SCHEMA_VERSION = 2
 
-# The policy's stable action order is retained, while this feature tail excludes
-# direct combat actions. It describes non-combat action outcomes only.
-COGNITIVE_ACTION_NAMES = tuple(
-    name for name in ACTION_NAMES if name != "attack_entity"
-)
+# Use the complete action vocabulary, including attack_entity. Combat outcomes
+# are part of survival experience and must not be hidden from a future policy.
+COGNITIVE_ACTION_NAMES = ACTION_NAMES
 
 MOTIVATION_FEATURE_NAMES = (
     "health_need",
@@ -80,6 +78,48 @@ def _signed(value: Any, scale: float) -> tuple[float, float]:
     if number is None:
         return 0.5, 0.0
     return (math.tanh(number / scale) + 1.0) * 0.5, 1.0
+
+
+def append_cognitive_features(
+    base_features: list[float] | tuple[float, ...],
+    cognitive_features: list[float] | tuple[float, ...],
+    *,
+    expected_base_size: int,
+    schema_version: int = COGNITIVE_FEATURE_SCHEMA_VERSION,
+    schema_sha256: str = COGNITIVE_FEATURE_SCHEMA_SHA256,
+) -> tuple[float, ...]:
+    """Append the cognitive tail only when both widths and schema identity match.
+
+    This helper deliberately requires the caller to state the expected base
+    width and the schema identity it was built against. It prevents an old or
+    differently ordered feature vector from being silently fed to a checkpoint.
+    """
+    if isinstance(expected_base_size, bool) or not isinstance(expected_base_size, int) or expected_base_size < 1:
+        raise ValueError("expected_base_size must be a positive integer.")
+    if schema_version != COGNITIVE_FEATURE_SCHEMA_VERSION:
+        raise ValueError("cognitive feature schema version mismatch.")
+    if schema_sha256 != COGNITIVE_FEATURE_SCHEMA_SHA256:
+        raise ValueError("cognitive feature schema fingerprint mismatch.")
+    if not isinstance(base_features, (list, tuple)) or len(base_features) != expected_base_size:
+        raise ValueError("base feature width does not match expected_base_size.")
+    if not isinstance(cognitive_features, (list, tuple)) or len(cognitive_features) != COGNITIVE_FEATURE_COUNT:
+        raise ValueError("cognitive feature width does not match the current schema.")
+
+    base_values: list[float] = []
+    for value in base_features:
+        number = _finite(value)
+        if number is None:
+            raise ValueError("base features must contain only finite numeric values.")
+        base_values.append(number)
+
+    cognitive_values: list[float] = []
+    for value in cognitive_features:
+        number = _finite(value)
+        if number is None or not 0.0 <= number <= 1.0:
+            raise ValueError("cognitive features must be finite normalized values.")
+        cognitive_values.append(number)
+
+    return tuple(base_values + cognitive_values)
 
 
 def encode_cognitive_features(

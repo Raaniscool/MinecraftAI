@@ -1,4 +1,4 @@
-# Cognitive Feature Schema v1
+# Cognitive Feature Schema v2
 
 This document describes the fixed-width adapter in `brain/cognitive_features.py`.
 It is a port-ready representation of motivation and empirical outcome
@@ -6,8 +6,8 @@ information. It is not currently appended to the PPO observation encoder.
 
 ## Schema
 
-- Schema version: 1
-- Feature count: 250
+- Schema version: 2
+- Feature count: 261
 - Values: finite floats normalized to [0, 1]
 - Fingerprint: `COGNITIVE_FEATURE_SCHEMA_SHA256`
 - The schema is a fixed order and must not be inferred from dictionary iteration.
@@ -22,8 +22,8 @@ The first 8 values encode:
 7. scaled prediction error
 8. prediction-error-known mask
 
-The remaining 242 values contain 11 features for each of 22 stable non-combat
-policy actions, in their shared action-vocabulary order:
+The remaining 253 values contain 11 features for each of the 23 policy actions,
+including `attack_entity`, in their shared action-vocabulary order:
 - prediction evidence mask
 - support confidence
 - expected reward
@@ -54,11 +54,11 @@ Do not simply append these values to the research branch's older encoder.
 
 When porting to the newer local v11 checkout:
 1. Verify the current observation schema and checkpoint dimensions.
-2. Append exactly 250 values in the order returned by
-   `encode_cognitive_features`.
+2. Append exactly 261 values using `append_cognitive_features` and the matching
+   schema version/fingerprint returned by this module.
 3. Bump the observation schema and checkpoint/model version.
 4. Migrate existing first-layer weights by preserving every existing column and
-   zero-initializing the new 250-column tail.
+   zero-initializing the new 261-column tail.
 5. Test migration using disposable checkpoint copies.
 6. Run the complete Python and Node suites.
 7. Use ablation runs to check whether the policy actually uses the features.

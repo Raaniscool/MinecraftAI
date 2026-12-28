@@ -12,6 +12,7 @@ from brain.cognitive_features import (
     COGNITIVE_FEATURE_SCHEMA_VERSION,
     COGNITIVE_FEATURE_SCHEMA_SHA256,
     MOTIVATION_FEATURE_NAMES,
+    append_cognitive_features,
     encode_cognitive_features,
 )
 
@@ -27,7 +28,7 @@ class FakeWorldModel:
 
 
 class CognitiveFeatureTests(unittest.TestCase):
-    def test_schema_is_fixed_and_excludes_direct_combat_actions(self):
+    def test_schema_is_fixed_and_includes_the_complete_action_vocabulary(self):
         self.assertEqual(COGNITIVE_FEATURE_SCHEMA_VERSION, 1)
         self.assertEqual(len(MOTIVATION_FEATURE_NAMES), 8)
         self.assertEqual(len(ACTION_OUTCOME_FEATURE_NAMES), 11)
@@ -35,7 +36,7 @@ class CognitiveFeatureTests(unittest.TestCase):
         self.assertEqual(COGNITIVE_FEATURE_COUNT, len(COGNITIVE_FEATURE_NAMES))
         self.assertEqual(len(COGNITIVE_FEATURE_SCHEMA_SHA256), 64)
         self.assertEqual(len(set(COGNITIVE_FEATURE_NAMES)), COGNITIVE_FEATURE_COUNT)
-        self.assertNotIn("attack_entity", COGNITIVE_ACTION_NAMES)
+        self.assertIn("attack_entity", COGNITIVE_ACTION_NAMES)
 
     def test_all_features_are_finite_and_normalized(self):
         model = FakeWorldModel({
@@ -112,6 +113,39 @@ class CognitiveFeatureTests(unittest.TestCase):
         encode_cognitive_features({}, signals, model)
         self.assertEqual(signals, before)
         self.assertEqual(model.calls, list(COGNITIVE_ACTION_NAMES))
+
+    def test_append_helper_preserves_base_prefix_and_checks_schema_identity(self):
+        base = [float(index) for index in range(16)]
+        cognitive = [0.25] * COGNITIVE_FEATURE_COUNT
+        combined = append_cognitive_features(
+            base,
+            cognitive,
+            expected_base_size=16,
+        )
+        self.assertEqual(combined[:16], tuple(base))
+        self.assertEqual(combined[16:], tuple(cognitive))
+        self.assertEqual(len(combined), 16 + COGNITIVE_FEATURE_COUNT)
+
+    def test_append_helper_rejects_width_version_fingerprint_and_invalid_values(self):
+        features = [0.25] * COGNITIVE_FEATURE_COUNT
+        with self.assertRaises(ValueError):
+            append_cognitive_features([0.0], features, expected_base_size=2)
+        with self.assertRaises(ValueError):
+            append_cognitive_features([0.0], features[:-1], expected_base_size=1)
+        with self.assertRaises(ValueError):
+            append_cognitive_features(
+                [0.0], features, expected_base_size=1, schema_version=1
+            )
+        with self.assertRaises(ValueError):
+            append_cognitive_features(
+                [0.0], features, expected_base_size=1, schema_sha256="0" * 64
+            )
+        bad = list(features)
+        bad[-1] = float("nan")
+        with self.assertRaises(ValueError):
+            append_cognitive_features([0.0], bad, expected_base_size=1)
+        with self.assertRaises(ValueError):
+            append_cognitive_features([float("inf")], features, expected_base_size=1)
 
     def test_invalid_arguments_and_nonfinite_signals_are_handled(self):
         with self.assertRaises(ValueError):
