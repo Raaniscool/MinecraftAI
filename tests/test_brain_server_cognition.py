@@ -1,0 +1,79 @@
+"""Tests for policy-action execution evidence consumed by cognitive learning."""
+from __future__ import annotations
+
+import unittest
+
+from brain.server import _record_policy_execution_evidence
+
+
+def pending() -> dict:
+    return {
+        "observation_sequence": 12,
+        "action_name": "move_forward",
+        "policy_action_executed": False,
+    }
+
+
+class PolicyExecutionEvidenceTests(unittest.TestCase):
+    def test_neural_outcome_requires_matching_sequence_action_and_source(self):
+        item = pending()
+        accepted = _record_policy_execution_evidence(
+            item, "neural_action_outcome", {
+                "source": "neural_policy", "success": True,
+                "action_name": "move_forward", "observation_sequence": 12,
+            },
+        )
+        self.assertTrue(accepted)
+        self.assertTrue(item["policy_action_executed"])
+
+    def test_failed_neural_outcome_is_recorded_as_not_executed(self):
+        item = pending()
+        accepted = _record_policy_execution_evidence(
+            item, "neural_action_outcome", {
+                "source": "neural_policy", "success": False,
+                "action_name": "move_forward", "observation_sequence": 12,
+            },
+        )
+        self.assertTrue(accepted)
+        self.assertFalse(item["policy_action_executed"])
+
+    def test_mismatched_or_untrusted_outcomes_are_ignored(self):
+        cases = [
+            {"source": "neural_policy", "success": True, "action_name": "move_forward", "observation_sequence": 11},
+            {"source": "manual", "success": True, "action_name": "move_forward", "observation_sequence": 12},
+            {"source": "neural_policy", "success": True, "action_name": "attack_entity", "observation_sequence": 12},
+            {"source": "neural_policy", "success": 1, "action_name": "move_forward", "observation_sequence": 12},
+            {"source": "neural_policy", "success": True, "action_name": "move_forward", "observation_sequence": True},
+        ]
+        for payload in cases:
+            item = pending()
+            self.assertFalse(
+                _record_policy_execution_evidence(item, "neural_action_outcome", payload)
+            )
+            self.assertFalse(item["policy_action_executed"])
+
+    def test_direct_action_applied_event_requires_policy_identity_and_no_override(self):
+        item = pending()
+        payload = {
+            "action_name": "move_forward",
+            "policy_action_name": "move_forward",
+            "safety_overridden": False,
+            "observation_sequence": 12,
+        }
+        self.assertTrue(_record_policy_execution_evidence(item, "action_applied", payload))
+        self.assertTrue(item["policy_action_executed"])
+
+    def test_direct_action_with_override_is_not_accepted(self):
+        item = pending()
+        payload = {
+            "action_name": "move_forward",
+            "policy_action_name": "move_forward",
+            "safety_overridden": True,
+            "observation_sequence": 12,
+        }
+        self.assertFalse(_record_policy_execution_evidence(item, "action_applied", payload))
+        self.assertFalse(item["policy_action_executed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

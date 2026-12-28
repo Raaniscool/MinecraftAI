@@ -30,6 +30,42 @@ DEFAULT_PORT = 8765
 MAX_LINE_BYTES = 1_048_576
 
 
+def _record_policy_execution_evidence(
+    pending: dict[str, Any] | None,
+    event_name: str,
+    payload: dict[str, Any],
+) -> bool:
+    """Record explicit body evidence for the currently pending policy action."""
+    if not isinstance(pending, dict) or not isinstance(payload, dict):
+        return False
+    sequence = payload.get("observation_sequence")
+    if (
+        isinstance(sequence, bool)
+        or not isinstance(sequence, int)
+        or sequence != pending.get("observation_sequence")
+        or payload.get("action_name") != pending.get("action_name")
+    ):
+        return False
+
+    if event_name == "neural_action_outcome":
+        if payload.get("source") != "neural_policy" or not isinstance(payload.get("success"), bool):
+            return False
+        pending["policy_action_executed"] = payload["success"]
+        return True
+
+    if event_name == "action_applied":
+        if isinstance(payload.get("success"), bool):
+            pending["policy_action_executed"] = payload["success"]
+            return True
+        if (
+            payload.get("policy_action_name") == pending.get("action_name")
+            and payload.get("safety_overridden") is False
+        ):
+            pending["policy_action_executed"] = True
+            return True
+    return False
+
+
 class BrainRequestHandler(socketserver.StreamRequestHandler):
     server: "BrainServer"
 
@@ -258,31 +294,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     ),
                 )
 
-            # Execution telemetry is separate from reward. Only accept evidence
-            # matching the pending policy action and its originating observation.
-            event_sequence = payload.get("observation_sequence")
-            event_action = payload.get("action_name")
-            event_matches_pending = (
-                pending is not None
-                and isinstance(event_sequence, int)
-                and not isinstance(event_sequence, bool)
-                and event_sequence == pending.get("observation_sequence")
-                and event_action == pending.get("action_name")
-            )
-            if event_matches_pending and event_name == "neural_action_outcome":
-                if (
-                    payload.get("source") == "neural_policy"
-                    and isinstance(payload.get("success"), bool)
-                ):
-                    pending["policy_action_executed"] = payload["success"]
-            elif event_matches_pending and event_name == "action_applied":
-                if isinstance(payload.get("success"), bool):
-                    pending["policy_action_executed"] = payload["success"]
-                elif (
-                    payload.get("policy_action_name") == pending.get("action_name")
-                    and payload.get("safety_overridden") is False
-                ):
-                    pending["policy_action_executed"] = True
+            # Execution telemetry is separate from reward. Only matching body
+            # evidence may mark a policy action as executed.
+            _record_policy_execution_evidence(pending, event_name, payload)
 
             non_executed_action_events = {
                 "safety_override",
