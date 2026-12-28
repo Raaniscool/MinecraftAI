@@ -352,6 +352,104 @@ class WorldModelEvaluationTests(unittest.TestCase):
         decoded = _decode_record(None, "zlib-json-v1", compressed)
         self.assertEqual(decoded, payload)
 
+    def test_evaluator_loads_compressed_only_observation_rows(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.executescript("""
+                CREATE TABLE records (
+                    record_id INTEGER PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    message_type TEXT NOT NULL,
+                    payload_json TEXT,
+                    payload_zlib BLOB,
+                    payload_codec TEXT
+                );
+                CREATE TABLE transitions (
+                    transition_id INTEGER PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    observation_sequence INTEGER NOT NULL,
+                    next_observation_sequence INTEGER,
+                    action_name TEXT NOT NULL,
+                    reward REAL NOT NULL,
+                    reward_components_json TEXT NOT NULL,
+                    done INTEGER NOT NULL
+                );
+            """)
+            before = {
+                "health": 20.0, "hunger": 18.0,
+                "dimension": "overworld", "biome": "plains",
+                "nearby_entities": [],
+                "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+            }
+            after = {
+                **before,
+                "health": 19.0,
+                "hunger": 17.0,
+                "position": {"x": 1.0, "y": 64.0, "z": 0.0},
+            }
+            for record_id, sequence, payload in (
+                (1, 1, before),
+                (2, 2, after),
+            ):
+                connection.execute(
+                    """
+                    INSERT INTO records(
+                        record_id, agent_id, run_id, sequence, message_type,
+                        payload_json, payload_zlib, payload_codec
+                    ) VALUES (?, ?, ?, ?, 'observation', NULL, ?, 'zlib-json-v1')
+                    """,
+                    (
+                        record_id, "compressed-only-agent", "compressed-only-run",
+                        sequence,
+                        zlib.compress(
+                            json.dumps(payload, separators=(",", ":")).encode("utf-8")
+                        ),
+                    ),
+                )
+            attempt_event = {
+                "event_type": "neural_action_attempted",
+                "source": "neural_policy",
+                "action_name": "move_forward",
+                "attempted": True,
+                "observation_sequence": 1,
+            }
+            connection.execute(
+                """
+                INSERT INTO records(
+                    record_id, agent_id, run_id, sequence, message_type,
+                    payload_json, payload_zlib, payload_codec
+                ) VALUES (3, 'compressed-only-agent', 'compressed-only-run',
+                          3, 'event', ?, NULL, NULL)
+                """,
+                (json.dumps(attempt_event),),
+            )
+            connection.execute(
+                """
+                INSERT INTO transitions(
+                    transition_id, agent_id, run_id, observation_sequence,
+                    next_observation_sequence, action_name, reward,
+                    reward_components_json, done
+                ) VALUES (1, 'compressed-only-agent', 'compressed-only-run',
+                          1, 2, 'move_forward', 0.75, '{}', 0)
+                """
+            )
+            connection.commit()
+
+            samples, excluded, invalid = _load_transition_samples(
+                connection, "compressed-only-agent"
+            )
+            self.assertEqual(len(samples), 1)
+            self.assertEqual(samples[0]["previous"], before)
+            self.assertEqual(samples[0]["current"], after)
+            self.assertEqual(excluded, 0)
+            self.assertEqual(invalid, 0)
+        finally:
+            connection.close()
+
     def test_evaluator_reads_compressed_record_payloads(self):
         for index in range(14):
             self.add_transition(index)
