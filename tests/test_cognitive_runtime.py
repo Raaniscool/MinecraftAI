@@ -11,9 +11,12 @@ from memory.cognitive_state import load_intrinsic_motivation_state, load_world_m
 from memory.store import open_database, record_message
 
 
-def observation(*, health: float = 20.0, hunger: float = 20.0, x: float = 0.0) -> dict:
+def observation(
+    *, health: float = 20.0, hunger: float = 20.0,
+    x: float = 0.0, biome: str = "plains",
+) -> dict:
     return {
-        "dimension": "overworld", "biome": "plains", "health": health,
+        "dimension": "overworld", "biome": biome, "health": health,
         "hunger": hunger, "position": {"x": x, "y": 64.0, "z": 0.0},
         "nearby_entities": [{"entity_type_id": 731}],
     }

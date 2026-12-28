@@ -488,6 +488,23 @@ class BrainServer(socketserver.ThreadingTCPServer):
         self.cognitive_runtimes_lock = threading.Lock()
         super().__init__((HOST, port), BrainRequestHandler)
 
+    def server_close(self) -> None:
+        # ThreadingMixIn.server_close waits for non-daemon request handlers;
+        # then buffered per-agent motivation snapshots can be flushed safely.
+        super().server_close()
+        if not self.cognitive_runtimes:
+            return
+        connection = open_database(self.database_path)
+        try:
+            with self.cognitive_runtimes_lock:
+                runtimes = tuple(self.cognitive_runtimes.values())
+            for runtime in runtimes:
+                runtime.flush(connection)
+        except Exception:
+            logging.exception("Failed to flush cognitive snapshots during shutdown")
+        finally:
+            connection.close()
+
     def get_cognitive_runtime(
         self, connection: sqlite3.Connection, agent_id: str
     ) -> CognitiveRuntime:

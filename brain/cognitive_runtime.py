@@ -50,6 +50,9 @@ def _synchronized(method):
     return wrapped
 
 
+MOTIVATION_PERSIST_EVERY_OBSERVATIONS = 16
+
+
 class CognitiveRuntime:
     """Load, update, and persist an agent's bounded cognitive side-channel state."""
 
@@ -73,16 +76,40 @@ class CognitiveRuntime:
             self.motivation_revision: int | None = None
         else:
             self.motivation, self.motivation_revision = loaded_motivation
+        self._motivation_dirty = False
+        self._motivation_observations_since_save = 0
+
+    def _save_motivation_if_dirty(self, connection: Any) -> dict[str, Any] | None:
+        if not self._motivation_dirty:
+            return None
+        saved = save_intrinsic_motivation_state(
+            connection,
+            self.agent_id,
+            self.motivation,
+            expected_revision=self.motivation_revision,
+        )
+        self.motivation_revision = int(saved["revision"])
+        self._motivation_dirty = False
+        self._motivation_observations_since_save = 0
+        return saved
 
     @_synchronized
     def observe(self, connection: Any, observation: dict[str, Any]) -> dict[str, Any]:
         signals = self.motivation.observe(observation)
-        saved = save_intrinsic_motivation_state(
-            connection, self.agent_id, self.motivation,
-            expected_revision=self.motivation_revision,
-        )
-        self.motivation_revision = int(saved["revision"])
+        self._motivation_dirty = True
+        self._motivation_observations_since_save += 1
+        if (
+            self.motivation_revision is None
+            or self._motivation_observations_since_save
+            >= MOTIVATION_PERSIST_EVERY_OBSERVATIONS
+        ):
+            self._save_motivation_if_dirty(connection)
         return signals
+
+    @_synchronized
+    def flush(self, connection: Any) -> None:
+        """Persist buffered cognitive state before a clean server shutdown."""
+        self._save_motivation_if_dirty(connection)
 
     @_synchronized
     def predict(self, observation: dict[str, Any], action_name: str) -> dict[str, Any] | None:
@@ -98,6 +125,7 @@ class CognitiveRuntime:
         if not isinstance(policy_action_executed, bool) or not isinstance(death_observed, bool):
             raise ValueError("execution and death evidence must be booleans.")
         if not policy_action_executed:
+            self._save_motivation_if_dirty(connection)
             return {
                 "world_model_updated": False, "prediction_error": None,
                 "prediction_used": False,
@@ -136,11 +164,10 @@ class CognitiveRuntime:
             )
             self.world_model_revision = int(saved_world["revision"])
         if prediction_error is not None:
-            saved_motivation = save_intrinsic_motivation_state(
-                connection, self.agent_id, self.motivation,
-                expected_revision=self.motivation_revision,
-            )
-            self.motivation_revision = int(saved_motivation["revision"])
+            self._motivation_dirty = True
+        # A completed transition is a natural durability boundary. Observations
+        # between transitions are batched, but their latest state is flushed here.
+        self._save_motivation_if_dirty(connection)
         return {
             "world_model_updated": updated,
             "prediction_error": prediction_error,
