@@ -46,7 +46,8 @@ by it.
 - Uses action/context, action-wide, and global support with backoff.
 - Reports uncertainty and support.
 - Learns only from policy actions with matching attempt evidence; failed-but-attempted
-  actions remain useful outcomes, while never-issued or overridden actions are excluded.
+  actions remain useful outcomes. Pre-dispatch rejections are excluded, while
+  post-dispatch interruptions retain partial outcomes for the world model but not PPO.
 - Supports versioned JSON snapshots.
 - Context identity prefers stable entity names and falls back to legacy numeric
   registry identifiers, preserving recall from older snapshots.
@@ -114,8 +115,9 @@ state to the brain-server lifecycle through `brain.cognitive_runtime.CognitiveRu
   `neural_action_attempted` event matches the pending action and observation.
 - The attempt marker is emitted before asynchronous work completes, so death or
   disconnect during an action does not erase evidence that it was issued.
-- Never-issued, overridden, or mismatched actions are excluded; failed but
-  attempted actions remain in the predictor and prediction-progress estimate.
+- Never-issued, pre-dispatch rejected, or mismatched actions are excluded;
+  failed-but-attempted and post-dispatch interrupted actions remain in the predictor
+  and prediction-progress estimate, while PPO excludes overridden rollouts.
 - Death frequency is updated only when an explicit death event is observed.
 - The predictor and motivation state do not select actions, change reward, override
   the policy, or add PPO inputs. Existing checkpoint dimensions are unchanged.

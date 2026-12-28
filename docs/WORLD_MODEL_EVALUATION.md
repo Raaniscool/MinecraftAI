@@ -39,22 +39,26 @@ evaluation transition counts.
 
 ## Exclusion rules
 
-Transitions linked to logged safety overrides, control overrides, action
-rejections, or rejected movement actions are excluded. The evaluator otherwise
-requires a matching immediate `neural_action_attempted` event (or compatible
-legacy attempt evidence) for the same run, observation sequence, and action.
-A failed task outcome with a confirmed attempt is included as useful negative
-experience; actions never issued by the body are not.
+The evaluator requires matching attempt evidence for the same run, observation
+sequence, and action. An immediate `neural_action_attempted` event is the preferred
+evidence; compatible legacy positive attempt/outcome events are also accepted.
+
+An override or rejection that occurs before the attempt marker excludes the
+transition. If the attempt marker was already recorded, a later controller
+override only truncates or changes the action outcome: the partial observed result
+remains available to predictive learning, while that rollout transition is excluded
+from PPO training. Failed task outcomes with a confirmed attempt are also retained
+as useful negative experience; actions never issued by the body are not.
 
 A generic terminal flag is not treated as death. Death is recognized only when
 the recorded reward components explicitly identify a death penalty. A terminal
 death without a next observation can still contribute an explicit death target,
 but no health/hunger/movement deltas are invented.
 
-Only recorded override events can be excluded. If control was delegated or changed
-without a corresponding event record, the evaluator cannot know that from the
-stored data. The online predictor also rejects samples unless the caller confirms
-that the policy action was attempted.
+Only recorded override events can be interpreted. If control was delegated or
+changed without a corresponding event record, the evaluator cannot know that from
+the stored data. The online predictor uses the same distinction between a
+pre-dispatch rejection and a post-dispatch interruption.
 
 ## Run
 

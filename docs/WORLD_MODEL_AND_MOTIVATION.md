@@ -33,8 +33,10 @@ state to construct the context used for that same sample.
 The model rejects transitions unless the caller confirms that the policy action
 was attempted. The body emits an immediate `neural_action_attempted` event when
 dispatching a policy action; the later outcome event separately records task
-success or failure. Failed-but-attempted actions remain useful negative experience,
-while never-issued or overridden actions are excluded. A generic terminal flag is
+success or failure. Failed-but-attempted actions remain useful negative experience.
+Overrides before dispatch exclude a sample; an override after dispatch preserves
+the partial observed outcome for the world model, while PPO training excludes that
+interrupted rollout transition. A generic terminal flag is
 not interpreted as death; callers must explicitly identify an observed death.
 When a terminal death or run-end has no next observation, reward and explicit
 death evidence may still be learned, but health/hunger/movement deltas remain

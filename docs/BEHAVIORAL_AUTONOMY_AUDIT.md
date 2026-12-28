@@ -80,8 +80,9 @@ handwritten survival or resource strategy.
    at dispatch, then a separate outcome event, and the brain matches source,
    policy action, action name, and observation sequence.
 5. Separated `attempted` from task `success`: failed but dispatched actions remain
-   available as negative experience, while rejected/unattempted/overridden actions
-   are excluded.
+   available as negative experience. Rejections/overrides before dispatch are
+   excluded; post-dispatch interruptions retain partial outcomes for the empirical
+   predictor while the affected PPO rollout is excluded.
 6. Added an optional `--discovery-reward` parameter. Setting it to zero removes
    the hand-designed cell-discovery bonus while retaining observed health,
    hunger, and terminal-outcome feedback. The default remains unchanged so
