@@ -138,6 +138,14 @@ class CognitiveFeatureTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             append_cognitive_features(
+                [0.0], features, expected_base_size=1, schema_version=True
+            )
+        with self.assertRaises(ValueError):
+            append_cognitive_features(
+                [0.0], features, expected_base_size=1, schema_version=2.0
+            )
+        with self.assertRaises(ValueError):
+            append_cognitive_features(
                 [0.0], features, expected_base_size=1, schema_sha256="0" * 64
             )
         bad = list(features)

@@ -96,7 +96,11 @@ def append_cognitive_features(
     """
     if isinstance(expected_base_size, bool) or not isinstance(expected_base_size, int) or expected_base_size < 1:
         raise ValueError("expected_base_size must be a positive integer.")
-    if schema_version != COGNITIVE_FEATURE_SCHEMA_VERSION:
+    if (
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != COGNITIVE_FEATURE_SCHEMA_VERSION
+    ):
         raise ValueError("cognitive feature schema version mismatch.")
     if schema_sha256 != COGNITIVE_FEATURE_SCHEMA_SHA256:
         raise ValueError("cognitive feature schema fingerprint mismatch.")
