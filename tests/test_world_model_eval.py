@@ -249,7 +249,7 @@ class WorldModelEvaluationTests(unittest.TestCase):
         self.add_transition(1, action_success=None)
         record_message(self.connection, {
             "protocol_version": 1, "message_type": "event",
-            "agent_id": self.agent_id, "run_id": "run-1",
+            "agent_id": self.agent_id, "run_id": "run-001",
             "sequence": 3, "sent_at_ms": BASE_TIME + 3,
             "payload": {
                 "event_type": "neural_action_attempted",
