@@ -1049,11 +1049,6 @@ function applyAction(action, policy, observationSequence) {
     actionTimer = null;
   }, durationTicks * 50);
 
-  const policyValue =
-    policy && Number.isFinite(policy.value_estimate)
-      ? Number(policy.value_estimate.toFixed(4))
-      : null;
-
   recordEvent("policy_action", {
     action_name: executedActionName,
     duration_ticks: durationTicks,
@@ -1743,8 +1738,6 @@ function startBody() {
   });
 
   bot.once("spawn", () => {
-    recordEvent("spawned");
-
     if (!blockInteraction) {
       blockInteraction = createBlockInteraction(bot, { recordEvent });
     }
