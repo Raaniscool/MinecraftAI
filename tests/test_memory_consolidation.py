@@ -288,6 +288,23 @@ class ConsolidationTests(unittest.TestCase):
         self.assertFalse(recalled[0]["causal_claim_allowed"])
         self.assertEqual(recalled[0]["episode_count"], 1)
 
+    def test_recall_candidate_scan_is_bounded_and_reports_cap(self):
+        self.add_episode(1, biome="plains", entity_type_id=731)
+        consolidate_episodes(
+            self.connection, self.agent_id, now_ms=BASE_TIME + 5000
+        )
+        recalled = retrieve_consolidated_memories(
+            self.connection,
+            self.agent_id,
+            {
+                "environment": {"dimension": "overworld", "biome": "plains"},
+                "nearby_entities": [{"entity_type_id": 731}],
+            },
+            candidate_limit=1,
+        )
+        self.assertEqual(len(recalled), 1)
+        self.assertTrue(recalled[0]["candidate_scan_capped"])
+
     def test_recall_ignores_unrelated_context(self):
         self.add_episode(1, biome="plains", entity_type_id=731)
         consolidate_episodes(

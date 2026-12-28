@@ -165,6 +165,21 @@ class AgentTransferTests(unittest.TestCase):
         self.assertEqual(results[0]["memory_origin"], "transferred_observational_summary")
         self.assertFalse(results[0]["causal_claim_allowed"])
 
+    def test_transferred_recall_candidate_scan_is_bounded_and_reports_cap(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        import_memory_bundle(self.connection, "agent-target", bundle)
+        results = retrieve_transferred_memories(
+            self.connection,
+            "agent-target",
+            {
+                "environment": {"dimension": "overworld", "biome": "plains"},
+                "nearby_entities": [{"entity_type_id": 731}],
+            },
+            candidate_limit=1,
+        )
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["candidate_scan_capped"])
+
     def test_transferred_semantic_retrieval_keeps_source_provenance(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
         import_memory_bundle(self.connection, "agent-target", bundle)

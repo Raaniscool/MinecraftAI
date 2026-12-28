@@ -19,6 +19,7 @@ TRANSFER_FORMAT_VERSION = 1
 MAX_CLUSTERS_PER_BUNDLE = 256
 MAX_SEMANTIC_ASSOCIATIONS_PER_BUNDLE = 512
 MAX_BUNDLE_BYTES = 1024 * 1024
+MAX_TRANSFER_RECALL_CANDIDATES = 2048
 
 
 def _canonical(value: Any) -> str:
@@ -563,11 +564,18 @@ def retrieve_transferred_memories(
     observation: dict[str, Any],
     *,
     limit: int = 8,
+    candidate_limit: int = MAX_TRANSFER_RECALL_CANDIDATES,
 ) -> list[dict[str, Any]]:
-    """Retrieve shared clusters by context while retaining source-agent identity."""
+    """Retrieve shared clusters with a bounded scan and source provenance."""
     target_agent_id = _nonempty(target_agent_id, "target_agent_id")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 64:
         raise ValueError("limit must be an integer from 1 to 64.")
+    if (
+        isinstance(candidate_limit, bool)
+        or not isinstance(candidate_limit, int)
+        or not 1 <= candidate_limit <= 10000
+    ):
+        raise ValueError("candidate_limit must be an integer from 1 to 10000.")
     tables = {
         row["name"] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -590,8 +598,10 @@ def retrieve_transferred_memories(
                context_json, entity_support_json, evidence_basis
         FROM transferred_memory_clusters
         WHERE target_agent_id = ?
+        ORDER BY episode_count DESC, imported_at DESC
+        LIMIT ?
         """,
-        (target_agent_id,),
+        (target_agent_id, candidate_limit),
     ).fetchall()
     ranked: list[tuple[float, dict[str, Any]]] = []
     for row in rows:
@@ -614,6 +624,7 @@ def retrieve_transferred_memories(
         ranked.append((similarity, {
             "source_agent_id": row["source_agent_id"],
             "source_cluster_key": row["source_cluster_key"],
+            "candidate_scan_capped": len(rows) == candidate_limit,
             "similarity": round(similarity, 5),
             "episode_count": int(row["episode_count"]),
             "mean_score": float(row["mean_score"]),

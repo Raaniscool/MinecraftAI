@@ -32,6 +32,9 @@ WEIGHTS = {
 }
 
 
+MAX_RECALL_CANDIDATES = 2048
+
+
 @dataclass(frozen=True, slots=True)
 class EpisodeCandidate:
     memory_id: int
@@ -540,10 +543,17 @@ def retrieve_consolidated_memories(
     observation: dict[str, Any],
     *,
     limit: int = 8,
+    candidate_limit: int = MAX_RECALL_CANDIDATES,
 ) -> list[dict[str, Any]]:
-    """Recall similar context clusters. This function never selects an action."""
+    """Recall similar context clusters using a bounded candidate scan."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 64:
         raise ValueError("limit must be an integer from 1 to 64.")
+    if (
+        isinstance(candidate_limit, bool)
+        or not isinstance(candidate_limit, int)
+        or not 1 <= candidate_limit <= 10000
+    ):
+        raise ValueError("candidate_limit must be an integer from 1 to 10000.")
     tables = {
         row["name"] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
@@ -568,8 +578,9 @@ def retrieve_consolidated_memories(
         FROM consolidated_memory_clusters
         WHERE agent_id = ?
         ORDER BY episode_count DESC, score_sum DESC, last_seen_ms DESC
+        LIMIT ?
         """,
-        (agent_id,),
+        (agent_id, candidate_limit),
     ).fetchall()
     ranked: list[tuple[float, dict[str, Any]]] = []
     for row in rows:
@@ -595,6 +606,7 @@ def retrieve_consolidated_memories(
         count = int(row["episode_count"])
         item = {
             "cluster_key": row["cluster_key"],
+            "candidate_scan_capped": len(rows) == candidate_limit,
             "similarity": round(similarity, 5),
             "episode_count": count,
             "mean_score": round(float(row["score_sum"]) / count, 5),
