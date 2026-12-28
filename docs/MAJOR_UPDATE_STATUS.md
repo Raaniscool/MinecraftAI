@@ -180,3 +180,7 @@ as requiring a real test run before merging or live integration.
 - No raw experience is deleted during early consolidation work.
 - No training against the only copy of a database or checkpoint.
 - No claim of improved survival or intelligence without a controlled evaluation.
+
+
+Live memory retrieval now caps consolidated and transferred cluster candidate scans
+at 2,048 by default and reports when that candidate cap is reached.
