@@ -72,6 +72,21 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(reply["ok"])
                         self.assertIn(reply["action"]["name"], ACTION_NAMES)
 
+                        reply = send_message({
+                            **base,
+                            "message_type": "event",
+                            "sequence": 3,
+                            "sent_at_ms": 1_798_000_000_100,
+                            "payload": {
+                                "event_type": "neural_action_attempted",
+                                "source": "neural_policy",
+                                "action_name": reply["action"]["name"],
+                                "attempted": True,
+                                "observation_sequence": 2,
+                            },
+                        })
+                        self.assertTrue(reply["ok"])
+
                         second_observation = {
                             **first_observation,
                             "position": {"x": 4.5, "y": 64.0, "z": 0.0},
@@ -79,7 +94,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         reply = send_message({
                             **base,
                             "message_type": "observation",
-                            "sequence": 3,
+                            "sequence": 4,
                             "sent_at_ms": 1_798_000_001_050,
                             "payload": second_observation,
                         })
@@ -89,9 +104,24 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         reply = send_message({
                             **base,
                             "message_type": "event",
-                            "sequence": 4,
+                            "sequence": 5,
+                            "sent_at_ms": 1_798_000_001_100,
+                            "payload": {
+                                "event_type": "neural_action_attempted",
+                                "source": "neural_policy",
+                                "action_name": reply["action"]["name"],
+                                "attempted": True,
+                                "observation_sequence": 4,
+                            },
+                        })
+                        self.assertTrue(reply["ok"])
+
+                        reply = send_message({
+                            **base,
+                            "message_type": "event",
+                            "sequence": 6,
                             "sent_at_ms": 1_798_000_002_000,
-                            "payload": {"event_type": "run_ended"},
+                            "payload": {"event_type": "death"},
                         })
                         self.assertTrue(reply["ok"])
             finally:
@@ -178,35 +208,64 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(
                             send_message(2, "observation", observation_a)["ok"]
                         )
+                        action_a = agent.last_decision if hasattr(agent, "last_decision") else None
                         self.assertTrue(
-                            send_message(3, "observation", observation_b)["ok"]
+                            send_message(3, "event", {
+                                "event_type": "neural_action_attempted",
+                                "source": "neural_policy",
+                                "action_name": action_a["action_name"] if action_a else ACTION_NAMES[0],
+                                "attempted": True,
+                                "observation_sequence": 2,
+                            })["ok"]
+                        )
+                        self.assertTrue(
+                            send_message(4, "observation", observation_b)["ok"]
                         )
                         self.assertEqual(len(agent.trainer.rollout), 1)
 
+                        action_b = agent.last_decision if hasattr(agent, "last_decision") else None
+                        self.assertTrue(
+                            send_message(5, "event", {
+                                "event_type": "neural_action_attempted",
+                                "source": "neural_policy",
+                                "action_name": action_b["action_name"] if action_b else ACTION_NAMES[0],
+                                "attempted": True,
+                                "observation_sequence": 4,
+                            })["ok"]
+                        )
+                        self.assertTrue(
+                            send_message(6, "observation", observation_c)["ok"]
+                        )
+                        self.assertEqual(len(agent.trainer.rollout), 2)
+
                         override = send_message(
-                            4,
+                            7,
                             "event",
                             {
                                 "event_type": "safety_override",
                                 "policy_action": "forward",
                                 "executed_action": "strafe_left",
                                 "reason": "unsafe_path_forward",
-                                "observation_sequence": 3,
+                                "observation_sequence": 6,
                             },
                         )
                         self.assertTrue(override["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 1)
-                        self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
+                        self.assertEqual(len(agent.trainer.rollout), 2)
+                        self.assertTrue(agent.trainer.rollout[1]["trajectory_end"])
 
+                        observation_d = {
+                            **observation_a,
+                            "position": {"x": 13.5, "y": 64.0, "z": 0.0},
+                        }
                         self.assertTrue(
-                            send_message(5, "observation", observation_c)["ok"]
+                            send_message(8, "observation", observation_d)["ok"]
                         )
                         # The overridden action is persisted to SQLite but is not
-                        # appended to PPO. The earlier valid sample remains.
-                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        # appended to PPO. The earlier two valid samples remain.
+                        self.assertEqual(len(agent.trainer.rollout), 2)
 
                         self.assertTrue(
-                            send_message(6, "event", {"event_type": "run_ended"})["ok"]
+                            send_message(9, "event", {"event_type": "run_ended"})["ok"]
                         )
             finally:
                 server.shutdown()
@@ -274,7 +333,8 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(
                             send_message(1, "event", {"event_type": "run_started"})["ok"]
                         )
-                        self.assertTrue(send_message(2, "observation", observation)["ok"])
+                        first_reply = send_message(2, "observation", observation)
+                        self.assertTrue(first_reply["ok"])
 
                         # A stale rejection must not invalidate the current decision.
                         stale_rejection = send_message(
@@ -288,47 +348,54 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             },
                         )
                         self.assertTrue(stale_rejection["ok"])
-                        self.assertTrue(send_message(4, "observation", observation)["ok"])
+                        self.assertTrue(send_message(4, "event", {
+                            "event_type": "neural_action_attempted",
+                            "source": "neural_policy",
+                            "action_name": first_reply["action"]["name"],
+                            "attempted": True,
+                            "observation_sequence": 2,
+                        })["ok"])
+                        self.assertTrue(send_message(5, "observation", observation)["ok"])
                         self.assertEqual(len(agent.trainer.rollout), 1)
                         self.assertFalse(agent.trainer.rollout[0]["trajectory_end"])
 
                         control_override = send_message(
-                            5,
+                            6,
                             "event",
                             {
                                 "event_type": "control_override",
                                 "controller": "goal_pathfinder",
                                 "policy_action": "forward",
-                                "observation_sequence": 4,
+                                "observation_sequence": 5,
                                 "reason": "goal_navigation",
                             },
                         )
                         self.assertTrue(control_override["ok"])
-                        self.assertTrue(send_message(6, "observation", observation)["ok"])
+                        self.assertTrue(send_message(7, "observation", observation)["ok"])
                         self.assertEqual(len(agent.trainer.rollout), 1)
                         self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
 
                         action_rejection = send_message(
-                            7,
+                            8,
                             "event",
                             {
                                 "event_type": "action_rejected",
                                 "action_name": "eat_food",
-                                "observation_sequence": 6,
+                                "observation_sequence": 7,
                                 "reason": "world_action_busy",
                             },
                         )
                         self.assertTrue(action_rejection["ok"])
-                        self.assertTrue(send_message(8, "observation", observation)["ok"])
+                        self.assertTrue(send_message(9, "observation", observation)["ok"])
                         self.assertEqual(len(agent.trainer.rollout), 1)
 
                         movement_rejection = send_message(
-                            9,
+                            10,
                             "event",
                             {
                                 "event_type": "movement_action_rejected",
                                 "policy_action": "strafe_left",
-                                "observation_sequence": 8,
+                                "observation_sequence": 9,
                                 "reason": "movement_control_not_granted",
                             },
                         )
@@ -337,7 +404,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         # discards this undersized one-sample PPO batch by design.
                         self.assertEqual(len(agent.trainer.rollout), 1)
                         self.assertTrue(
-                            send_message(10, "event", {"event_type": "run_ended"})["ok"]
+                            send_message(11, "event", {"event_type": "run_ended"})["ok"]
                         )
                         self.assertEqual(len(agent.trainer.rollout), 0)
             finally:
