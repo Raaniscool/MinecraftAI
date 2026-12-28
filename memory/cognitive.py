@@ -112,6 +112,58 @@ def _risk_concepts(
     if hunger is not None and hunger <= 6.0:
         concepts.add("state:low_hunger")
 
+    inventory = observation.get("inventory")
+    if isinstance(inventory, dict):
+        slots = inventory.get("slots")
+        if isinstance(slots, list):
+            food_available = any(
+                isinstance(entry, dict)
+                and isinstance(entry.get("item"), dict)
+                and entry["item"].get("is_food") is True
+                and _finite_number(entry["item"].get("count")) not in (None, 0.0)
+                for entry in slots
+            )
+            concepts.add(
+                "inventory:food_available:true"
+                if food_available else "inventory:food_available:false"
+            )
+
+        equipment = inventory.get("equipment")
+        if isinstance(equipment, dict):
+            armor_slots = ("helmet", "chestplate", "leggings", "boots")
+            known_armor_slots = [slot for slot in armor_slots if slot in equipment]
+            if known_armor_slots:
+                armor_count = sum(
+                    1 for slot in known_armor_slots
+                    if isinstance(equipment.get(slot), dict)
+                )
+                concepts.add(
+                    f"equipment:armor_coverage:{armor_count}_of_{len(known_armor_slots)}"
+                )
+
+            for slot in (
+                "helmet", "chestplate", "leggings", "boots", "main_hand", "offhand"
+            ):
+                if slot not in equipment:
+                    continue
+                item = equipment.get(slot)
+                if not isinstance(item, dict):
+                    if slot in armor_slots:
+                        concepts.add(f"equipment:{slot}:empty")
+                    continue
+                item_name = _concept_token(item.get("name"))
+                if item_name is not None:
+                    concepts.add(f"equipment:{slot}:{item_name}")
+                max_durability = _finite_number(item.get("max_durability"))
+                durability_used = _finite_number(item.get("durability_used"))
+                if (
+                    max_durability is not None and max_durability > 0.0
+                    and durability_used is not None
+                ):
+                    wear_fraction = max(0.0, durability_used) / max_durability
+                    wear_band = "high" if wear_fraction >= 0.75 else "normal"
+                    concepts.add(f"equipment:{slot}:wear:{wear_band}")
+
     # Only add an individual mob cue when one distinct entity type is present.
     # With several types nearby, the transition cannot fairly identify which
     # one mattered; the episode still preserves the full co-occurring context.
