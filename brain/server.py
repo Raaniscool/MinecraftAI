@@ -295,6 +295,15 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     self._reply({"ok": False, "error": str(error)})
                     logging.warning("Rejected message from %s: %s", peer, error)
         finally:
+            if cognitive_holder[0] is not None:
+                try:
+                    self.server.flush_agent_cognitive_state(
+                        connection, cognitive_holder[0].agent_id
+                    )
+                except Exception:
+                    logging.exception(
+                        "Failed to flush cognitive snapshots after body disconnect"
+                    )
             connection.close()
             logging.info("Body disconnected from %s", peer)
 
@@ -541,6 +550,14 @@ class BrainServer(socketserver.ThreadingTCPServer):
             logging.exception("Failed to flush cognitive snapshots during shutdown")
         finally:
             connection.close()
+
+    def flush_agent_cognitive_state(
+        self, connection: sqlite3.Connection, agent_id: str
+    ) -> None:
+        """Flush one agent's buffered cognition at a body-connection boundary."""
+        with self.agent_lock:
+            runtime = self.get_cognitive_runtime(connection, agent_id)
+            runtime.flush(connection)
 
     def get_cognitive_runtime(
         self, connection: sqlite3.Connection, agent_id: str

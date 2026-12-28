@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 
 from brain.server import (
+    BrainServer,
     _build_cognition_payload,
     _record_policy_execution_evidence,
 )
@@ -18,6 +19,30 @@ def pending() -> dict:
 
 
 class PolicyExecutionEvidenceTests(unittest.TestCase):
+    def test_server_flushes_agent_runtime_under_request_lock_on_disconnect(self):
+        import threading
+
+        calls = []
+
+        class Runtime:
+            def flush(self, connection):
+                calls.append(("flush", connection))
+
+        class ServerStub:
+            agent_lock = threading.Lock()
+
+            def get_cognitive_runtime(self, connection, agent_id):
+                calls.append(("get", connection, agent_id))
+                return Runtime()
+
+        connection = object()
+        server = ServerStub()
+        BrainServer.flush_agent_cognitive_state(server, connection, "agent-7")
+        self.assertEqual(calls, [
+            ("get", connection, "agent-7"),
+            ("flush", connection),
+        ])
+
     def test_cognition_response_defaults_missing_memory_context_safely(self):
         payload = _build_cognition_payload(
             {"cognitive_signals": {"hunger_need": 0.5}},
