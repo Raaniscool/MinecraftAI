@@ -25,6 +25,16 @@ test("prints an important attack as one compact line", () => {
   assert.ok(line.length < 64);
 });
 
+test("summarizes explicit damage sources", () => {
+  const line = formatBodyLog("damage_taken", {
+    source_name: "zombie",
+    source_type: "mob",
+    source_type_id: 54
+  });
+  assert.match(line, /^\\[\\d{2}:\\d{2}:\\d{2}\\] BODY HIT BY zombie$/);
+  assert.ok(line.length < 56);
+});
+
 test("summarizes health, food, and status-effect changes", () => {
   assert.match(
     formatBodyLog("health_decreased", { previous: 20, current: 14 }),
