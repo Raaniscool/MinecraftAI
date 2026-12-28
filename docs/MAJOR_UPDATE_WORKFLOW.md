@@ -88,3 +88,25 @@ and transitions with missing or mismatched execution evidence are excluded.
 This prevents the predictor from learning outcomes for an action that the body
 never actually carried out. Older logs without these events are conservatively
 treated as unconfirmed and will not contribute to evaluation.
+
+
+## Exploration-reward ablation
+
+The default discovery bonus rewards entry into a previously unseen 4x4 horizontal
+cell. For a matched experiment that tests whether exploration is maintained without
+that hand-designed bonus, start the research-branch brain server with:
+
+```powershell
+python -m brain.server --discovery-reward 0
+```
+
+This disables only the fixed discovery bonus. Observed health/hunger changes and
+terminal outcomes continue to provide reward feedback. The default is unchanged;
+compare multiple matched seeds/worlds before changing the default or claiming that
+intrinsic motivation has replaced reward shaping.
+
+## Behavioral autonomy audit
+
+See [BEHAVIORAL_AUTONOMY_AUDIT.md](BEHAVIORAL_AUTONOMY_AUDIT.md) for the source-path
+review, changes to hard-coded capability filters, and the distinction between
+policy-selected goals, manual user commands, and low-level validity checks.
