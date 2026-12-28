@@ -65,6 +65,83 @@ def _entity_groups(observation: dict[str, Any]) -> dict[int, dict[str, float]]:
     return groups
 
 
+def _concept_token(value: Any) -> str | None:
+    """Normalize a sensed label into a bounded, stable concept token."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            return None
+        raw = str(int(value)) if float(value).is_integer() else str(value)
+    elif isinstance(value, str):
+        raw = value.strip().lower()
+    else:
+        return None
+    token = "".join(
+        char if char.isalnum() or char in "_-." else "_"
+        for char in raw
+    ).strip("_")
+    if not token or token in {"unknown", "none", "null"}:
+        return None
+    return token[:72]
+
+
+def _risk_concepts(observation: dict[str, Any]) -> list[str]:
+    """Return observed context cues; these are predictive associations, not causes."""
+    concepts: set[str] = set()
+    environment = observation.get("environment")
+    if not isinstance(environment, dict):
+        environment = {}
+
+    for field in ("block_below", "dimension", "biome", "weather"):
+        token = _concept_token(environment.get(field))
+        if token is not None:
+            concepts.add(f"environment:{field}:{token}")
+
+    if environment.get("is_day") is True:
+        concepts.add("environment:time_of_day:day")
+    elif environment.get("is_day") is False:
+        concepts.add("environment:time_of_day:night")
+
+    health = _finite_number(observation.get("health"))
+    hunger = _finite_number(observation.get("hunger"))
+    if health is not None and health <= 10.0:
+        concepts.add("state:low_health")
+    if hunger is not None and hunger <= 6.0:
+        concepts.add("state:low_hunger")
+
+    # Only add an individual mob cue when one distinct entity type is present.
+    # With several types nearby, the transition cannot fairly identify which
+    # one mattered; the episode still preserves the full co-occurring context.
+    groups = _entity_groups(observation)
+    if len(groups) == 1:
+        nearby = observation.get("nearby_entities")
+        if isinstance(nearby, list):
+            target_id = next(iter(groups))
+            names = [
+                _concept_token(entity.get("name"))
+                for entity in nearby
+                if isinstance(entity, dict)
+                and entity.get("entity_type_id") == target_id
+                and entity.get("type") != "player"
+                and not entity.get("username")
+            ]
+            name = next((item for item in names if item is not None), None)
+            concepts.add(
+                f"entity:{name}" if name is not None
+                else f"entity:registry_id:{target_id}"
+            )
+
+    return sorted(concepts)[:24]
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 class CognitiveMemory:
     """Bounded working set plus persistent semantic links and salient episode references."""
 
@@ -89,6 +166,33 @@ class CognitiveMemory:
         )
         self.recent_outcomes: deque[int] = deque(maxlen=RECENT_OUTCOME_CAPACITY)
         self.episode_limit = max(1, int(episode_limit))
+        # Additive NEL storage keeps existing databases and policy checkpoints
+        # readable. Evidence remains observational, never a hard-coded label.
+        with self.connection:
+            self.connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS nel_concept_associations (
+                    agent_id TEXT NOT NULL,
+                    concept_key TEXT NOT NULL CHECK(length(concept_key) <= 128),
+                    observations INTEGER NOT NULL DEFAULT 0 CHECK(observations >= 0),
+                    negative_count INTEGER NOT NULL DEFAULT 0
+                        CHECK(negative_count >= 0 AND negative_count <= observations),
+                    health_loss_total REAL NOT NULL DEFAULT 0.0
+                        CHECK(health_loss_total >= 0.0),
+                    death_count INTEGER NOT NULL DEFAULT 0
+                        CHECK(death_count >= 0 AND death_count <= negative_count),
+                    last_seen_ms INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(agent_id, concept_key),
+                    FOREIGN KEY(agent_id) REFERENCES agents(agent_id)
+                )
+                """
+            )
+            self.connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_nel_concepts_agent
+                ON nel_concept_associations(agent_id, observations DESC)
+                """
+            )
 
     def _association(self, entity_type_id: int) -> dict[str, float]:
         row = self.connection.execute(
@@ -109,6 +213,29 @@ class CognitiveMemory:
         return {
             "observations": float(row["observations"]),
             "harm_count": float(row["harm_count"]),
+            "health_loss_total": float(row["health_loss_total"]),
+            "death_count": float(row["death_count"]),
+        }
+
+    def _nel_association(self, concept_key: str) -> dict[str, float]:
+        row = self.connection.execute(
+            """
+            SELECT observations, negative_count, health_loss_total, death_count
+            FROM nel_concept_associations
+            WHERE agent_id = ? AND concept_key = ?
+            """,
+            (self.agent_id, concept_key),
+        ).fetchone()
+        if row is None:
+            return {
+                "observations": 0.0,
+                "negative_count": 0.0,
+                "health_loss_total": 0.0,
+                "death_count": 0.0,
+            }
+        return {
+            "observations": float(row["observations"]),
+            "negative_count": float(row["negative_count"]),
             "health_loss_total": float(row["health_loss_total"]),
             "death_count": float(row["death_count"]),
         }
@@ -202,6 +329,45 @@ class CognitiveMemory:
                 -item["salience"], item["distance"], item["entity_type_id"]
             )
         )
+        nel_candidates: list[dict[str, Any]] = []
+        for concept_key in _risk_concepts(observation):
+            stats = self._nel_association(concept_key)
+            support = int(stats["observations"])
+            if support <= 0:
+                continue
+            probability = (
+                stats["negative_count"] + PRIOR_ALPHA
+            ) / (
+                support + PRIOR_ALPHA + PRIOR_BETA
+            )
+            confidence = support / (support + CONFIDENCE_SCALE)
+            death_rate = stats["death_count"] / max(1.0, support)
+            damage_ratio = _unit(
+                stats["health_loss_total"] / max(20.0 * support, 1.0)
+            )
+            risk_signal = _unit(
+                (probability + 0.5 * death_rate) * confidence
+            )
+            nel_candidates.append({
+                "concept_key": concept_key,
+                "observations": support,
+                "negative_count": int(stats["negative_count"]),
+                "death_count": int(stats["death_count"]),
+                "negative_probability": round(_unit(probability), 5),
+                "death_rate": round(_unit(death_rate), 5),
+                "confidence": round(_unit(confidence), 5),
+                "risk_signal": round(risk_signal, 5),
+                "mean_health_loss": round(
+                    stats["health_loss_total"] / max(1.0, support), 4
+                ),
+                "evidence_basis": "observed_context_outcome_co_occurrence",
+                "causal_claim_allowed": False,
+            })
+        nel_candidates.sort(
+            key=lambda item: (
+                -item["risk_signal"], -item["observations"], item["concept_key"]
+            )
+        )
         recent_harm_rate = (
             sum(self.recent_outcomes) / len(self.recent_outcomes)
             if self.recent_outcomes else 0.0
@@ -214,13 +380,27 @@ class CognitiveMemory:
             ),
             default=0.0,
         )
+        combined_risks = risks + [
+            float(item["risk_signal"]) for item in nel_candidates
+        ]
+        combined_confidences = confidences + [
+            float(item["confidence"]) for item in nel_candidates
+        ]
+        combined_damage = damage_ratios + [
+            _unit(float(item["mean_health_loss"]) / 20.0)
+            for item in nel_candidates
+        ]
         features = [
-            max((item["salience"] for item in candidates), default=0.0),
-            max(risks, default=0.0),
-            sum(risks) / len(risks) if risks else 0.0,
-            max(confidences, default=0.0),
+            max(
+                [item["salience"] for item in candidates]
+                + [float(item["risk_signal"]) for item in nel_candidates],
+                default=0.0,
+            ),
+            max(combined_risks, default=0.0),
+            sum(combined_risks) / len(combined_risks) if combined_risks else 0.0,
+            max(combined_confidences, default=0.0),
             unknown_count / len(groups) if groups else 0.0,
-            sum(damage_ratios) / len(damage_ratios) if damage_ratios else 0.0,
+            sum(combined_damage) / len(combined_damage) if combined_damage else 0.0,
             _unit(recent_harm_rate),
             _unit(recurrence),
             max(episode_saliences, default=0.0),
@@ -297,6 +477,11 @@ class CognitiveMemory:
             "unknown_entity_types": unknown_count,
             "working_memory_size": len(self.working),
             "recent_harm_rate": round(_unit(recent_harm_rate), 5),
+            "negative_experience": {
+                "observed_concepts": nel_candidates[:8],
+                "evidence_basis": "observed_context_outcome_co_occurrence",
+                "causal_claim_allowed": False,
+            },
             "consolidated_memories": consolidated_memories,
             "semantic_associations": semantic_associations,
             "transferred_memories": transferred_memories,
@@ -327,14 +512,35 @@ class CognitiveMemory:
         reward_components: dict[str, float],
         done: bool,
         observation_sequence: int,
+        policy_action_attempted: bool = True,
     ) -> dict[str, Any]:
-        """Consolidate verified transition outcomes into compact associations."""
+        """Learn negative context associations only from dispatched policy outcomes."""
+        if not isinstance(policy_action_attempted, bool):
+            raise ValueError("policy_action_attempted must be a boolean.")
+        if not policy_action_attempted:
+            return {
+                "entity_types_updated": 0,
+                "context_concepts_updated": 0,
+                "harm_observed": False,
+                "death_observed": False,
+                "surprise": 0.0,
+                "novelty": 0.0,
+                "salience": 0.0,
+                "episode_stored": False,
+                "reason_code": "unattempted_or_censored_action",
+            }
+
         groups = _entity_groups(previous)
+        context_concepts = _risk_concepts(previous)
         old_health = _number(previous.get("health"), 0.0)
         new_health = _number(current.get("health"), old_health)
         health_loss = max(0.0, old_health - new_health)
         death = _number(reward_components.get("death"), 0.0) < -0.001
-        harmful = health_loss > 0.01 or death
+        low_state_penalty = (
+            _number(reward_components.get("low_health_state"), 0.0) < -0.001
+            or _number(reward_components.get("low_hunger_state"), 0.0) < -0.001
+        )
+        harmful = health_loss > 0.01 or death or low_state_penalty
         actual_harm = 1.0 if harmful else 0.0
 
         prior_predictions: list[float] = []
@@ -347,6 +553,15 @@ class CognitiveMemory:
                 (stats["harm_count"] + PRIOR_ALPHA)
                 / (stats["observations"] + PRIOR_ALPHA + PRIOR_BETA)
             )
+        for concept_key in context_concepts:
+            stats = self._nel_association(concept_key)
+            if stats["observations"] == 0:
+                prior_predictions.append(0.5)
+            else:
+                prior_predictions.append(
+                    (stats["negative_count"] + PRIOR_ALPHA)
+                    / (stats["observations"] + PRIOR_ALPHA + PRIOR_BETA)
+                )
 
         surprise = (
             sum(abs(actual_harm - prediction) for prediction in prior_predictions)
@@ -359,6 +574,7 @@ class CognitiveMemory:
             outcome_strength,
             0.80 * novelty,
             0.75 * surprise,
+            0.70 if health_loss > 0.01 else 0.0,
             0.95 if death else 0.0,
         )
         reason_code = (
@@ -386,7 +602,30 @@ class CognitiveMemory:
                         last_seen_ms = excluded.last_seen_ms
                     """,
                     (
-                        self.agent_id, entity_type_id, 1 if harmful else 0,
+                        self.agent_id, entity_type_id,
+                        1 if harmful and len(groups) == 1 else 0,
+                        health_loss if len(groups) == 1 else 0.0,
+                        1 if death and len(groups) == 1 else 0,
+                        now_ms,
+                    ),
+                )
+
+            for concept_key in context_concepts:
+                self.connection.execute(
+                    """
+                    INSERT INTO nel_concept_associations(
+                        agent_id, concept_key, observations, negative_count,
+                        health_loss_total, death_count, last_seen_ms
+                    ) VALUES (?, ?, 1, ?, ?, ?, ?)
+                    ON CONFLICT(agent_id, concept_key) DO UPDATE SET
+                        observations = observations + 1,
+                        negative_count = negative_count + excluded.negative_count,
+                        health_loss_total = health_loss_total + excluded.health_loss_total,
+                        death_count = death_count + excluded.death_count,
+                        last_seen_ms = excluded.last_seen_ms
+                    """,
+                    (
+                        self.agent_id, concept_key, 1 if harmful else 0,
                         health_loss, 1 if death else 0, now_ms,
                     ),
                 )
@@ -437,6 +676,7 @@ class CognitiveMemory:
         self.recent_outcomes.append(1 if harmful else 0)
         return {
             "entity_types_updated": len(groups),
+            "context_concepts_updated": len(context_concepts),
             "harm_observed": harmful,
             "death_observed": death,
             "surprise": round(_unit(surprise), 5),
@@ -455,9 +695,14 @@ class CognitiveMemory:
             "SELECT COUNT(*) FROM important_episodes WHERE agent_id = ?",
             (self.agent_id,),
         ).fetchone()[0]
+        nel_count = self.connection.execute(
+            "SELECT COUNT(*) FROM nel_concept_associations WHERE agent_id = ?",
+            (self.agent_id,),
+        ).fetchone()[0]
         return {
             "working_memory_size": len(self.working),
             "recent_outcome_count": len(self.recent_outcomes),
             "learned_entity_associations": int(association_count),
             "important_episode_references": int(episode_count),
+            "learned_nel_concepts": int(nel_count),
         }
