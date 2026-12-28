@@ -63,6 +63,42 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         self.assertTrue(_record_policy_execution_evidence(item, "action_applied", payload))
         self.assertTrue(item["policy_action_executed"])
 
+    def test_generic_action_applied_without_policy_identity_is_ignored(self):
+        item = pending()
+        payload = {
+            "action_name": "move_forward",
+            "success": True,
+            "observation_sequence": 12,
+        }
+        self.assertFalse(_record_policy_execution_evidence(item, "action_applied", payload))
+        self.assertFalse(item["policy_action_executed"])
+
+    def test_world_action_applied_requires_neural_source_and_exact_policy_action(self):
+        item = pending()
+        payload = {
+            "source": "neural_policy",
+            "action_name": "move_forward",
+            "policy_action_name": "move_forward",
+            "safety_overridden": False,
+            "success": True,
+            "observation_sequence": 12,
+        }
+        self.assertTrue(_record_policy_execution_evidence(item, "action_applied", payload))
+        self.assertTrue(item["policy_action_executed"])
+
+    def test_failed_policy_world_action_is_not_counted_as_executed(self):
+        item = pending()
+        payload = {
+            "source": "neural_policy",
+            "action_name": "move_forward",
+            "policy_action_name": "move_forward",
+            "safety_overridden": False,
+            "success": False,
+            "observation_sequence": 12,
+        }
+        self.assertTrue(_record_policy_execution_evidence(item, "action_applied", payload))
+        self.assertFalse(item["policy_action_executed"])
+
     def test_direct_action_with_override_is_not_accepted(self):
         item = pending()
         payload = {

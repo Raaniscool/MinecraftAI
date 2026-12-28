@@ -54,13 +54,21 @@ def _record_policy_execution_evidence(
         return True
 
     if event_name == "action_applied":
-        if isinstance(payload.get("success"), bool):
-            pending["policy_action_executed"] = payload["success"]
-            return True
-        if (
-            payload.get("policy_action_name") == pending.get("action_name")
+        # A generic action_applied event may originate from a user command or
+        # another controller. Only count it when the body explicitly identifies
+        # the selected policy action and confirms that no controller overrode it.
+        policy_identity_matches = (
+            payload.get("source") == "neural_policy"
+            and payload.get("policy_action_name") == pending.get("action_name")
             and payload.get("safety_overridden") is False
-        ):
+        )
+        if not policy_identity_matches:
+            return False
+        success = payload.get("success")
+        if success is False:
+            pending["policy_action_executed"] = False
+            return True
+        if success is True or success is None:
             pending["policy_action_executed"] = True
             return True
     return False

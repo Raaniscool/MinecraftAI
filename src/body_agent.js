@@ -779,7 +779,10 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
         observation_sequence: observationSequence
       });
       recordEvent("action_applied", {
+        source: "neural_policy",
         action_name: actionName,
+        policy_action_name: actionName,
+        safety_overridden: false,
         success,
         reason,
         observation_sequence: observationSequence
@@ -1041,9 +1044,11 @@ function applyAction(action, policy, observationSequence) {
   );
 
   recordEvent("action_applied", {
+    source: "neural_policy",
     action_name: executedActionName,
     policy_action_name: action.name,
     safety_overridden: false,
+    success: true,
     duration_ticks: durationTicks,
     observation_sequence: observationSequence
   });
