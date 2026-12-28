@@ -657,7 +657,7 @@ class CognitiveMemory:
         observation_sequence: int,
         policy_action_attempted: bool = True,
     ) -> dict[str, Any]:
-        """Learn context-outcome associations; gate mob attribution on policy dispatch."""
+        """Learn context-outcome associations; require explicit damage-source evidence for mob links."""
         if not isinstance(policy_action_attempted, bool):
             raise ValueError("policy_action_attempted must be a boolean.")
         groups = _entity_groups(previous)
