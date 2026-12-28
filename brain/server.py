@@ -50,6 +50,11 @@ def _build_cognition_payload(
                 "evidence_basis": "observed_context_outcome_co_occurrence",
                 "causal_claim_allowed": False,
             }),
+            "death_experience": memory_context.get("death_experience", {
+                "observed_deaths": 0,
+                "death_is_negative": False,
+                "evidence_basis": "explicit_terminal_death_event",
+            }),
             "consolidated_memories": memory_context.get("consolidated_memories", []),
             "semantic_associations": memory_context.get("semantic_associations", []),
             "transferred_memories": memory_context.get("transferred_memories", []),
