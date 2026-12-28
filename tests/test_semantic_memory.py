@@ -263,6 +263,34 @@ class SemanticMemoryTests(unittest.TestCase):
             3,
         )
 
+    def test_preview_only_shows_unprocessed_episodes_after_incremental_mining(self):
+        for index in range(5):
+            self.add_episode(index)
+        initial = preview_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(initial["episodes_scanned"], 2)
+
+        first = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(first["pending_episodes_remaining"], 3)
+
+        preview = preview_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(preview["episodes_scanned"], 2)
+
+        second = mine_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(second["pending_episodes_remaining"], 1)
+
+        final_preview = preview_semantic_associations(
+            self.connection, self.agent_id, episode_limit=2
+        )
+        self.assertEqual(final_preview["episodes_scanned"], 1)
+
     def test_incremental_batches_reach_episodes_beyond_the_first_limit(self):
         for index in range(5):
             self.add_episode(index)

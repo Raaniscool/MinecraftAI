@@ -321,6 +321,15 @@ def preview_semantic_associations(
     }
     compressed = "r.payload_zlib" if "payload_zlib" in record_columns else "NULL AS payload_zlib"
     codec = "r.payload_codec" if "payload_codec" in record_columns else "NULL AS payload_codec"
+    pending_filter = ""
+    if "semantic_episode_scans" in tables:
+        pending_filter = """
+          AND NOT EXISTS (
+              SELECT 1 FROM semantic_episode_scans AS scan
+              WHERE scan.agent_id = episode.agent_id
+                AND scan.memory_id = episode.memory_id
+          )
+        """
     rows = connection.execute(
         f"""
         SELECT episode.memory_id, episode.run_id, episode.sequence,
@@ -332,6 +341,7 @@ def preview_semantic_associations(
          AND r.sequence = episode.sequence
          AND r.message_type = 'observation'
         WHERE episode.agent_id = ?
+        {pending_filter}
         ORDER BY episode.memory_id
         LIMIT ?
         """,
