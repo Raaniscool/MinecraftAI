@@ -205,30 +205,28 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(
                             send_message(1, "event", {"event_type": "run_started"})["ok"]
                         )
-                        self.assertTrue(
-                            send_message(2, "observation", observation_a)["ok"]
-                        )
-                        action_a = agent.last_decision if hasattr(agent, "last_decision") else None
+                        observation_a_reply = send_message(2, "observation", observation_a)
+                        self.assertTrue(observation_a_reply["ok"])
+                        action_a = observation_a_reply["action"]["name"]
                         self.assertTrue(
                             send_message(3, "event", {
                                 "event_type": "neural_action_attempted",
                                 "source": "neural_policy",
-                                "action_name": action_a["action_name"] if action_a else ACTION_NAMES[0],
+                                "action_name": action_a,
                                 "attempted": True,
                                 "observation_sequence": 2,
                             })["ok"]
                         )
-                        self.assertTrue(
-                            send_message(4, "observation", observation_b)["ok"]
-                        )
+                        observation_b_reply = send_message(4, "observation", observation_b)
+                        self.assertTrue(observation_b_reply["ok"])
                         self.assertEqual(len(agent.trainer.rollout), 1)
 
-                        action_b = agent.last_decision if hasattr(agent, "last_decision") else None
+                        action_b = observation_b_reply["action"]["name"]
                         self.assertTrue(
                             send_message(5, "event", {
                                 "event_type": "neural_action_attempted",
                                 "source": "neural_policy",
-                                "action_name": action_b["action_name"] if action_b else ACTION_NAMES[0],
+                                "action_name": action_b,
                                 "attempted": True,
                                 "observation_sequence": 4,
                             })["ok"]
