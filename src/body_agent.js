@@ -121,6 +121,7 @@ function readRecentDamageSources(now = Date.now()) {
     entity_type_id: source.entity_type_id,
     type: source.type,
     username: source.username,
+    observed_at_ms: source.observed_at_ms,
     age_ms: Math.max(0, now - source.observed_at_ms)
   }));
 }
