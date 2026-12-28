@@ -1119,6 +1119,8 @@ function getObservation() {
   const recentDamageSourceSnapshot = recentDamageSources.map(source => ({
     name: source.name,
     entity_type_id: source.entity_type_id,
+    type: source.type,
+    username: source.username,
     age_ms: Math.max(0, now - source.observed_at_ms)
   }));
   const navigation = scanNavigation(bot);
@@ -1848,6 +1850,8 @@ function startBody() {
       entity_type_id: registryEntity && Number.isInteger(registryEntity.id)
         ? registryEntity.id
         : null,
+      type: source.type || "unknown",
+      username: source.username || null,
       observed_at_ms: observedAt
     };
     recentDamageSources.push(sourceRecord);
@@ -1856,6 +1860,7 @@ function startBody() {
     }
     recordEvent("damage_taken", {
       source_name: sourceRecord.name,
+      source_type: sourceRecord.type,
       source_type_id: sourceRecord.entity_type_id
     });
   });
