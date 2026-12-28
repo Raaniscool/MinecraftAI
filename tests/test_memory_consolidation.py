@@ -38,6 +38,7 @@ class ConsolidationTests(unittest.TestCase):
         *,
         biome: str = "plains",
         entity_type_id: int = 731,
+        entity_name: str | None = None,
         reward: float = -1.5,
         health_loss: float = -1.0,
         hunger_loss: float = -0.5,
@@ -61,7 +62,11 @@ class ConsolidationTests(unittest.TestCase):
             },
             "position": {"x": x, "y": 64, "z": 3},
             "nearby_entities": [
-                {"entity_type_id": entity_type_id, "distance": 4.0}
+                {
+                    "entity_type_id": entity_type_id,
+                    "name": entity_name or "unknown",
+                    "distance": 4.0,
+                }
             ],
         }
         following = dict(previous)
@@ -304,6 +309,25 @@ class ConsolidationTests(unittest.TestCase):
         )
         self.assertEqual(len(recalled), 1)
         self.assertTrue(recalled[0]["candidate_scan_capped"])
+
+    def test_recall_matches_stable_entity_name_across_registry_id_changes(self):
+        self.add_episode(1, biome="plains", entity_type_id=731, entity_name="zombie")
+        consolidate_episodes(
+            self.connection, self.agent_id, now_ms=BASE_TIME + 5000
+        )
+        recalled = retrieve_consolidated_memories(
+            self.connection,
+            self.agent_id,
+            {
+                "environment": {"dimension": "overworld", "biome": "plains"},
+                "nearby_entities": [
+                    {"entity_type_id": 999, "name": "zombie"}
+                ],
+            },
+        )
+        self.assertEqual(len(recalled), 1)
+        self.assertEqual(recalled[0]["entity_match_basis"], "stable_entity_names")
+        self.assertGreater(recalled[0]["similarity"], 0.9)
 
     def test_recall_ignores_unrelated_context(self):
         self.add_episode(1, biome="plains", entity_type_id=731)

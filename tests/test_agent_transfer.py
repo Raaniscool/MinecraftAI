@@ -62,6 +62,7 @@ class AgentTransferTests(unittest.TestCase):
                     "block_below": "minecraft:grass_block",
                     "region_16": [0, 0],
                     "entity_type_ids": [731],
+                    "entity_names": ["zombie"],
                 }),
                 json.dumps({"731": 2}),
                 json.dumps([1, 2, 3]),
@@ -97,6 +98,7 @@ class AgentTransferTests(unittest.TestCase):
         self.assertEqual(bundle["source_agent_id"], "agent-source")
         self.assertEqual(len(bundle["clusters"]), 1)
         cluster = bundle["clusters"][0]
+        self.assertEqual(cluster["context"]["entity_names"], ["zombie"])
         self.assertEqual(cluster["episode_count"], 3)
         self.assertAlmostEqual(cluster["mean_reward"], -1.0)
         self.assertAlmostEqual(cluster["mean_health_loss"], 1.5)
@@ -209,6 +211,23 @@ class AgentTransferTests(unittest.TestCase):
             "transferred_semantic_association",
         )
         self.assertFalse(results[0]["causal_claim_allowed"])
+
+    def test_transferred_recall_matches_stable_names_across_registry_versions(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        import_memory_bundle(self.connection, "agent-target", bundle)
+        results = retrieve_transferred_memories(
+            self.connection,
+            "agent-target",
+            {
+                "environment": {"dimension": "overworld", "biome": "plains"},
+                "nearby_entities": [
+                    {"entity_type_id": 999, "name": "zombie"}
+                ],
+            },
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["entity_match_basis"], "stable_entity_names")
+        self.assertGreater(results[0]["similarity"], 0.9)
 
     def test_unrelated_context_is_not_recalled(self):
         bundle = export_memory_bundle(self.connection, "agent-source")
@@ -369,6 +388,19 @@ class AgentTransferTests(unittest.TestCase):
             ).fetchone()[0],
             6,
         )
+
+    def test_transfer_rejects_invalid_or_duplicate_stable_entity_names(self):
+        bundle = export_memory_bundle(self.connection, "agent-source")
+        bundle["clusters"][0]["context"]["entity_names"] = ["zombie", " ZOMBIE "]
+        # Recalculate the digest so validation reaches the semantic field check.
+        unsigned = {
+            key: value for key, value in bundle.items() if key != "bundle_sha256"
+        }
+        bundle["bundle_sha256"] = hashlib.sha256(
+            json.dumps(unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        with self.assertRaisesRegex(ValueError, "entity_names"):
+            import_memory_bundle(self.connection, "agent-target", bundle)
 
     def test_unknown_transfer_version_is_rejected(self):
         bundle = export_memory_bundle(self.connection, "agent-source")

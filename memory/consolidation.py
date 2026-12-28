@@ -53,6 +53,7 @@ class EpisodeCandidate:
     action_name: str | None
     action_parameters: dict[str, Any]
     entity_type_ids: tuple[int, ...]
+    entity_names: tuple[str, ...]
     entity_support: int
     context: dict[str, Any]
     cluster_key: str
@@ -112,7 +113,11 @@ def _decode_payload(row: sqlite3.Row) -> dict[str, Any]:
     return value
 
 
-def _context_signature(payload: dict[str, Any], entity_ids: tuple[int, ...]) -> dict[str, Any]:
+def _context_signature(
+    payload: dict[str, Any],
+    entity_ids: tuple[int, ...],
+    entity_names: tuple[str, ...],
+) -> dict[str, Any]:
     def clean_label(value: Any) -> str | None:
         return value.strip()[:96] if isinstance(value, str) and value.strip() else None
 
@@ -133,6 +138,7 @@ def _context_signature(payload: dict[str, Any], entity_ids: tuple[int, ...]) -> 
         "block_below": clean_label(payload.get("block_below")) or clean_label(environment.get("block_below")),
         "region_16": region,
         "entity_type_ids": list(entity_ids),
+        "entity_names": list(entity_names),
     }
     canonical = json.dumps(context, sort_keys=True, separators=(",", ":"))
     context["cluster_key"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
@@ -294,10 +300,22 @@ def load_episode_candidates(
                     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                         ids.add(value)
         entity_ids = tuple(sorted(ids)[:32])
+        names: set[str] = set()
+        if isinstance(nearby, list):
+            for entity in nearby:
+                if not isinstance(entity, dict):
+                    continue
+                for raw_name in (entity.get("name"), entity.get("entity_name")):
+                    if isinstance(raw_name, str) and raw_name.strip():
+                        name = raw_name.strip().casefold()[:96]
+                        if name != "unknown":
+                            names.add(name)
+                            break
+        entity_names = tuple(sorted(names)[:32])
         components = _json_object(row["reward_components_json"])
         reason = str(row["reason_code"])
         death = _finite(components.get("death")) < -0.001 or reason == "terminal_death"
-        context = _context_signature(payload, entity_ids)
+        context = _context_signature(payload, entity_ids, entity_names)
         result.append(
             EpisodeCandidate(
                 memory_id=int(row["memory_id"]),
@@ -316,6 +334,7 @@ def load_episode_candidates(
                 action_name=str(row["action_name"]) if row["action_name"] is not None else None,
                 action_parameters=_json_object(row["action_parameters_json"]),
                 entity_type_ids=entity_ids,
+                entity_names=entity_names,
                 entity_support=max((support_by_entity.get(value, 0) for value in entity_ids), default=0),
                 context=context,
                 cluster_key=str(context["cluster_key"]),
@@ -394,6 +413,7 @@ def _summary_for(scored: ScoredEpisode) -> tuple[dict[str, Any], dict[str, Any]]
             "block_below": item.context.get("block_below"),
             "region_16": item.context.get("region_16"),
             "entity_type_ids": list(item.entity_type_ids),
+            "entity_names": list(item.entity_names),
         },
         "action": {"name": item.action_name, "parameters": item.action_parameters},
         "observed_outcome": {
@@ -415,6 +435,7 @@ def _summary_for(scored: ScoredEpisode) -> tuple[dict[str, Any], dict[str, Any]]
         "score_signals": scored.signals,
         "age_ms_at_consolidation": scored.age_ms,
         "entity_type_ids": list(item.entity_type_ids),
+        "entity_names": list(item.entity_names),
     }
     return summary, evidence
 
@@ -569,6 +590,17 @@ def retrieve_consolidated_memories(
         and not isinstance(entity.get("entity_type_id"), bool)
         and entity["entity_type_id"] > 0
     } if isinstance(nearby, list) else set()
+    current_entity_names: set[str] = set()
+    if isinstance(nearby, list):
+        for entity in nearby:
+            if not isinstance(entity, dict):
+                continue
+            for raw_name in (entity.get("name"), entity.get("entity_name")):
+                if isinstance(raw_name, str) and raw_name.strip():
+                    name = raw_name.strip().casefold()[:96]
+                    if name != "unknown":
+                        current_entity_names.add(name)
+                        break
     rows = connection.execute(
         """
         SELECT cluster_key, episode_count, score_sum, reward_sum, health_loss_sum,
@@ -589,8 +621,18 @@ def retrieve_consolidated_memories(
             value for value in context.get("entity_type_ids", [])
             if isinstance(value, int) and not isinstance(value, bool) and value > 0
         }
-        union = current_entities | prior_entities
-        overlap = len(current_entities & prior_entities) / len(union) if union else 0.0
+        prior_names = {
+            name.casefold() for name in context.get("entity_names", [])
+            if isinstance(name, str) and name.strip() and name.casefold() != "unknown"
+        }
+        if current_entity_names and prior_names:
+            union = current_entity_names | prior_names
+            overlap = len(current_entity_names & prior_names) / len(union) if union else 0.0
+            entity_match_basis = "stable_entity_names"
+        else:
+            union = current_entities | prior_entities
+            overlap = len(current_entities & prior_entities) / len(union) if union else 0.0
+            entity_match_basis = "legacy_registry_ids"
         environment = observation.get("environment")
         if not isinstance(environment, dict):
             environment = {}
@@ -608,6 +650,7 @@ def retrieve_consolidated_memories(
             "cluster_key": row["cluster_key"],
             "candidate_scan_capped": len(rows) == candidate_limit,
             "similarity": round(similarity, 5),
+            "entity_match_basis": entity_match_basis,
             "episode_count": count,
             "mean_score": round(float(row["score_sum"]) / count, 5),
             "mean_reward": round(float(row["reward_sum"]) / count, 5),

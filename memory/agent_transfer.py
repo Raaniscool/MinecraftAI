@@ -44,7 +44,7 @@ def _nonempty(value: Any, field: str, maximum: int = 128) -> str:
 def _context(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("cluster context must be an object.")
-    allowed = {"dimension", "biome", "block_below", "region_16", "entity_type_ids"}
+    allowed = {"dimension", "biome", "block_below", "region_16", "entity_type_ids", "entity_names"}
     if set(value) - allowed:
         raise ValueError("cluster context contains unsupported fields.")
     result: dict[str, Any] = {}
@@ -72,6 +72,17 @@ def _context(value: Any) -> dict[str, Any]:
     ):
         raise ValueError("context.entity_type_ids must contain up to 32 unique positive integers.")
     result["entity_type_ids"] = sorted(entity_ids)
+    raw_names = value.get("entity_names", [])
+    if (
+        not isinstance(raw_names, list) or len(raw_names) > 32
+        or any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 96 for item in raw_names)
+        or len({item.strip().casefold() for item in raw_names}) != len(raw_names)
+    ):
+        raise ValueError("context.entity_names must contain up to 32 unique non-empty strings.")
+    result["entity_names"] = sorted(
+        item.strip().casefold() for item in raw_names
+        if item.strip().casefold() != "unknown"
+    )
     return result
 
 
@@ -585,12 +596,19 @@ def retrieve_transferred_memories(
         return []
     nearby = observation.get("nearby_entities")
     current_entities = set()
+    current_entity_names = set()
     if isinstance(nearby, list):
         for entity in nearby:
             if isinstance(entity, dict):
                 value = entity.get("entity_type_id")
                 if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                     current_entities.add(value)
+                for raw_name in (entity.get("name"), entity.get("entity_name")):
+                    if isinstance(raw_name, str) and raw_name.strip():
+                        name = raw_name.strip().casefold()[:96]
+                        if name != "unknown":
+                            current_entity_names.add(name)
+                            break
     rows = connection.execute(
         """
         SELECT source_agent_id, source_cluster_key, episode_count, mean_score,
@@ -607,8 +625,18 @@ def retrieve_transferred_memories(
     for row in rows:
         context = json.loads(row["context_json"])
         prior_entities = set(context.get("entity_type_ids", []))
-        union = current_entities | prior_entities
-        overlap = len(current_entities & prior_entities) / len(union) if union else 0.0
+        prior_names = {
+            name.casefold() for name in context.get("entity_names", [])
+            if isinstance(name, str) and name.strip() and name.casefold() != "unknown"
+        }
+        if current_entity_names and prior_names:
+            union = current_entity_names | prior_names
+            overlap = len(current_entity_names & prior_names) / len(union) if union else 0.0
+            entity_match_basis = "stable_entity_names"
+        else:
+            union = current_entities | prior_entities
+            overlap = len(current_entities & prior_entities) / len(union) if union else 0.0
+            entity_match_basis = "legacy_registry_ids"
         environment = observation.get("environment")
         if not isinstance(environment, dict):
             environment = {}
@@ -626,6 +654,7 @@ def retrieve_transferred_memories(
             "source_cluster_key": row["source_cluster_key"],
             "candidate_scan_capped": len(rows) == candidate_limit,
             "similarity": round(similarity, 5),
+            "entity_match_basis": entity_match_basis,
             "episode_count": int(row["episode_count"]),
             "mean_score": float(row["mean_score"]),
             "mean_reward": float(row["mean_reward"]),
