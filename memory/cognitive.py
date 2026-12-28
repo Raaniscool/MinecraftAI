@@ -516,7 +516,7 @@ class CognitiveMemory:
         observation_sequence: int,
         policy_action_attempted: bool = True,
     ) -> dict[str, Any]:
-        """Learn negative context associations only from dispatched policy outcomes."""
+        """Learn context-outcome associations; gate mob attribution on policy dispatch."""
         if not isinstance(policy_action_attempted, bool):
             raise ValueError("policy_action_attempted must be a boolean.")
         groups = _entity_groups(previous)
@@ -645,7 +645,12 @@ class CognitiveMemory:
 
                 if episode_stored:
                     episode_id = int(cursor.lastrowid)
-                    for entity_type_id in groups:
+                    attributable_entities = (
+                        groups
+                        if policy_action_attempted and len(groups) == 1
+                        else ()
+                    )
+                    for entity_type_id in attributable_entities:
                         self.connection.execute(
                             """
                             INSERT OR IGNORE INTO episode_entity_links(
@@ -669,7 +674,7 @@ class CognitiveMemory:
 
         self.recent_outcomes.append(1 if harmful else 0)
         return {
-            "entity_types_updated": len(groups),
+            "entity_types_updated": len(groups) if policy_action_attempted else 0,
             "context_concepts_updated": len(context_concepts),
             "harm_observed": harmful,
             "death_observed": death,
