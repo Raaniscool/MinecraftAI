@@ -78,7 +78,10 @@ handwritten survival or resource strategy.
 4. Tightened action execution telemetry so generic events cannot be mistaken for
    policy execution. The body labels neural-policy action events explicitly, and
    the brain matches source, policy action, action name, and observation sequence.
-5. Added an optional `--discovery-reward` parameter. Setting it to zero removes
+5. Separated `attempted` from task `success`: failed but dispatched actions remain
+   available as negative experience, while rejected/unattempted/overridden actions
+   are excluded.
+6. Added an optional `--discovery-reward` parameter. Setting it to zero removes
    the hand-designed cell-discovery bonus while retaining observed health,
    hunger, and terminal-outcome feedback. The default remains unchanged so
    existing experiments are reproducible.
