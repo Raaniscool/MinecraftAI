@@ -346,7 +346,7 @@ class AgentTransferTests(unittest.TestCase):
         self.connection.execute(
             """
             UPDATE consolidated_memory_clusters
-            SET episode_count = 2
+            SET episode_count = 2, score_sum = 1.6
             WHERE agent_id = 'agent-source'
               AND cluster_key = 'cluster-plains-zombie'
             """
