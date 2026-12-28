@@ -228,7 +228,7 @@ def _damage_source_entity_ids(observation: dict[str, Any]) -> tuple[int, ...]:
     for source in sources:
         if not isinstance(source, dict):
             continue
-        if source.get("type") == "player" or source.get("username"):
+        if source.get("type") != "mob" or source.get("username"):
             continue
         raw_id = source.get("entity_type_id")
         if (
@@ -677,7 +677,12 @@ class CognitiveMemory:
         observation_sequence: int,
         policy_action_attempted: bool = True,
     ) -> dict[str, Any]:
-        """Learn context-outcome associations; require explicit damage-source evidence for mob links."""
+        """Learn context outcomes; mob links require explicit damage-source evidence.
+
+        policy_action_attempted is retained as validated transition provenance;
+        observed damage-source evidence, not the selected action or proximity,
+        determines entity attribution.
+        """
         if not isinstance(policy_action_attempted, bool):
             raise ValueError("policy_action_attempted must be a boolean.")
         groups = _entity_groups(previous)
