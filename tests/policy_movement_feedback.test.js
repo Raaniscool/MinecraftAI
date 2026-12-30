@@ -60,6 +60,25 @@ test("samples position briefly after the movement controls are cleared", () => {
   assert.equal(stalls[0].details.observation_sequence, 12);
 });
 
+test("reports recovery after the policy selects a different direction", () => {
+  const { feedback, events, advance } = createHarness();
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 }, 14);
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.endAction("controls_cleared");
+
+  advance(1000);
+  feedback.beginAction("strafe_left", { x: 0, y: 64, z: 0 }, 15);
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0.5, y: 64, z: 0 });
+
+  const recovered = events.find(event => event.name === "policy_movement_recovered");
+  assert.ok(recovered);
+  assert.equal(recovered.details.observation_sequence, 15);
+  assert.equal(recovered.details.movement_group, "left");
+});
+
 test("reports recovery after horizontal progress resumes", () => {
   const { feedback, events } = createHarness();
   feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
