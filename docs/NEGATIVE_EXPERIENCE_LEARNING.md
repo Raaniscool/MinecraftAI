@@ -2,38 +2,49 @@
 
 ## Goal
 
-NEL adds a persistent, experience-driven layer for learning which observed contexts tend to precede negative outcomes. It does not ship with a hard-coded list of dangerous mobs, blocks, biomes, or items. A cue starts uncertain and its estimate changes as MINEBRAIN accumulates both negative and non-negative observations.
+NEL gives MINEBRAIN persistent, experience-driven memory for negative outcomes. Death is an explicit, strongly negative terminal event. The PPO reward already applies a terminal death penalty; NEL additionally stores a durable death marker and links the death outcome to context cues observed immediately before it.
 
-## Evidence currently used
+It does not ship with a hard-coded list of dangerous mobs, blocks, biomes, food, or effects. A cue begins uncertain. Its estimate changes only as MINEBRAIN observes damage, death, and non-negative exposure.
 
-The first implementation extracts bounded context cues from the observation that preceded a verified transition:
+## Evidence used
+
+Context cues include:
 
 - The block directly beneath the agent.
 - Dimension, biome, weather, and day/night state when those fields are available.
-- Low-health and low-hunger state descriptors.
-- Food availability, armor coverage, equipped item names, and equipment wear state when present in the inventory snapshot.
-- A nearby entity type only when exactly one distinct non-player entity type is visible and the policy action was actually dispatched.
+- Low-health and low-hunger states.
+- Food availability, armor coverage, equipped item names, and equipment wear state.
+- Active status effects, including their registry name when available.
+- Nearby non-player entity types as ordinary exposure counts.
+- A mob receives a negative update only when Mineflayer explicitly reports it as a recent damage source. Nearby presence alone is never treated as evidence of harm.
 
-The body currently supplies block-below, dimension, weather, and day/night fields. Biome is supported by the memory reader when supplied, but is not currently emitted by the body observation.
+The body supplies active status-effect ID, name, amplifier, and remaining duration from Mineflayer's entity state. Effect-applied and effect-ended events are recorded. The body also records Mineflayer's `entityHurt(entity, source)` event for MINEBRAIN and carries recent non-player source identity and its event timestamp into the next observations. Repeated one-second snapshots of the same hit are deduplicated for ordinary learning updates; an explicit death may still reuse that recent hit as separate terminal evidence. Effects and entities are not pre-labelled as good or bad. For example, a Hunger effect becomes a negative cue only when observed outcomes provide evidence for that association.
 
-Damage, an explicit death event, or a negative low-health/low-hunger state reward component records a negative outcome. Death remains a distinct, stronger signal and is also retained as a high-salience episodic reference. Respawning does not clear the learned association table or death episode.
+## Death and temporal credit
 
-## How an association changes
+The working memory keeps a bounded window of the latest eight policy observations. When an explicit death event arrives, NEL reinforces:
 
-Each cue stores its exposure count, negative-outcome count, observed health loss, and death count. A neutral Beta prior keeps new cues uncertain. The displayed negative-outcome estimate is combined with a support-confidence factor, so a single observation does not immediately produce a strong risk score.
+1. Cues present in the final observation before death.
+2. Non-entity cues that appeared in at least two observations in that short window.
 
-Non-negative exposures count too. Repeated observations without a negative outcome can lower a cue's estimated risk. This makes the association revisable rather than a permanent BAD label.
+Each selected cue receives one update for that death, not one update per repeated frame. This helps retain conditions that persisted or worsened before death while avoiding automatic blame for a one-off earlier cue. The dedicated `outcome:death` record persists the explicit death count, and the episode is stored with high salience.
 
-The resulting context-risk summary is folded into the existing fixed-size memory features already appended to the PPO observation. No policy input width or checkpoint tensor shape is changed. The response cognition diagnostics also expose the currently observed NEL concepts, their support, estimated risk, and evidence basis.
+Death attribution is deliberately conservative. Nearby mobs are not added to the temporal cue window. Nearby mob sightings count as exposure, which lets repeated non-harmful exposure revise an old estimate. A mob receives a negative update only when an explicit recent damage-source event identifies it. If the source is not available, MINEBRAIN learns from environmental, state, and status-effect cues instead of guessing which mob caused the outcome.
+
+## How associations change
+
+Each cue stores its exposure count, negative-outcome count, observed health loss, death count, and last-seen time. A neutral Beta prior keeps new cues uncertain. Support confidence prevents one event from creating a strong risk estimate.
+
+Non-negative exposures count too. Repeated exposure without a negative outcome can lower the estimated risk. This keeps associations revisable rather than permanent BAD labels.
+
+The existing fixed-size memory feature vector and PPO input shape are unchanged. Death is reinforced through the existing terminal reward, persistent episode memory, and learned context associations. Cognition diagnostics expose both the explicit death summary and the currently relevant negative-experience cues.
 
 ## Attribution limits
 
-These statistics are observational associations, not proof of cause. MINEBRAIN may be standing on a particular block while taking damage from a different source. For that reason, the diagnostics explicitly set `causal_claim_allowed=false`.
+These are time-linked observations, not proof of physical cause. A status or environmental cue that precedes death may be correlated with another unseen cause. The explicit damage-source event is stronger evidence that an entity caused a damage event, but it still does not prove it was the only or ultimate cause of death. The diagnostics keep `causal_claim_allowed=false`.
 
-When multiple distinct mob types are visible, NEL does not mark every mob harmful. An entity-specific harm update and episodic link are made only when one distinct entity type is present and the policy action was dispatched. Environmental and state context can still be recorded for a real observed outcome such as a death, even when a policy action was not dispatched; this does not assign blame to an unattempted action or to a nearby mob.
+The eight-observation window is short-term working memory and resets with a new brain connection. Learned associations and death episodes remain persistent in SQLite. This first pass does not solve long-delay credit assignment or guarantee improved survival.
 
-## Scope and next validation
+## Validation before use
 
-This is an initial context-association stage. It learns from the context immediately before a verified outcome. It does not yet solve long-delay credit assignment, identify the true physical cause of damage, or guarantee improved survival. Longer-term work should add richer context history, temporal credit assignment, controlled evaluation, and tests that compare survival and recovery behavior against a baseline.
-
-Before this branch is used in a live Minecraft session, run the complete Python and JavaScript suites locally or through a functioning CI runner, then evaluate repeated survival scenarios with isolated databases and checkpoints. The current test setup should remain separate from the active MINEBRAIN test checkout until that validation is complete.
+Run the complete JavaScript and Python suites locally, then repeat controlled survival scenarios using an isolated database and checkpoint. Pay particular attention to status-effect sensing, death after damage, repeated exposure, and whether MINEBRAIN changes later decisions. Do not treat a passing unit test as proof that survival behavior improved.

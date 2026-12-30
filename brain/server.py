@@ -50,6 +50,11 @@ def _build_cognition_payload(
                 "evidence_basis": "observed_context_outcome_co_occurrence",
                 "causal_claim_allowed": False,
             }),
+            "death_experience": memory_context.get("death_experience", {
+                "observed_deaths": 0,
+                "death_is_negative": False,
+                "evidence_basis": "explicit_terminal_death_event",
+            }),
             "consolidated_memories": memory_context.get("consolidated_memories", []),
             "semantic_associations": memory_context.get("semantic_associations", []),
             "transferred_memories": memory_context.get("transferred_memories", []),
@@ -76,7 +81,7 @@ def _policy_transition_is_trainable(
     return (
         isinstance(pending, dict)
         and policy_action_attempted is True
-        and pending.get("policy_trainable", True) is True
+        and pending.get("policy_trainable") is True
     )
 
 
@@ -132,6 +137,24 @@ def _finalize_disconnected_policy_rollout(
         "discarded_samples": int(discarded),
         "rollout_flushed": metrics is not None,
     }
+
+
+def _merge_death_context(
+    observation: dict[str, Any],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge latest body sensors into the last valid frame for a death outcome."""
+    merged = dict(observation) if isinstance(observation, dict) else {}
+    context = payload.get("death_context") if isinstance(payload, dict) else None
+    if not isinstance(context, dict):
+        return merged
+    for key in ("environment", "status_effects", "recent_damage_sources"):
+        value = context.get(key)
+        if key == "environment" and isinstance(value, dict):
+            merged[key] = value
+        elif key in ("status_effects", "recent_damage_sources") and isinstance(value, list):
+            merged[key] = value
+    return merged
 
 
 def _terminal_event_has_observed_outcome(event_name: str) -> bool:
@@ -556,12 +579,21 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             if event_name in ("death", "run_ended") and pending is not None:
                 if _terminal_event_has_observed_outcome(event_name):
                     reward, components = reward_tracker.terminal_reward(event_name)
+                    death_observation = _merge_death_context(
+                        pending["observation"], payload
+                    )
+                    if death_observation != pending["observation"]:
+                        cognitive.refresh_latest_observation(death_observation)
+                    # Keep the original policy observation intact for the
+                    # persisted transition and PPO. The terminal snapshot is the
+                    # next state supplied to cognitive memory, not a replacement
+                    # for the state on which the action was selected.
                     self._finish_transition(
                         connection,
                         pending,
                         agent_id=agent_id,
                         run_id=run_id,
-                        next_observation=pending["observation"],
+                        next_observation=death_observation,
                         next_observation_sequence=None,
                         reward=reward,
                         reward_components=components,

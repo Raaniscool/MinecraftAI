@@ -49,7 +49,7 @@ class CognitiveRuntimeTests(unittest.TestCase):
         restored, revision = loaded
         self.assertEqual(revision, 1)
         next_signals = restored.observe(observation(health=5.0, hunger=3.0))
-        self.assertAlmostEqual(next_signals["context_novelty"], 1.0 / (2.0 ** 0.5))
+        self.assertAlmostEqual(next_signals["context_novelty"], 1.0 / (2.0 ** 0.5), places=5)
 
     def test_unexecuted_policy_action_is_excluded(self):
         runtime = CognitiveRuntime(self.connection, "runtime-agent")

@@ -15,6 +15,7 @@ from brain.server import (
     _policy_transition_is_trainable,
     _finalize_disconnected_policy_rollout,
     _mark_run_interrupted,
+    _merge_death_context,
     _terminal_event_has_observed_outcome,
 )
 
@@ -167,6 +168,34 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
         item["policy_trainable"] = True
         self.assertFalse(_policy_transition_is_trainable(item, 1))
 
+    def test_death_context_refreshes_damage_and_effect_sensors_without_overwriting_health(self):
+        previous = {
+            "health": 1.0,
+            "hunger": 3,
+            "status_effects": [],
+            "recent_damage_sources": [],
+            "environment": {"block_below": "stone"},
+        }
+        payload = {
+            "death_context": {
+                "status_effects": [{"id": 17, "name": "hunger"}],
+                "recent_damage_sources": [{
+                    "name": "zombie", "entity_type_id": 54, "type": "mob"
+                }],
+                "environment": {"block_below": "lava"},
+                "health": 0,
+                "hunger": 0,
+            }
+        }
+        merged = _merge_death_context(previous, payload)
+        self.assertEqual(merged["health"], 1.0)
+        self.assertEqual(merged["hunger"], 3)
+        self.assertEqual(merged["environment"]["block_below"], "lava")
+        self.assertEqual(merged["status_effects"][0]["name"], "hunger")
+        self.assertEqual(
+            merged["recent_damage_sources"][0]["name"], "zombie"
+        )
+
     def test_only_explicit_death_is_an_observed_terminal_outcome(self):
         self.assertTrue(_terminal_event_has_observed_outcome("death"))
         self.assertFalse(_terminal_event_has_observed_outcome("run_ended"))
@@ -188,6 +217,14 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             payload["memory"]["transferred_semantic_associations"], []
         )
         self.assertEqual(
+            payload["memory"]["death_experience"],
+            {
+                "observed_deaths": 0,
+                "death_is_negative": False,
+                "evidence_basis": "explicit_terminal_death_event",
+            },
+        )
+        self.assertEqual(
             payload["memory"]["negative_experience"],
             {
                 "observed_concepts": [],
@@ -202,6 +239,11 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
             "semantic_associations": [{"concept_a": "a", "concept_b": "b"}],
             "transferred_memories": [{"source_agent_id": "other"}],
             "transferred_semantic_associations": [{"source_agent_id": "other"}],
+            "death_experience": {
+                "observed_deaths": 2,
+                "death_is_negative": True,
+                "evidence_basis": "explicit_terminal_death_event",
+            },
             "negative_experience": {
                 "observed_concepts": [{"concept_key": "environment:block_below:lava"}],
                 "evidence_basis": "observed_context_outcome_co_occurrence",
@@ -332,9 +374,11 @@ class PolicyExecutionEvidenceTests(unittest.TestCase):
     def test_direct_action_applied_event_requires_policy_identity_and_no_override(self):
         item = pending()
         payload = {
+            "source": "neural_policy",
             "action_name": "move_forward",
             "policy_action_name": "move_forward",
             "safety_overridden": False,
+            "attempted": True,
             "observation_sequence": 12,
         }
         self.assertTrue(_record_policy_execution_evidence(item, "action_applied", payload))

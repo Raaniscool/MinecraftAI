@@ -19,6 +19,7 @@ const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, inventorySignature, isFoodItem } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { formatBodyLog } = require("./body_log");
+const { normalizeStatusEffect, readStatusEffects } = require("./status_effects");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
@@ -78,6 +79,9 @@ let observationNumber = 0;
 let previousHealth = null;
 let previousFood = null;
 let previousNearbyEntityIds = new Set();
+const recentDamageSources = [];
+const DAMAGE_SOURCE_MEMORY_MS = 6000;
+const DAMAGE_SOURCE_MEMORY_LIMIT = 8;
 let observationTimer = null;
 let actionTimer = null;
 let lastObservation = null;
@@ -104,6 +108,57 @@ let activeUserCommand = null;
 let commandInterface = null;
 let commandTimer = null;
 let lastFoodSearchEmptyEventAt = 0;
+
+function readRecentDamageSources(now = Date.now()) {
+  while (
+    recentDamageSources.length > 0 &&
+    now - recentDamageSources[0].observed_at_ms > DAMAGE_SOURCE_MEMORY_MS
+  ) {
+    recentDamageSources.shift();
+  }
+  return recentDamageSources.map(source => ({
+    name: source.name,
+    entity_type_id: source.entity_type_id,
+    type: source.type,
+    username: source.username,
+    observed_at_ms: source.observed_at_ms,
+    age_ms: Math.max(0, now - source.observed_at_ms)
+  }));
+}
+
+function readDeathEnvironmentSnapshot() {
+  const fallback = lastObservation && lastObservation.environment
+    ? { ...lastObservation.environment }
+    : null;
+  if (!bot || !bot.entity || !bot.entity.position) return fallback;
+
+  try {
+    const position = bot.entity.position;
+    const blockBelow = bot.blockAt(position.offset(0, -1, 0));
+    return {
+      ...(fallback || {}),
+      block_below: blockBelow
+        ? blockBelow.name
+        : (fallback ? fallback.block_below : null),
+      block_below_type_id: blockBelow && Number.isInteger(blockBelow.type)
+        ? blockBelow.type
+        : (fallback ? fallback.block_below_type_id : null),
+      dimension: bot.game ? bot.game.dimension : (fallback ? fallback.dimension : null),
+      time_of_day: bot.time && Number.isFinite(Number(bot.time.timeOfDay))
+        ? Number(bot.time.timeOfDay)
+        : (fallback ? fallback.time_of_day : null),
+      day: bot.time && Number.isFinite(Number(bot.time.day))
+        ? Number(bot.time.day)
+        : (fallback ? fallback.day : null),
+      is_day: bot.time && typeof bot.time.isDay === "boolean"
+        ? bot.time.isDay
+        : (fallback ? fallback.is_day : null),
+      weather: bot.isRaining ? "rain" : "clear"
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 function recordEvent(eventType, details = {}) {
   const event = {
@@ -767,6 +822,11 @@ async function runCuriosityExperiment(
 }
 
 function dispatchWorldAction(actionName, observationSequence, operation) {
+  // Keep the selected action visible in the compact body console.
+  recordEvent("policy_action", {
+    action_name: actionName,
+    observation_sequence: observationSequence
+  });
   // Record that the policy issued this action before waiting for its asynchronous
   // result. This matters if a death or disconnect event interrupts the operation.
   recordEvent("neural_action_attempted", {
@@ -1048,23 +1108,11 @@ function applyAction(action, policy, observationSequence) {
     actionTimer = null;
   }, durationTicks * 50);
 
-  const policyValue =
-    policy && Number.isFinite(policy.value_estimate)
-      ? Number(policy.value_estimate.toFixed(4))
-      : null;
-
-  console.log(
-    "[MINEBRAIN ACTION]",
-    executedActionName,
-    "",
-    "|",
-    durationTicks,
-    "ticks",
-    "| observation",
-    observationSequence,
-    "| value estimate",
-    policyValue
-  );
+  recordEvent("policy_action", {
+    action_name: executedActionName,
+    duration_ticks: durationTicks,
+    observation_sequence: observationSequence
+  });
 
   recordEvent("action_applied", {
     source: "neural_policy",
@@ -1117,6 +1165,7 @@ function getObservation() {
     })
     .sort((a, b) => a.distance - b.distance);
   const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
+  const recentDamageSourceSnapshot = readRecentDamageSources();
   const navigation = scanNavigation(bot);
   navigation.entity_count = nearbyEntitiesAll.length;
   navigation.nearest_entity = nearbyEntitiesAll.length > 0
@@ -1149,6 +1198,8 @@ function getObservation() {
     on_ground: Boolean(bot.entity.onGround),
     health: Number.isFinite(bot.health) ? bot.health : null,
     hunger: Number.isFinite(bot.food) ? bot.food : null,
+    status_effects: readStatusEffects(bot.entity, bot.registry),
+    recent_damage_sources: recentDamageSourceSnapshot,
 
     environment: {
       block_below: blockBelow ? blockBelow.name : null,
@@ -1243,8 +1294,11 @@ function observe() {
     recordEvent("movement_control_state", movementState);
   }
 
-  console.log("\n[MINEBRAIN OBSERVATION]");
-  console.log(JSON.stringify(observation, null, 2));
+  // Full observation dumps are opt-in. Normal PowerShell output stays to
+  // one-line, high-value events emitted through the compact body logger.
+  if (process.env.MINEBRAIN_BODY_LOG_LEVEL === "verbose") {
+    console.log("[OBSERVATION]", JSON.stringify(observation));
+  }
 
   const currentNearbyIds = new Set();
 
@@ -1732,8 +1786,8 @@ function startBody() {
   memory.setActionHandler(applyAction);
 
   bot = mineflayer.createBot({
-    host: "127.0.0.1",
-    port: 25565,
+    host: process.env.MINEBRAIN_MC_HOST || "127.0.0.1",
+    port: Number.parseInt(process.env.MINEBRAIN_MC_PORT, 10) || 25565,
     username: "MINEBRAIN",
     auth: "offline",
     version: "1.21.11"
@@ -1741,13 +1795,10 @@ function startBody() {
   bot.loadPlugin(pathfinder);
 
   bot.once("login", () => {
-    console.log("[MINEBRAIN] Logged in.");
     recordEvent("logged_in");
   });
 
   bot.once("spawn", () => {
-    console.log("[MINEBRAIN] Spawned. Neural policy and world sensors enabled.");
-
     if (!blockInteraction) {
       blockInteraction = createBlockInteraction(bot, { recordEvent });
     }
@@ -1831,6 +1882,55 @@ function startBody() {
     observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
   });
 
+  bot.on("entityHurt", (entity, source) => {
+    if (!bot || entity !== bot.entity || !source || !source.name) return;
+    const registryEntity = bot.registry && bot.registry.entitiesByName
+      ? bot.registry.entitiesByName[source.name]
+      : null;
+    const observedAt = Date.now();
+    const sourceRecord = {
+      name: String(source.name),
+      entity_type_id: registryEntity && Number.isInteger(registryEntity.id)
+        ? registryEntity.id
+        : null,
+      type: source.type || "unknown",
+      username: source.username || null,
+      observed_at_ms: observedAt
+    };
+    recentDamageSources.push(sourceRecord);
+    while (recentDamageSources.length > DAMAGE_SOURCE_MEMORY_LIMIT) {
+      recentDamageSources.shift();
+    }
+    recordEvent("damage_taken", {
+      source_name: sourceRecord.name,
+      source_type: sourceRecord.type,
+      source_type_id: sourceRecord.entity_type_id
+    });
+  });
+
+  bot.on("entityEffect", (entity, effect) => {
+    if (!bot || entity !== bot.entity) return;
+    const normalized = normalizeStatusEffect(effect, bot.registry);
+    if (!normalized) return;
+    recordEvent("status_effect_applied", {
+      effect_name: normalized.name,
+      effect_id: normalized.id,
+      amplifier: normalized.amplifier,
+      duration: normalized.duration
+    });
+  });
+
+  bot.on("entityEffectEnd", (entity, effect) => {
+    if (!bot || entity !== bot.entity) return;
+    const normalized = normalizeStatusEffect(effect, bot.registry);
+    if (!normalized) return;
+    recordEvent("status_effect_ended", {
+      effect_name: normalized.name,
+      effect_id: normalized.id,
+      amplifier: normalized.amplifier
+    });
+  });
+
   bot.on("health", () => {
     const currentHealth = bot.health;
     const currentFood = bot.food;
@@ -1870,6 +1970,12 @@ function startBody() {
   });
 
   bot.on("death", () => {
+    const deathContext = {
+      recent_damage_sources: readRecentDamageSources(),
+      status_effects: readStatusEffects(bot.entity, bot.registry),
+      environment: readDeathEnvironmentSnapshot()
+    };
+    recentDamageSources.length = 0;
     if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
     if (blockInteraction && blockInteraction.isBusy()) {
@@ -1878,10 +1984,11 @@ function startBody() {
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
-    recordEvent("death");
+    recordEvent("death", { death_context: deathContext });
   });
 
   bot.on("respawn", () => {
+    recentDamageSources.length = 0;
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
 
@@ -1910,12 +2017,10 @@ function startBody() {
   });
 
   bot.on("error", error => {
-    console.error("[MINEBRAIN ERROR]", error.message);
     recordEvent("adapter_error", { message: error.message });
   });
 
   bot.on("end", () => {
-    console.log("[MINEBRAIN] Disconnected.");
 
     if (commandTimer) clearInterval(commandTimer);
     commandTimer = null;

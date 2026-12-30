@@ -60,7 +60,13 @@ class CognitiveMemoryTests(unittest.TestCase):
 
     def test_association_is_learned_from_outcome_not_entity_name(self) -> None:
         previous = self.observation(731, health=20.0)
+        previous["recent_damage_sources"] = [{
+            "name": "unfamiliar_registry_entry",
+            "entity_type_id": 731,
+            "type": "mob",
+        }]
         current = self.observation(731, health=18.0)
+        current["recent_damage_sources"] = previous["recent_damage_sources"]
         self.record_observation(1, previous)
         self.record_observation(2, current)
 
@@ -100,6 +106,81 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertAlmostEqual(context["entity_features"][3], 0.25)
         self.assertEqual(context["salient_entities"][0]["entity_type_id"], 731)
 
+    def test_same_damage_source_event_is_not_counted_twice_across_frames(self) -> None:
+        previous = self.observation(731, health=20.0)
+        current = self.observation(731, health=18.0)
+        current["recent_damage_sources"] = [{
+            "name": "zombie",
+            "entity_type_id": 54,
+            "type": "mob",
+            "observed_at_ms": 123456789,
+            "age_ms": 100,
+        }]
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+
+        self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.21,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+        )
+
+        repeated_previous = current
+        repeated_current = {
+            **current,
+            "recent_damage_sources": [{
+                **current["recent_damage_sources"][0],
+                "age_ms": 900,
+            }],
+        }
+        self.record_observation(3, repeated_current)
+        self.memory.learn_transition(
+            repeated_previous,
+            repeated_current,
+            reward=-0.01,
+            reward_components={"step_cost": -0.01},
+            done=False,
+            observation_sequence=2,
+        )
+
+        source_entity = self.connection.execute(
+            """
+            SELECT observations, harm_count, death_count
+            FROM entity_associations
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 54),
+        ).fetchone()
+        self.assertEqual(source_entity["observations"], 1)
+        self.assertEqual(source_entity["harm_count"], 1)
+        self.assertEqual(source_entity["death_count"], 0)
+
+        nearby_entity = self.connection.execute(
+            """
+            SELECT observations, harm_count, death_count
+            FROM entity_associations
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 731),
+        ).fetchone()
+        self.assertEqual(nearby_entity["observations"], 2)
+        self.assertEqual(nearby_entity["harm_count"], 0)
+        self.assertEqual(nearby_entity["death_count"], 0)
+
+        damage_cue = self.connection.execute(
+            """
+            SELECT observations, negative_count
+            FROM nel_concept_associations
+            WHERE agent_id = ? AND concept_key = ?
+            """,
+            ("minebrain-test", "damage_source:zombie"),
+        ).fetchone()
+        self.assertEqual(damage_cue["observations"], 1)
+        self.assertEqual(damage_cue["negative_count"], 1)
+
     def test_repeated_safe_exposure_reduces_learned_harm_estimate(self) -> None:
         entity_id = 911
         for sequence in range(1, 13):
@@ -120,7 +201,13 @@ class CognitiveMemoryTests(unittest.TestCase):
 
     def test_semantic_association_survives_memory_recreation(self) -> None:
         previous = self.observation(812, health=20.0)
+        previous["recent_damage_sources"] = [{
+            "name": "unfamiliar_registry_entry",
+            "entity_type_id": 812,
+            "type": "mob",
+        }]
         current = self.observation(812, health=18.0)
+        current["recent_damage_sources"] = previous["recent_damage_sources"]
         self.record_observation(1, previous)
         self.record_observation(2, current)
         self.memory.learn_transition(
@@ -142,6 +229,11 @@ class CognitiveMemoryTests(unittest.TestCase):
 
     def test_death_is_preserved_as_a_compact_episode_reference(self) -> None:
         previous = self.observation(731, health=1.0)
+        previous["recent_damage_sources"] = [{
+            "name": "unfamiliar_registry_entry",
+            "entity_type_id": 731,
+            "type": "mob",
+        }]
         self.record_observation(1, previous)
         result = self.memory.learn_transition(
             previous,
@@ -404,6 +496,119 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(after["negative_count"], 4)
         self.assertLess(after["risk_signal"], before["risk_signal"])
 
+    def test_death_credits_repeated_recent_context_and_active_status_effects(self) -> None:
+        earlier = {
+            "health": 20.0,
+            "hunger": 18,
+            "environment": {
+                "block_below": "lava",
+                "weather": "rain",
+                "dimension": "the_nether",
+            },
+            "status_effects": [{
+                "id": 17,
+                "name": "hunger",
+                "amplifier": 0,
+                "duration": 180,
+            }],
+            "nearby_entities": [],
+        }
+        middle = {
+            **earlier,
+            "health": 10.0,
+            "hunger": 12,
+            "environment": {
+                "block_below": "lava",
+                "weather": "rain",
+                "dimension": "overworld",
+            },
+            "recent_damage_sources": [{"name": "zombie", "entity_type_id": 54}],
+        }
+        final = {
+            **middle,
+            "health": 1.0,
+            "hunger": 2,
+            "environment": {
+                "block_below": "stone",
+                "weather": "clear",
+                "dimension": "overworld",
+            },
+        }
+
+        for sequence, observation in enumerate((earlier, middle, final), start=1):
+            self.record_observation(sequence, observation)
+            self.memory.observe(observation, sequence=sequence)
+
+        result = self.memory.learn_transition(
+            final,
+            final,
+            reward=-8.0,
+            reward_components={"death": -8.0},
+            done=True,
+            observation_sequence=3,
+            policy_action_attempted=False,
+        )
+
+        rows = {
+            row["concept_key"]: dict(row)
+            for row in self.connection.execute(
+                """
+                SELECT concept_key, observations, negative_count, death_count
+                FROM nel_concept_associations
+                WHERE agent_id = ?
+                """,
+                ("minebrain-test",),
+            )
+        }
+        self.assertEqual(rows["environment:block_below:lava"]["death_count"], 1)
+        self.assertEqual(rows["environment:weather:rain"]["death_count"], 1)
+        self.assertEqual(rows["status_effect:hunger"]["death_count"], 1)
+        self.assertEqual(rows["damage_source:zombie"]["death_count"], 1)
+        self.assertNotIn("environment:dimension:the_nether", rows)
+        self.assertEqual(rows["outcome:death"]["death_count"], 1)
+        self.assertIn("environment:block_below:lava", result["death_credit_concepts"])
+        self.assertEqual(result["death_credit_window_observations"], 3)
+
+        recalled = self.memory.build_context(final)
+        self.assertEqual(recalled["death_experience"]["observed_deaths"], 1)
+        self.assertTrue(recalled["death_experience"]["death_is_negative"])
+        # The old life's short-term context is cleared after recording death.
+        self.assertEqual(len(self.memory.working), 0)
+
+    def test_terminal_refresh_updates_last_frame_without_double_counting(self) -> None:
+        initial = {
+            "health": 2.0,
+            "hunger": 4,
+            "environment": {"block_below": "stone"},
+            "nearby_entities": [],
+        }
+        self.record_observation(1, initial)
+        self.memory.observe(initial, sequence=1)
+        before_size = len(self.memory.working)
+
+        terminal = {
+            **initial,
+            "environment": {"block_below": "lava"},
+            "recent_damage_sources": [{
+                "name": "zombie", "entity_type_id": 54, "type": "mob"
+            }],
+        }
+        self.memory.refresh_latest_observation(terminal)
+        self.assertEqual(len(self.memory.working), before_size)
+
+        result = self.memory.learn_transition(
+            terminal,
+            terminal,
+            reward=-8.0,
+            reward_components={"death": -8.0},
+            done=True,
+            observation_sequence=1,
+            policy_action_attempted=False,
+        )
+        self.assertIn("environment:block_below:lava", result["death_credit_concepts"])
+        self.assertIn("damage_source:zombie", result["death_credit_concepts"])
+        self.assertEqual(result["death_credit_window_observations"], 1)
+
     def test_unattempted_death_learns_environment_but_does_not_blame_nearby_mob(self) -> None:
         previous = {
             "health": 2.0,
@@ -428,8 +633,8 @@ class CognitiveMemoryTests(unittest.TestCase):
 
         self.assertTrue(result["death_observed"])
         self.assertTrue(result["episode_stored"])
-        self.assertEqual(result["entity_types_updated"], 0)
-        self.assertEqual(result["context_concepts_updated"], 3)
+        self.assertEqual(result["entity_types_updated"], 1)
+        self.assertEqual(result["context_concepts_updated"], 4)
         linked_entities = self.connection.execute(
             "SELECT COUNT(*) FROM episode_entity_links WHERE agent_id = ?",
             ("minebrain-test",),
@@ -437,13 +642,16 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(linked_entities, 0)
         entity_row = self.connection.execute(
             """
-            SELECT observations, harm_count
+            SELECT observations, harm_count, death_count
             FROM entity_associations
             WHERE agent_id = ? AND entity_type_id = ?
             """,
             ("minebrain-test", 731),
         ).fetchone()
-        self.assertIsNone(entity_row)
+        self.assertIsNotNone(entity_row)
+        self.assertEqual(entity_row["observations"], 1)
+        self.assertEqual(entity_row["harm_count"], 0)
+        self.assertEqual(entity_row["death_count"], 0)
 
         concepts = {
             row["concept_key"]: row["negative_count"]
@@ -498,15 +706,19 @@ class CognitiveMemoryTests(unittest.TestCase):
 
         rows = self.connection.execute(
             """
-            SELECT entity_type_id, observations, harm_count, health_loss_total
+            SELECT entity_type_id, observations, harm_count, health_loss_total, death_count
             FROM entity_associations
             WHERE agent_id = ?
             ORDER BY entity_type_id
             """,
             ("minebrain-test",),
         ).fetchall()
-        self.assertEqual(result["entity_types_updated"], 0)
-        self.assertEqual(rows, [])
+        self.assertEqual(result["entity_types_updated"], 2)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["harm_count"] == 0 for row in rows))
+        self.assertTrue(all(row["death_count"] == 0 for row in rows))
+        # Visible mobs receive safe exposure counts, not harm labels, without
+        # explicit damage-source evidence.
 
         self.assertGreater(result["salience"], 0.65)
         episode_links = self.connection.execute(
