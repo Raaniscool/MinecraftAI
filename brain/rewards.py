@@ -88,6 +88,8 @@ class ExplorationReward:
             isinstance(sequence, bool)
             or not isinstance(sequence, int)
             or sequence < 1
+            or isinstance(expected_observation_sequence, bool)
+            or not isinstance(expected_observation_sequence, int)
             or expected_observation_sequence != sequence
         ):
             return
