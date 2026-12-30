@@ -29,6 +29,7 @@ const { createEntityAttack } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
+const { createPolicyMovementFeedback } = require("./policy_movement_feedback");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const { scanNavigation } = require("./navigation_sensors");
 const {
@@ -97,6 +98,7 @@ let craftingAutonomy = null;
 let interactability = null;
 let entityAttack = null;
 let movementAuthority = null;
+let policyMovementFeedback = null;
 let activeMovementLease = null;
 let pathfinderMovementLease = null;
 let lastMovementStateSignature = null;
@@ -143,6 +145,7 @@ function canResumeNavigation(windowOpen = false) {
 }
 
 function clearControls() {
+  if (policyMovementFeedback) policyMovementFeedback.endAction("controls_cleared");
   if (bot) {
     try {
       if (typeof bot.clearControlStates === "function") {
@@ -1020,6 +1023,10 @@ function applyAction(action, policy, observationSequence) {
     return;
   }
   activeMovementLease = movementLease;
+  if (!policyMovementFeedback) {
+    policyMovementFeedback = createPolicyMovementFeedback({ recordEvent });
+  }
+  policyMovementFeedback.beginAction(action.name, bot.entity.position);
 
   for (const control of controlList) {
     bot.setControlState(control, true);
@@ -1189,6 +1196,7 @@ function observe() {
   if (!observation) return;
 
   lastObservation = observation;
+  if (policyMovementFeedback) policyMovementFeedback.observe(bot.entity.position);
 
   const inventory = observation.inventory || createInventorySnapshot(bot);
   const signature = inventorySignature(inventory);
@@ -1758,6 +1766,9 @@ function startBody() {
     if (!movementAuthority) {
       movementAuthority = createMovementAuthority({ recordEvent });
     }
+    if (!policyMovementFeedback) {
+      policyMovementFeedback = createPolicyMovementFeedback({ recordEvent });
+    }
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
@@ -1849,6 +1860,7 @@ function startBody() {
   });
 
   bot.on("death", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("death");
     if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
     if (blockInteraction && blockInteraction.isBusy()) {
@@ -1861,6 +1873,7 @@ function startBody() {
   });
 
   bot.on("respawn", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("respawn");
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
 
