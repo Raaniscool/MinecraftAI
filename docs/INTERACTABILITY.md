@@ -6,10 +6,11 @@ The neural policy chooses which action to take and which observed target or inve
 
 ## Policy actions
 
-The current 23-action ActorCritic policy exposes:
+The current 25-action ActorCritic policy exposes:
 
 **Movement**
 - `idle`, `forward`, `backward`, `strafe_left`, `strafe_right`, `jump`, and `forward_jump`.
+- `sneak_forward` (forward movement while holding sneak/shift) and `sprint_forward` (forward movement while holding sprint).
 - `look_left` and `look_right`.
 
 **Inventory and interaction**
@@ -19,7 +20,7 @@ The current 23-action ActorCritic policy exposes:
 **World actions**
 - `interact_entity`, `attack_entity`, `craft_item`, `gather_resource`, `eat_food`, `investigate`, and `place_block`.
 
-The body adapter's cleanup list includes Mineflayer's `sneak` and `sprint` controls so they can be released safely, but neither is currently a selectable neural-policy action. There is no standalone sneak/shift or sprint action in the 23-action vocabulary.
+The body adapter also supports Mineflayer's `sneak` and `sprint` controls as part of the two new selectable movement actions. These are forward-only combinations for now; standalone sneak-in-place, sneak-strafe, and sprint-direction variants are not yet in the action vocabulary. v10 checkpoints are migrated to v11 by preserving the original 23 policy outputs and initializing the two new logits to zero.
 
 For `place_block`, the policy chooses a nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks and reports registry-backed block items from inventory, including non-full blocks such as torches. The policy can choose from main inventory, hotbar, and offhand slots (9 through 45).
 
