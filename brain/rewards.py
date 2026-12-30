@@ -32,9 +32,12 @@ class ExplorationReward:
     LOW_HEALTH_STEP_COST = 0.10
     LOW_HUNGER_STEP_COST = 0.06
     DEATH_PENALTY = 8.0
+    MOVEMENT_STALL_PENALTY = -0.20
+
     def __init__(self) -> None:
         self.visited_cells: set[tuple[int, int]] = set()
         self.initialized = False
+        self._movement_stall_sequences: set[int] = set()
 
     @staticmethod
     def _valid_scalar(value: Any) -> bool:
@@ -71,18 +74,31 @@ class ExplorationReward:
         *,
         expected_observation_sequence: int | None,
     ) -> None:
-        """Keep action telemetry separate from intrinsic reward.
+        """Attach a measured policy movement stall to its matching transition.
 
-        A command succeeding is not inherently good: the selected action may
-        have had a poor consequence. Reward is derived from observed state
-        changes and terminal outcomes, never from the action's name or status.
+        Only a stall event whose observation sequence matches the currently
+        pending neural-policy decision may affect PPO. The event does not pick
+        an alternative action; it supplies outcome feedback for the action
+        that was actually selected.
         """
-        return
+        if not isinstance(event, dict) or event.get("event_type") != "policy_movement_stalled":
+            return
+        sequence = event.get("observation_sequence")
+        if (
+            isinstance(sequence, bool)
+            or not isinstance(sequence, int)
+            or sequence < 1
+            or expected_observation_sequence != sequence
+        ):
+            return
+        self._movement_stall_sequences.add(sequence)
 
     def step_reward(
         self,
         previous: dict[str, Any],
         current: dict[str, Any],
+        *,
+        observation_sequence: int | None = None,
     ) -> tuple[float, dict[str, float]]:
         self.observe_initial(previous)
         reward = -self.STEP_COST
@@ -94,7 +110,17 @@ class ExplorationReward:
             "low_health_state": 0.0,
             "low_hunger_state": 0.0,
             "task_outcome": 0.0,
+            "movement_stall": 0.0,
         }
+
+        if (
+            isinstance(observation_sequence, int)
+            and not isinstance(observation_sequence, bool)
+            and observation_sequence in self._movement_stall_sequences
+        ):
+            components["movement_stall"] = self.MOVEMENT_STALL_PENALTY
+            reward += self.MOVEMENT_STALL_PENALTY
+            self._movement_stall_sequences.discard(observation_sequence)
 
         cell = self._cell(current)
         if cell not in self.visited_cells:
