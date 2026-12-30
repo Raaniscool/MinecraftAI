@@ -27,6 +27,20 @@ ACTION_NAMES = (
     "investigate",
     "attack_entity",
     "place_block",
+    "sneak_forward",
+    "sprint_forward",
+    "sneak",
+    "backward_jump",
+    "sneak_backward",
+    "sneak_left",
+    "sneak_right",
+    "sprint_left",
+    "sprint_right",
+    "sprint_jump",
+    "look_up",
+    "look_down",
+    "swim_up",
+    "swim_down",
 )
 
 PARAMETER_HEAD_SIZES = {
@@ -196,7 +210,7 @@ def build_action_masks(
 
     nearby_entities = _as_list(observation.get("nearby_entities"))
     interactable_entity_available = False
-    non_player_entity_available = False
+    attackable_entity_available = False
     for index, entity in enumerate(nearby_entities[: len(entity_mask)]):
         if not isinstance(entity, dict):
             continue
@@ -204,15 +218,22 @@ def build_action_masks(
         entity_id = entity.get("entity_id")
         valid_identity = (
             isinstance(entity_id, int)
+            and not isinstance(entity_id, bool)
             and isinstance(distance, (int, float))
+            and not isinstance(distance, bool)
+            and math.isfinite(float(distance))
             and 0.0 <= float(distance) <= 4.5
         )
+        is_non_player = (
+            not entity.get("username") and entity.get("type") != "player"
+        )
+        is_attackable_mob = is_non_player and entity.get("type") == "mob"
         if valid_identity and entity.get("interactable") is True:
             interactable_entity_available = True
-        if valid_identity and not entity.get("username") and entity.get("type") != "player":
-            non_player_entity_available = True
+        if valid_identity and is_attackable_mob:
+            attackable_entity_available = True
         selected_target = (
-            not entity.get("username") and entity.get("type") != "player"
+            is_attackable_mob
             if action_name == "attack_entity"
             else entity.get("interactable") is True
         )
@@ -375,7 +396,7 @@ def build_action_masks(
     action_mask[ACTION_NAMES.index("attack_entity")] = (
         not is_open and (
             any(entity_mask) if action_name == "attack_entity"
-            else non_player_entity_available
+            else attackable_entity_available
         )
     )
 

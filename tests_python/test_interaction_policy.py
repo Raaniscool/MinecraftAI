@@ -119,6 +119,7 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "entity_id": 33,
                 "entity_type_id": 120,
                 "name": "villager",
+                "type": "mob",
                 "position": {"x": 2.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
                 "interactable": True,
@@ -127,6 +128,7 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "entity_id": 99,
                 "entity_type_id": 54,
                 "name": "zombie",
+                "type": "mob",
                 "position": {"x": 3.0, "y": 64.0, "z": 1.0},
                 "distance": 2.0,
                 "interactable": False,
@@ -340,8 +342,10 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(placement["inventory_slot"][36])
         self.assertTrue(placement["inventory_slot"][45])
 
-    def test_attack_target_mask_allows_non_players_and_excludes_players(self) -> None:
+    def test_attack_target_mask_allows_mobs_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
+        for entity in observation["nearby_entities"]:
+            entity["type"] = "mob"
         masks = build_action_masks(observation)
         self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
 
@@ -358,6 +362,23 @@ class InteractionPolicyTests(unittest.TestCase):
         observation["nearby_entities"][1]["distance"] = 6.0
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+
+    def test_attack_target_mask_rejects_non_mob_entities(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["nearby_entities"] = [{
+            "entity_id": 401,
+            "entity_type_id": 1,
+            "name": "item",
+            "type": "object",
+            "distance": 1.0,
+            "interactable": False,
+        }]
+
+        masks = build_action_masks(observation)
+        attack = build_action_masks(observation, action_name="attack_entity")
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertFalse(attack["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertFalse(any(attack["entity_index"]))
 
     def test_policy_parameter_masks_expose_exact_targets_for_strategy_actions(self) -> None:
         observation = make_observation(window_open=False)
@@ -385,6 +406,15 @@ class InteractionPolicyTests(unittest.TestCase):
 
         masks = build_action_masks(observation)
         self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
+
+    def test_movement_control_combinations_are_neural_policy_selectable(self) -> None:
+        observation = make_observation(window_open=False)
+        masks = build_action_masks(observation)
+        movement_actions = ("sneak_forward", "sprint_forward", "sneak", "backward_jump", "sneak_backward", "sneak_left", "sneak_right", "sprint_left", "sprint_right", "sprint_jump", "look_up", "look_down", "swim_up", "swim_down")
+        for action_name in movement_actions:
+            with self.subTest(action=action_name):
+                self.assertIn(action_name, ACTION_NAMES)
+                self.assertTrue(masks["action"][ACTION_NAMES.index(action_name)])
 
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
