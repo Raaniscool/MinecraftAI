@@ -410,10 +410,11 @@ class InteractionPolicyTests(unittest.TestCase):
     def test_movement_control_combinations_are_neural_policy_selectable(self) -> None:
         observation = make_observation(window_open=False)
         masks = build_action_masks(observation)
-        self.assertIn("sneak_forward", ACTION_NAMES)
-        self.assertIn("sprint_forward", ACTION_NAMES)
-        self.assertTrue(masks["action"][ACTION_NAMES.index("sneak_forward")])
-        self.assertTrue(masks["action"][ACTION_NAMES.index("sprint_forward")])
+        movement_actions = ("sneak_forward", "sprint_forward", "sneak", "backward_jump", "sneak_backward", "sneak_left", "sneak_right", "sprint_left", "sprint_right", "sprint_jump", "look_up", "look_down", "swim_up", "swim_down")
+        for action_name in movement_actions:
+            with self.subTest(action=action_name):
+                self.assertIn(action_name, ACTION_NAMES)
+                self.assertTrue(masks["action"][ACTION_NAMES.index(action_name)])
 
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
