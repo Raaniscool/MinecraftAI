@@ -35,7 +35,7 @@ LEGACY_V11_ACTION_NAMES = tuple(
 )
 LEGACY_V10_MODEL_VERSION = 10
 LEGACY_V10_ACTION_NAMES = tuple(
-    name for name in ACTION_NAMES
+    name for name in LEGACY_V11_ACTION_NAMES
     if name not in {"sneak_forward", "sprint_forward"}
 )
 LEGACY_V9_MODEL_VERSION = 9
