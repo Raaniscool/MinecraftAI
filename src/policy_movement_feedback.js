@@ -31,6 +31,7 @@ function createPolicyMovementFeedback(options = {}) {
   let lastPosition = null;
   let noProgressSamples = 0;
   let lastStallReported = false;
+  let awaitingRecovery = false;
   let actionActive = false;
   let lastActionEndedAt = 0;
 
@@ -47,6 +48,7 @@ function createPolicyMovementFeedback(options = {}) {
     lastPosition = null;
     noProgressSamples = 0;
     lastStallReported = false;
+    awaitingRecovery = false;
     actionActive = false;
     lastActionEndedAt = 0;
   }
@@ -55,12 +57,15 @@ function createPolicyMovementFeedback(options = {}) {
     const nextName = MOVEMENT_ACTIONS.has(name) ? name : null;
     const nextGroup = nextName ? MOVEMENT_GROUPS[nextName] : null;
     const now = clock();
-    const canContinue = nextGroup && nextGroup === movementGroup &&
+    const withinContinuity = lastActionEndedAt > 0 &&
       now - lastActionEndedAt >= 0 && now - lastActionEndedAt <= continuityMs;
+    const wasStalled = lastStallReported || awaitingRecovery;
+    const canContinue = nextGroup && nextGroup === movementGroup && withinContinuity;
 
     if (!canContinue) {
       noProgressSamples = 0;
       lastStallReported = false;
+      awaitingRecovery = Boolean(nextGroup && wasStalled && withinContinuity);
       lastPosition = nextGroup ? readPosition(position) : null;
     }
 
@@ -92,9 +97,10 @@ function createPolicyMovementFeedback(options = {}) {
     const distance = Math.hypot(current.x - lastPosition.x, current.z - lastPosition.z);
     lastPosition = current;
     if (distance >= progressEpsilon) {
-      const recovered = lastStallReported;
+      const recovered = lastStallReported || awaitingRecovery;
       noProgressSamples = 0;
       lastStallReported = false;
+      awaitingRecovery = false;
       if (recovered) {
         recordEvent("policy_movement_recovered", {
           action_name: actionName,
