@@ -225,7 +225,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             payload = message["payload"]
             event_name = payload.get("event_type", "unknown")
             logging.info("Saved event: %s", event_name)
-            if event_name in {"neural_action_outcome", "policy_movement_stalled"}:
+            if event_name == "policy_movement_stalled":
                 reward_tracker.observe_event(
                     payload,
                     expected_observation_sequence=(
