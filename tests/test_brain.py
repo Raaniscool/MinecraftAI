@@ -171,6 +171,50 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(tuple(logits.shape), (2, len(ACTION_NAMES)))
         self.assertEqual(tuple(values.shape), (2,))
 
+    def test_v10_checkpoint_migrates_with_zero_initialized_sneak_and_sprint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline_path = root / "minebrain_actor_critic_v11.pt"
+            trained_path = root / "minebrain_ppo_v11.pt"
+            old_model = ActorCritic()
+            old_state = {
+                name: value.detach().clone()
+                for name, value in old_model.state_dict().items()
+            }
+            legacy_count = len(LEGACY_V10_ACTION_NAMES)
+            old_state["policy_head.weight"] = old_state["policy_head.weight"][:legacy_count].clone()
+            old_state["policy_head.bias"] = old_state["policy_head.bias"][:legacy_count].clone()
+            torch.save({
+                "model_version": 10,
+                "observation_size": OBSERVATION_SIZE,
+                "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
+                "action_names": LEGACY_V10_ACTION_NAMES,
+                "trained": False,
+                "model_state_dict": old_state,
+            }, baseline_path)
+
+            agent = BrainAgent(
+                seed=7,
+                checkpoint_path=baseline_path,
+                trained_checkpoint_path=trained_path,
+            )
+            migrated = torch.load(baseline_path, map_location="cpu", weights_only=True)
+            self.assertEqual(migrated["model_version"], MODEL_VERSION)
+            self.assertEqual(tuple(migrated["action_names"]), ACTION_NAMES)
+            for name in LEGACY_V10_ACTION_NAMES:
+                index = LEGACY_V10_ACTION_NAMES.index(name)
+                self.assertTrue(torch.equal(
+                    agent.model.policy_head.weight[ACTION_NAMES.index(name)],
+                    old_state["policy_head.weight"][index],
+                ))
+            for name in ("sneak_forward", "sprint_forward"):
+                index = ACTION_NAMES.index(name)
+                self.assertTrue(torch.equal(
+                    agent.model.policy_head.weight[index],
+                    torch.zeros_like(agent.model.policy_head.weight[index]),
+                ))
+                self.assertEqual(float(agent.model.policy_head.bias[index]), 0.0)
+
     def test_agent_returns_allowlisted_action(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -184,7 +228,11 @@ class BrainTests(unittest.TestCase):
             self.assertIn(decision["action_index"], range(len(ACTION_NAMES)))
             self.assertEqual(
                 decision["duration_ticks"],
-                8 if decision["action_index"] < 9 else 1,
+                8 if decision["action_name"] in {
+                    "idle", "forward", "backward", "strafe_left",
+                    "strafe_right", "jump", "forward_jump",
+                    "sneak_forward", "sprint_forward",
+                } else 1,
             )
             self.assertTrue(math.isfinite(decision["log_probability"]))
             self.assertTrue(math.isfinite(decision["value_estimate"]))
