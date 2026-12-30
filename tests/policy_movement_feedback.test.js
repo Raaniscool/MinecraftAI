@@ -4,9 +4,18 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { createPolicyMovementFeedback } = require("../src/policy_movement_feedback");
 
-test("reports repeated horizontal non-progress without changing the action", () => {
+function createHarness() {
   const events = [];
-  const feedback = createPolicyMovementFeedback({ recordEvent(name, details) { events.push({ name, details }); } });
+  let now = 1000;
+  const feedback = createPolicyMovementFeedback({
+    clock: () => now,
+    recordEvent(name, details) { events.push({ name, details }); }
+  });
+  return { feedback, events, advance(ms) { now += ms; } };
+}
+
+test("reports repeated horizontal non-progress without changing the action", () => {
+  const { feedback, events } = createHarness();
   feedback.beginAction("forward_jump", { x: 1, y: 64, z: 1 });
   feedback.observe({ x: 1, y: 65, z: 1 });
   feedback.observe({ x: 1, y: 64, z: 1 });
@@ -16,9 +25,27 @@ test("reports repeated horizontal non-progress without changing the action", () 
   assert.equal(events[0].details.action_name, "forward_jump");
 });
 
+test("carries a stall streak across repeated short forward actions", () => {
+  const { feedback, events, advance } = createHarness();
+  feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.endAction("controls_cleared");
+
+  advance(1000);
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 65, z: 0 });
+  feedback.endAction("controls_cleared");
+
+  advance(1000);
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 });
+  const result = feedback.observe({ x: 0, y: 65, z: 0 });
+
+  assert.equal(result.stalled, true);
+  assert.equal(events.filter(event => event.name === "policy_movement_stalled").length, 1);
+});
+
 test("reports recovery after horizontal progress resumes", () => {
-  const events = [];
-  const feedback = createPolicyMovementFeedback({ recordEvent(name, details) { events.push({ name, details }); } });
+  const { feedback, events } = createHarness();
   feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
   feedback.observe({ x: 0, y: 64, z: 0 });
   feedback.observe({ x: 0, y: 64, z: 0 });
@@ -28,8 +55,7 @@ test("reports recovery after horizontal progress resumes", () => {
 });
 
 test("does not treat vertical jumping as horizontal progress", () => {
-  const events = [];
-  const feedback = createPolicyMovementFeedback({ recordEvent(name, details) { events.push({ name, details }); } });
+  const { feedback, events } = createHarness();
   feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 });
   feedback.observe({ x: 0, y: 65, z: 0 });
   feedback.observe({ x: 0, y: 64, z: 0 });
@@ -37,15 +63,26 @@ test("does not treat vertical jumping as horizontal progress", () => {
   assert.equal(events.some(event => event.name === "policy_movement_stalled"), true);
 });
 
-test("ignores non-translation actions and resets cleanly between actions", () => {
-  const events = [];
-  const feedback = createPolicyMovementFeedback({ recordEvent(name, details) { events.push({ name, details }); } });
-  feedback.beginAction("idle", { x: 0, y: 64, z: 0 });
-  assert.equal(feedback.observe({ x: 0, y: 64, z: 0 }).checked, false);
+test("resets after death or a changed movement direction", () => {
+  const { feedback, events, advance } = createHarness();
   feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
   feedback.observe({ x: 0, y: 64, z: 0 });
-  feedback.endAction("test_reset");
+  feedback.endAction("death");
+
+  advance(100);
   feedback.beginAction("strafe_left", { x: 0, y: 64, z: 0 });
-  assert.equal(feedback.observe({ x: 0, y: 64, z: 0 }).consecutive_no_progress_samples, 1);
-  assert.equal(events.some(event => event.name === "policy_movement_action_ended"), true);
+  const result = feedback.observe({ x: 0, y: 64, z: 0 });
+  assert.equal(result.consecutive_no_progress_samples, 1);
+  assert.equal(events.some(event => event.name === "policy_movement_action_ended" && event.details.reason === "death"), true);
+});
+
+test("expires a previous movement streak after a long idle gap", () => {
+  const { feedback, advance } = createHarness();
+  feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.endAction("controls_cleared");
+  advance(3000);
+  feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
+  const result = feedback.observe({ x: 0, y: 64, z: 0 });
+  assert.equal(result.consecutive_no_progress_samples, 1);
 });
