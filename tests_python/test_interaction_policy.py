@@ -407,7 +407,7 @@ class InteractionPolicyTests(unittest.TestCase):
         masks = build_action_masks(observation)
         self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
 
-    def test_sneak_and_sprint_forward_actions_are_selectable(self) -> None:
+    def test_movement_control_combinations_are_neural_policy_selectable(self) -> None:
         observation = make_observation(window_open=False)
         masks = build_action_masks(observation)
         self.assertIn("sneak_forward", ACTION_NAMES)
