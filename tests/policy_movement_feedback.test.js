@@ -16,32 +16,48 @@ function createHarness() {
 
 test("reports repeated horizontal non-progress without changing the action", () => {
   const { feedback, events } = createHarness();
-  feedback.beginAction("forward_jump", { x: 1, y: 64, z: 1 });
+  feedback.beginAction("forward_jump", { x: 1, y: 64, z: 1 }, 5);
   feedback.observe({ x: 1, y: 65, z: 1 });
   feedback.observe({ x: 1, y: 64, z: 1 });
   const result = feedback.observe({ x: 1, y: 65, z: 1 });
   assert.equal(result.stalled, true);
-  assert.equal(events.filter(event => event.name === "policy_movement_stalled").length, 1);
+  const stalls = events.filter(event => event.name === "policy_movement_stalled");
+  assert.equal(stalls.length, 1);
+  assert.equal(stalls[0].details.observation_sequence, 9);
   assert.equal(events[0].details.action_name, "forward_jump");
+  assert.equal(events[0].details.observation_sequence, 5);
 });
 
 test("carries a stall streak across repeated short forward actions", () => {
   const { feedback, events, advance } = createHarness();
-  feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
+  feedback.beginAction("forward", { x: 0, y: 64, z: 0 }, 7);
   feedback.observe({ x: 0, y: 64, z: 0 });
   feedback.endAction("controls_cleared");
 
   advance(1000);
-  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 });
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 }, 8);
   feedback.observe({ x: 0, y: 65, z: 0 });
   feedback.endAction("controls_cleared");
 
   advance(1000);
-  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 });
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 }, 9);
   const result = feedback.observe({ x: 0, y: 65, z: 0 });
 
   assert.equal(result.stalled, true);
   assert.equal(events.filter(event => event.name === "policy_movement_stalled").length, 1);
+});
+
+test("samples position briefly after the movement controls are cleared", () => {
+  const { feedback, events, advance } = createHarness();
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 }, 12);
+  feedback.endAction("controls_cleared");
+  advance(1000);
+  feedback.observe({ x: 0, y: 65, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 65, z: 0 });
+  const stalls = events.filter(event => event.name === "policy_movement_stalled");
+  assert.equal(stalls.length, 1);
+  assert.equal(stalls[0].details.observation_sequence, 12);
 });
 
 test("reports recovery after horizontal progress resumes", () => {
