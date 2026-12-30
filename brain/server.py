@@ -272,7 +272,10 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 )
 
             if event_name in ("death", "run_ended") and pending is not None:
-                reward, components = reward_tracker.terminal_reward(event_name)
+                reward, components = reward_tracker.terminal_reward(
+                    event_name,
+                    observation_sequence=pending["observation_sequence"],
+                )
                 self._finish_transition(
                     connection,
                     pending,
