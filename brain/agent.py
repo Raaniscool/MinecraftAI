@@ -309,7 +309,7 @@ class BrainAgent:
             ):
                 raise RuntimeError(f"{label} has incompatible legacy input weights.")
 
-            if not is_v10:
+            if not is_v10 and not is_v11:
                 widened = torch.zeros(
                     (first_layer.shape[0], OBSERVATION_SIZE),
                     dtype=first_layer.dtype,
@@ -392,7 +392,7 @@ class BrainAgent:
             self.checkpoint_path.with_name(
                 self.checkpoint_path.name.replace("_v12.pt", f"_v{version}.pt")
             )
-            for version in (10, 9, 8, 7, 6, 5)
+            for version in (11, 10, 9, 8, 7, 6, 5)
         ]
         source_path = next((
             candidate for candidate in [self.checkpoint_path, *legacy_paths]
@@ -414,7 +414,7 @@ class BrainAgent:
                 self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
                 logging.info(
-                    "Imported legacy baseline weights into v11; new action logits start at zero and legacy entity-action weights were reset when needed."
+                    "Imported legacy baseline weights into v12; new action logits start at zero and legacy entity-action weights were reset when needed."
                 )
                 return "migrated_legacy_baseline"
             return "loaded_untrained_baseline"
