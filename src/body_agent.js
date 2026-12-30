@@ -1026,7 +1026,7 @@ function applyAction(action, policy, observationSequence) {
   if (!policyMovementFeedback) {
     policyMovementFeedback = createPolicyMovementFeedback({ recordEvent });
   }
-  policyMovementFeedback.beginAction(action.name, bot.entity.position);
+  policyMovementFeedback.beginAction(action.name, bot.entity.position, observationSequence);
 
   for (const control of controlList) {
     bot.setControlState(control, true);
