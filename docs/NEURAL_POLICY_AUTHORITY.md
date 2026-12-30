@@ -24,7 +24,7 @@ The neural policy is the autonomous gameplay decision-maker. It chooses whether 
 
 - Removed the strategic safety override. No mob-distance, low-health, or group-size rule can force MINEBRAIN to flee, jump, or change direction.
 - Removed hard-coded hostile mob classification from policy observations. The policy receives nearby entity type IDs, positions, and distances without a hostile or attackable-hostile label.
-- Replaced the attack_hostile action with attack_entity. The policy can select any nearby non-player entity; the executor only revalidates identity, reach, visibility, and the attack API. It does not choose a target or equip a weapon.
+- Replaced the attack_hostile action with attack_entity. The policy can select any nearby non-player mob, without a hostile-versus-peaceful classification; the action mask and executor both reject players and non-mob entities, then revalidate identity, reach, visibility, and the attack API. The executor does not choose a target or equip a weapon.
 - Removed the peaceful-mob interaction allowlist. The policy can select any nearby non-player entity for the generic entity-interaction capability, and the adapter attempts only that selected entity.
 - Removed mob-name avoidance from pathfinding. Pathfinding is limited to an explicit operator destination and uses world geometry constraints, not a mob danger taxonomy.
 - Removed automatic pathfinder waypoint selection, compass-direction exploration, spawn-time navigation, and implicit roam fallbacks.
