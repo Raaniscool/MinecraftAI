@@ -67,6 +67,7 @@ test("resets after death or a changed movement direction", () => {
   const { feedback, events, advance } = createHarness();
   feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
   feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.endAction("controls_cleared");
   feedback.endAction("death");
 
   advance(100);
