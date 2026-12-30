@@ -407,6 +407,14 @@ class InteractionPolicyTests(unittest.TestCase):
         masks = build_action_masks(observation)
         self.assertTrue(masks["action"][ACTION_NAMES.index("eat_food")])
 
+    def test_sneak_and_sprint_forward_actions_are_selectable(self) -> None:
+        observation = make_observation(window_open=False)
+        masks = build_action_masks(observation)
+        self.assertIn("sneak_forward", ACTION_NAMES)
+        self.assertIn("sprint_forward", ACTION_NAMES)
+        self.assertTrue(masks["action"][ACTION_NAMES.index("sneak_forward")])
+        self.assertTrue(masks["action"][ACTION_NAMES.index("sprint_forward")])
+
     def test_model_outputs_factorized_action_and_parameter_logits(self) -> None:
         model = ActorCritic()
         observations = torch.zeros((2, OBSERVATION_SIZE), dtype=torch.float32)
