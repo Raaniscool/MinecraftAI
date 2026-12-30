@@ -170,8 +170,28 @@ class ExplorationReward:
 
         return reward, components
 
-    def terminal_reward(self, event_type: str) -> tuple[float, dict[str, float]]:
+    def terminal_reward(
+        self,
+        event_type: str,
+        *,
+        observation_sequence: int | None = None,
+    ) -> tuple[float, dict[str, float]]:
+        movement_stall = 0.0
+        if (
+            isinstance(observation_sequence, int)
+            and not isinstance(observation_sequence, bool)
+            and observation_sequence in self._movement_stall_sequences
+        ):
+            movement_stall = self.MOVEMENT_STALL_PENALTY
+            self._movement_stall_sequences.discard(observation_sequence)
+
         if event_type == "death":
             penalty = -self.DEATH_PENALTY
-            return penalty, {"death": penalty}
-        return 0.0, {"terminal": 0.0}
+            return penalty + movement_stall, {
+                "death": penalty,
+                "movement_stall": movement_stall,
+            }
+        return movement_stall, {
+            "terminal": 0.0,
+            "movement_stall": movement_stall,
+        }
