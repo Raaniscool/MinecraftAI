@@ -7,14 +7,21 @@ The neural policy chooses which action to take and which observed target or inve
 ## Policy actions
 
 The current 23-action ActorCritic policy exposes:
-- Inventory selection, equip, and unequip.
-- Container/window opening, slot clicks, and closing.
-- Block activation and generic block interaction operations.
-- `gather_resource` and `craft_item` with policy-selected candidate indices.
-- `place_block` with a policy-selected nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks and reports registry-backed block items from inventory, including non-full blocks such as torches. The policy can choose from main inventory, hotbar, and offhand slots (9 through 45).
-- `eat_food` with a policy-selected inventory slot.
-- `interact_entity` and `attack_entity` with a policy-selected nearby entity index.
-- `investigate` with a policy-selected curiosity-question index.
+
+**Movement**
+- `idle`, `forward`, `backward`, `strafe_left`, `strafe_right`, `jump`, and `forward_jump`.
+- `look_left` and `look_right`.
+
+**Inventory and interaction**
+- `inventory_select_hotbar`, `inventory_equip`, and `inventory_unequip`.
+- `open_interactable`, `window_click`, `window_close`, and `activate_block`.
+
+**World actions**
+- `interact_entity`, `attack_entity`, `craft_item`, `gather_resource`, `eat_food`, `investigate`, and `place_block`.
+
+The body adapter's cleanup list includes Mineflayer's `sneak` and `sprint` controls so they can be released safely, but neither is currently a selectable neural-policy action. There is no standalone sneak/shift or sprint action in the 23-action vocabulary.
+
+For `place_block`, the policy chooses a nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks and reports registry-backed block items from inventory, including non-full blocks such as torches. The policy can choose from main inventory, hotbar, and offhand slots (9 through 45).
 
 Dynamic masks report which parameter indices are currently available. They are validity checks, not preferences or priorities. The model chooses among the available actions and parameters.
 
@@ -28,9 +35,9 @@ This is a primitive placement capability, not a house-building planner. It does 
 
 ## Entity interactions and attacks
 
-Nearby entities are exposed using their registry type ID, name, type, relative position, and distance. There is no hard-coded hostile/safe entity label in the policy observation. The interaction and attack actions can target any nearby non-player entity in range. Player entities are excluded as a basic multiplayer boundary.
+Nearby entities are exposed using their registry type ID, name, type, relative position, and distance. There is no hard-coded hostile/safe entity label in the policy observation. `interact_entity` can target an observed, interactable non-player entity. `attack_entity` is limited to non-player entities whose Mineflayer type is `mob`; this includes peaceful mobs as well as hostile mobs, with no hostile-versus-peaceful classification. Player entities are excluded as a multiplayer boundary.
 
-The adapters recheck that the selected entity still exists, is within reach, and is visible. They then call the corresponding Mineflayer API. They do not select a different entity, choose a weapon, equip an item, or decide whether an interaction is strategically useful. Some entity types will not support a particular API operation; that failure is recorded for the policy and evaluation.
+The action mask and attack executor use the same mob-type requirement. The adapters also recheck that the selected entity still exists, is within reach, and is visible. They do not select a different entity, choose a weapon, equip an item, or decide whether an interaction is strategically useful.
 
 Attacking currently confirms that the attack command was issued, not that the target took damage. Reliable target-health or damage-event confirmation is still needed before combat outcomes can be accurately measured.
 
