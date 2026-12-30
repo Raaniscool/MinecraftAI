@@ -27,6 +27,8 @@ ACTION_NAMES = (
     "investigate",
     "attack_entity",
     "place_block",
+    "sneak_forward",
+    "sprint_forward",
 )
 
 PARAMETER_HEAD_SIZES = {
