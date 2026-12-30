@@ -120,7 +120,10 @@ function createPolicyMovementFeedback(options = {}) {
   }
 
   function endAction(reason = "ended") {
-    if (!actionActive) return;
+    if (!actionActive) {
+      if (reason !== "controls_cleared") reset();
+      return;
+    }
     const now = clock();
     recordEvent("policy_movement_action_ended", {
       action_name: actionName,
@@ -134,7 +137,8 @@ function createPolicyMovementFeedback(options = {}) {
 
     // Normal control handoffs are short: preserve the no-progress streak so
     // consecutive one-second policy actions can be recognized as one stuck pattern.
-    // Death, respawn, disconnection, and other lifecycle changes clear it.
+    // Death, respawn, disconnection, and other lifecycle changes clear it,
+    // even when the previous action already timed out.
     if (reason !== "controls_cleared") reset();
   }
 
