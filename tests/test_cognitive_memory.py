@@ -724,6 +724,62 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(lava["death_count"], 0)
         self.assertLess(lava["risk_signal"], 0.1)
 
+    def test_explicit_damage_source_survives_visible_entity_cap(self) -> None:
+        nearby_entities = [
+            {
+                "entity_type_id": entity_type_id,
+                "name": f"nearby_{entity_type_id}",
+                "distance": float(entity_type_id),
+            }
+            for entity_type_id in range(1, 11)
+        ]
+        previous = {
+            "health": 20.0,
+            "hunger": 20,
+            "nearby_entities": nearby_entities,
+        }
+        current = {
+            **previous,
+            "health": 18.0,
+            "recent_damage_sources": [{
+                "name": "high_id_attacker",
+                "entity_type_id": 999,
+                "type": "mob",
+                "observed_at_ms": 1_798_000_002_000,
+                "age_ms": 100,
+            }],
+        }
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+
+        result = self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.21,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+        )
+
+        rows = {
+            row["entity_type_id"]: row
+            for row in self.connection.execute(
+                """
+                SELECT entity_type_id, observations, harm_count, health_loss_total
+                FROM entity_associations
+                WHERE agent_id = ?
+                """,
+                ("minebrain-test",),
+            )
+        }
+        self.assertEqual(result["entity_types_updated"], 8)
+        self.assertEqual(set(rows), set(range(1, 8)) | {999})
+        self.assertEqual(rows[999]["observations"], 1)
+        self.assertEqual(rows[999]["harm_count"], 1)
+        self.assertAlmostEqual(rows[999]["health_loss_total"], 2.0)
+        self.assertTrue(all(rows[entity_id]["harm_count"] == 0 for entity_id in range(1, 8)))
+        self.assertTrue(all(rows[entity_id]["health_loss_total"] == 0.0 for entity_id in range(1, 8)))
+
     def test_multiple_nearby_mob_types_are_not_all_labelled_harmful(self) -> None:
         previous = {
             "health": 20.0,
