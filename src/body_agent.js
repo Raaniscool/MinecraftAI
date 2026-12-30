@@ -1907,6 +1907,7 @@ function startBody() {
   });
 
   bot.on("end", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("adapter_disconnected");
     console.log("[MINEBRAIN] Disconnected.");
 
     if (commandTimer) clearInterval(commandTimer);
@@ -1932,6 +1933,7 @@ process.once("SIGINT", () => {
   if (shuttingDown) return;
   shuttingDown = true;
 
+  if (policyMovementFeedback) policyMovementFeedback.endAction("shutdown");
   console.log("\n[MINEBRAIN] Shutdown requested.");
   recordEvent("shutdown_requested");
 
