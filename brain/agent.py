@@ -488,7 +488,11 @@ class BrainAgent:
             "action_name": action_name,
             "action_index": action_index,
             "action_parameters": action_parameters,
-            "duration_ticks": 8 if action_index < 9 else 1,
+            "duration_ticks": 8 if action_name in {
+                "idle", "forward", "backward", "strafe_left",
+                "strafe_right", "jump", "forward_jump",
+                "sneak_forward", "sprint_forward",
+            } else 1,
             "log_probability": float(log_probability.item()),
             "value_estimate": float(value.item()),
             "probabilities": [float(item) for item in probabilities.tolist()],
