@@ -29,6 +29,18 @@ ACTION_NAMES = (
     "place_block",
     "sneak_forward",
     "sprint_forward",
+    "sneak",
+    "backward_jump",
+    "sneak_backward",
+    "sneak_left",
+    "sneak_right",
+    "sprint_left",
+    "sprint_right",
+    "sprint_jump",
+    "look_up",
+    "look_down",
+    "swim_up",
+    "swim_down",
 )
 
 PARAMETER_HEAD_SIZES = {
