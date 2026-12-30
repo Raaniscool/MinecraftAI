@@ -225,7 +225,7 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
             payload = message["payload"]
             event_name = payload.get("event_type", "unknown")
             logging.info("Saved event: %s", event_name)
-            if event_name == "neural_action_outcome":
+            if event_name == "policy_movement_stalled":
                 reward_tracker.observe_event(
                     payload,
                     expected_observation_sequence=(
@@ -272,7 +272,10 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 )
 
             if event_name in ("death", "run_ended") and pending is not None:
-                reward, components = reward_tracker.terminal_reward(event_name)
+                reward, components = reward_tracker.terminal_reward(
+                    event_name,
+                    observation_sequence=pending["observation_sequence"],
+                )
                 self._finish_transition(
                     connection,
                     pending,
@@ -306,7 +309,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         observation = message["payload"]
         if pending is not None:
             reward, components = reward_tracker.step_reward(
-                pending["observation"], observation
+                pending["observation"],
+                observation,
+                observation_sequence=pending["observation_sequence"],
             )
             self._finish_transition(
                 connection,

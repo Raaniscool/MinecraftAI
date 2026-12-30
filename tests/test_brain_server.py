@@ -72,6 +72,21 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(reply["ok"])
                         self.assertIn(reply["action"]["name"], ACTION_NAMES)
 
+                        stalled = send_message({
+                            **base,
+                            "message_type": "event",
+                            "sequence": 3,
+                            "sent_at_ms": 1_798_000_000_900,
+                            "payload": {
+                                "event_type": "policy_movement_stalled",
+                                "action_name": "forward_jump",
+                                "movement_group": "forward",
+                                "observation_sequence": 2,
+                                "consecutive_no_progress_samples": 3,
+                            },
+                        })
+                        self.assertTrue(stalled["ok"])
+
                         second_observation = {
                             **first_observation,
                             "position": {"x": 4.5, "y": 64.0, "z": 0.0},
@@ -79,7 +94,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         reply = send_message({
                             **base,
                             "message_type": "observation",
-                            "sequence": 3,
+                            "sequence": 4,
                             "sent_at_ms": 1_798_000_001_050,
                             "payload": second_observation,
                         })
@@ -89,7 +104,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         reply = send_message({
                             **base,
                             "message_type": "event",
-                            "sequence": 4,
+                            "sequence": 5,
                             "sent_at_ms": 1_798_000_002_000,
                             "payload": {"event_type": "run_ended"},
                         })
@@ -106,17 +121,19 @@ class BrainServerIntegrationTests(unittest.TestCase):
             try:
                 transitions = connection.execute(
                     """
-                    SELECT observation_sequence, reward, done, action_name
+                    SELECT observation_sequence, reward, reward_components_json, done, action_name
                     FROM transitions
                     ORDER BY observation_sequence
                     """
                 ).fetchall()
                 self.assertEqual(len(transitions), 2)
                 self.assertEqual(transitions[0][0], 2)
-                self.assertAlmostEqual(transitions[0][1], 0.99)
-                self.assertEqual(transitions[0][2], 0)
-                self.assertEqual(transitions[1][0], 3)
-                self.assertEqual(transitions[1][2], 1)
+                self.assertAlmostEqual(transitions[0][1], 0.79)
+                first_components = json.loads(transitions[0][2])
+                self.assertAlmostEqual(first_components["movement_stall"], -0.20)
+                self.assertEqual(transitions[0][3], 0)
+                self.assertEqual(transitions[1][0], 4)
+                self.assertEqual(transitions[1][3], 1)
             finally:
                 connection.close()
 

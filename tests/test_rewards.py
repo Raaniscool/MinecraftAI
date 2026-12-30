@@ -139,6 +139,88 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertEqual(components["low_health_state"], 0.0)
         self.assertEqual(components["low_hunger_state"], 0.0)
 
+    def test_matching_policy_movement_stall_receives_one_ppo_penalty(self) -> None:
+        start = self.observation(0, 0)
+        self.reward.observe_initial(start)
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "action_name": "forward_jump",
+            "movement_group": "forward",
+            "observation_sequence": 21,
+            "consecutive_no_progress_samples": 3,
+        }, expected_observation_sequence=21)
+
+        value, components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=21
+        )
+        self.assertAlmostEqual(value, -0.21)
+        self.assertAlmostEqual(components["movement_stall"], -0.20)
+
+        next_value, next_components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=22
+        )
+        self.assertAlmostEqual(next_value, -0.01)
+        self.assertAlmostEqual(next_components["movement_stall"], 0.0)
+
+    def test_stale_or_unmatched_movement_stall_does_not_penalize_current_transition(self) -> None:
+        start = self.observation(0, 0)
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "observation_sequence": 30,
+        }, expected_observation_sequence=31)
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "observation_sequence": True,
+        }, expected_observation_sequence=1)
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "observation_sequence": 31,
+        }, expected_observation_sequence=True)
+
+        value, components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=31
+        )
+        self.assertAlmostEqual(value, -0.01)
+        self.assertAlmostEqual(components["movement_stall"], 0.0)
+
+    def test_movement_stall_penalty_is_not_applied_to_wrong_transition(self) -> None:
+        start = self.observation(0, 0)
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "observation_sequence": 41,
+        }, expected_observation_sequence=41)
+
+        wrong_value, wrong_components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=42
+        )
+        self.assertAlmostEqual(wrong_value, -0.01)
+        self.assertAlmostEqual(wrong_components["movement_stall"], 0.0)
+
+        matching_value, matching_components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=41
+        )
+        self.assertAlmostEqual(matching_value, -0.21)
+        self.assertAlmostEqual(matching_components["movement_stall"], -0.20)
+
+    def test_pending_movement_stall_is_consumed_when_death_ends_transition(self) -> None:
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "observation_sequence": 51,
+        }, expected_observation_sequence=51)
+
+        value, components = self.reward.terminal_reward(
+            "death", observation_sequence=51
+        )
+        self.assertAlmostEqual(value, -8.20)
+        self.assertAlmostEqual(components["death"], -8.0)
+        self.assertAlmostEqual(components["movement_stall"], -0.20)
+
+        next_value, next_components = self.reward.step_reward(
+            self.observation(0, 0), self.observation(0, 0), observation_sequence=52
+        )
+        self.assertAlmostEqual(next_value, -0.01)
+        self.assertAlmostEqual(next_components["movement_stall"], 0.0)
+
     def test_death_has_terminal_penalty(self) -> None:
         value, components = self.reward.terminal_reward("death")
         self.assertEqual(value, -8.0)
