@@ -8,7 +8,13 @@ from pathlib import Path
 
 import torch
 
-from brain.agent import BrainAgent, LEGACY_V8_ACTION_NAMES, LEGACY_V9_ACTION_NAMES, MODEL_VERSION
+from brain.agent import (
+    BrainAgent,
+    LEGACY_V8_ACTION_NAMES,
+    LEGACY_V9_ACTION_NAMES,
+    LEGACY_V10_ACTION_NAMES,
+    MODEL_VERSION,
+)
 from brain.actions import build_action_masks
 from brain.encoder import (
     CANDIDATE_FEATURE_COUNT,
