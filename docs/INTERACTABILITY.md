@@ -10,7 +10,7 @@ The current 37-action ActorCritic policy exposes:
 
 **Movement**
 - `idle`, `forward`, `backward`, `strafe_left`, `strafe_right`, `jump`, and `forward_jump`.
-- `sneak_forward`, `sprint_forward`, `sneak`, `backward_jump`, `sneak_backward`, `sneak_left`, `sneak_right`, `sprint_left`, `sprint_right`, and `sprint_jump`.
+- `sneak_forward`, `sprint_forward`, `sneak`, `backward_jump`, `sneak_backward`, `sneak_left`, `sneak_right`, `sprint_left` and `sprint_right` (forward-diagonal sprinting), and `sprint_jump`.
 - `look_left`, `look_right`, `look_up`, and `look_down`.
 - `swim_up` and `swim_down` (mapped to Mineflayer's jump and sneak controls while in water).
 
