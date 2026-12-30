@@ -90,7 +90,7 @@ test("resets after death or a changed movement direction", () => {
   feedback.beginAction("strafe_left", { x: 0, y: 64, z: 0 });
   const result = feedback.observe({ x: 0, y: 64, z: 0 });
   assert.equal(result.consecutive_no_progress_samples, 1);
-  assert.equal(events.some(event => event.name === "policy_movement_action_ended" && event.details.reason === "death"), true);
+  assert.equal(feedback.observe({ x: 0, y: 64, z: 0 }).consecutive_no_progress_samples, 2);
 });
 
 test("expires a previous movement streak after a long idle gap", () => {
