@@ -61,8 +61,20 @@ const ACTION_CONTROLS = {
   forward_jump: ["forward", "jump"],
   sneak_forward: ["forward", "sneak"],
   sprint_forward: ["forward", "sprint"],
+  sneak: ["sneak"],
+  backward_jump: ["back", "jump"],
+  sneak_backward: ["back", "sneak"],
+  sneak_left: ["left", "sneak"],
+  sneak_right: ["right", "sneak"],
+  sprint_left: ["left", "sprint"],
+  sprint_right: ["right", "sprint"],
+  sprint_jump: ["forward", "sprint", "jump"],
+  swim_up: ["jump"],
+  swim_down: ["sneak"],
   look_left: [],
-  look_right: []
+  look_right: [],
+  look_up: [],
+  look_down: []
 };
 
 const ACTION_INTERVAL_MS = 1000;
@@ -1093,10 +1105,12 @@ function applyAction(action, policy, observationSequence) {
     observation_sequence: observationSequence
   });
 
-  if (action.name === "look_left" || action.name === "look_right") {
-    const direction = action.name === "look_left" ? -1 : 1;
-    const nextYaw = bot.entity.yaw + direction * 0.35;
-    bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
+  if (["look_left", "look_right", "look_up", "look_down"].includes(action.name)) {
+    const yawDirection = action.name === "look_left" ? -1 : action.name === "look_right" ? 1 : 0;
+    const pitchDirection = action.name === "look_up" ? -1 : action.name === "look_down" ? 1 : 0;
+    const nextYaw = bot.entity.yaw + yawDirection * 0.35;
+    const nextPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, bot.entity.pitch + pitchDirection * 0.25));
+    bot.look(nextYaw, nextPitch, true).catch(error => {
       console.warn("[BODY] Look action failed:", error.message);
     });
   }
