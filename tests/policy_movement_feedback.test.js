@@ -80,6 +80,29 @@ test("reports recovery after the policy selects a different direction", () => {
   assert.equal(recovered.details.movement_group, "left");
 });
 
+test("preserves recovery context across a brief look action", () => {
+  const { feedback, events, advance } = createHarness();
+  feedback.beginAction("forward_jump", { x: 0, y: 64, z: 0 }, 22);
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.endAction("controls_cleared");
+
+  advance(300);
+  feedback.beginAction("look_left", { x: 0, y: 64, z: 0 }, 23);
+  feedback.endAction("controls_cleared");
+
+  advance(300);
+  feedback.beginAction("strafe_right", { x: 0, y: 64, z: 0 }, 24);
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0.5 });
+
+  const recovered = events.find(event => event.name === "policy_movement_recovered");
+  assert.ok(recovered);
+  assert.equal(recovered.details.observation_sequence, 24);
+  assert.equal(recovered.details.movement_group, "right");
+});
+
 test("reports recovery after horizontal progress resumes", () => {
   const { feedback, events } = createHarness();
   feedback.beginAction("forward", { x: 0, y: 64, z: 0 });
