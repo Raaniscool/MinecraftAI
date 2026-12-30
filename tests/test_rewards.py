@@ -202,6 +202,25 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertAlmostEqual(matching_value, -0.21)
         self.assertAlmostEqual(matching_components["movement_stall"], -0.20)
 
+    def test_pending_movement_stall_is_consumed_when_death_ends_transition(self) -> None:
+        self.reward.observe_event({
+            "event_type": "policy_movement_stalled",
+            "observation_sequence": 51,
+        }, expected_observation_sequence=51)
+
+        value, components = self.reward.terminal_reward(
+            "death", observation_sequence=51
+        )
+        self.assertAlmostEqual(value, -8.20)
+        self.assertAlmostEqual(components["death"], -8.0)
+        self.assertAlmostEqual(components["movement_stall"], -0.20)
+
+        next_value, next_components = self.reward.step_reward(
+            self.observation(0, 0), self.observation(0, 0), observation_sequence=52
+        )
+        self.assertAlmostEqual(next_value, -0.01)
+        self.assertAlmostEqual(next_components["movement_stall"], 0.0)
+
     def test_death_has_terminal_penalty(self) -> None:
         value, components = self.reward.terminal_reward("death")
         self.assertEqual(value, -8.0)
