@@ -34,3 +34,13 @@ The action mask excludes player entities from the attack and entity-interaction 
 ## Validation
 
 Unit tests cover explicit-destination-only pathfinding, one-shot completion, bounded retries, stuck detection, terrain scanning, and generic entity observations. They do not prove that MINEBRAIN has learned navigation or survival. Live Minecraft testing and comparisons between frozen untrained and trained checkpoints are still required.
+
+## Neural-policy movement outcome feedback
+
+The body adapter also monitors short neural-policy movement actions. Forward and forward-jump actions share a movement group; backward and each strafe direction have their own groups. Horizontal X/Z displacement of at least 0.18 blocks counts as progress. Vertical jumping by itself does not.
+
+Three consecutive no-progress samples emit a `policy_movement_stalled` event. Samples can continue briefly after a bounded action's controls are cleared, and repeated short actions in the same direction share the progress streak. A changed direction, a longer idle gap, death, respawn, or another lifecycle reset clears it.
+
+Each event carries the observation sequence that selected the action. The brain server accepts the event only when that sequence matches its currently pending policy decision. The matched transition receives a small `movement_stall` reward component (-0.20) exactly once. This gives PPO outcome feedback about an ineffective action without choosing a turn, forcing a jump, or embedding a hand-written recovery direction. A different action can be selected by the policy; the resulting position samples determine whether movement actually resumed.
+
+The Mind dashboard visualizes these events as movement feedback. Its stalled, rechecking, and recovered labels are telemetry interpretations, not subjective emotions and not a steering controller.
