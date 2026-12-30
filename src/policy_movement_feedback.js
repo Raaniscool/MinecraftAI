@@ -2,20 +2,36 @@
 
 const DEFAULT_STUCK_SAMPLES = 3;
 const DEFAULT_PROGRESS_EPSILON = 0.18;
-const MOVEMENT_ACTIONS = new Set(["forward", "backward", "strafe_left", "strafe_right", "forward_jump"]);
+const DEFAULT_ACTION_CONTINUITY_MS = 2500;
+const MOVEMENT_GROUPS = Object.freeze({
+  forward: "forward",
+  forward_jump: "forward",
+  backward: "backward",
+  strafe_left: "left",
+  strafe_right: "right"
+});
+const MOVEMENT_ACTIONS = new Set(Object.keys(MOVEMENT_GROUPS));
 
 function createPolicyMovementFeedback(options = {}) {
   const recordEvent = typeof options.recordEvent === "function" ? options.recordEvent : () => {};
+  const clock = typeof options.clock === "function" ? options.clock : Date.now;
   const stuckSamples = Number.isFinite(Number(options.stuckSamples))
     ? Math.max(2, Math.min(10, Math.floor(Number(options.stuckSamples))))
     : DEFAULT_STUCK_SAMPLES;
   const progressEpsilon = Number.isFinite(Number(options.progressEpsilon))
     ? Math.max(0.05, Math.min(1, Number(options.progressEpsilon)))
     : DEFAULT_PROGRESS_EPSILON;
+  const continuityMs = Number.isFinite(Number(options.continuityMs))
+    ? Math.max(250, Math.min(10000, Number(options.continuityMs)))
+    : DEFAULT_ACTION_CONTINUITY_MS;
+
   let actionName = null;
+  let movementGroup = null;
   let lastPosition = null;
   let noProgressSamples = 0;
   let lastStallReported = false;
+  let actionActive = false;
+  let lastActionEndedAt = 0;
 
   function readPosition(position) {
     if (!position) return null;
@@ -23,68 +39,113 @@ function createPolicyMovementFeedback(options = {}) {
     return Object.values(point).every(Number.isFinite) ? point : null;
   }
 
-  function beginAction(name, position) {
-    actionName = MOVEMENT_ACTIONS.has(name) ? name : null;
-    lastPosition = actionName ? readPosition(position) : null;
+  function reset() {
+    actionName = null;
+    movementGroup = null;
+    lastPosition = null;
     noProgressSamples = 0;
     lastStallReported = false;
+    actionActive = false;
+    lastActionEndedAt = 0;
+  }
+
+  function beginAction(name, position) {
+    const nextName = MOVEMENT_ACTIONS.has(name) ? name : null;
+    const nextGroup = nextName ? MOVEMENT_GROUPS[nextName] : null;
+    const now = clock();
+    const canContinue = nextGroup && nextGroup === movementGroup &&
+      now - lastActionEndedAt >= 0 && now - lastActionEndedAt <= continuityMs;
+
+    if (!canContinue) {
+      noProgressSamples = 0;
+      lastStallReported = false;
+      lastPosition = nextGroup ? readPosition(position) : null;
+    }
+
+    actionName = nextName;
+    movementGroup = nextGroup;
+    actionActive = Boolean(nextGroup);
+    if (!nextGroup) {
+      lastActionEndedAt = now;
+      lastPosition = null;
+    }
   }
 
   function observe(position) {
-    if (!actionName) return { checked: false, reason: "no_active_movement_action" };
+    if (!actionActive || !movementGroup) return { checked: false, reason: "no_active_movement_action" };
     const current = readPosition(position);
     if (!current) return { checked: false, reason: "position_unavailable" };
     if (!lastPosition) {
       lastPosition = current;
       return { checked: true, moved: false, reason: "baseline_created" };
     }
+
+    // Vertical movement from jumping does not count as travel progress.
     const distance = Math.hypot(current.x - lastPosition.x, current.z - lastPosition.z);
     lastPosition = current;
     if (distance >= progressEpsilon) {
       const recovered = lastStallReported;
       noProgressSamples = 0;
       lastStallReported = false;
-      if (recovered) recordEvent("policy_movement_recovered", {
-        action_name: actionName,
-        distance_moved: Number(distance.toFixed(2))
-      });
+      if (recovered) {
+        recordEvent("policy_movement_recovered", {
+          action_name: actionName,
+          movement_group: movementGroup,
+          distance_moved: Number(distance.toFixed(2))
+        });
+      }
       return { checked: true, moved: true, distance };
     }
+
     noProgressSamples += 1;
     if (noProgressSamples >= stuckSamples && !lastStallReported) {
       lastStallReported = true;
       recordEvent("policy_movement_stalled", {
         action_name: actionName,
+        movement_group: movementGroup,
         consecutive_no_progress_samples: noProgressSamples,
         required_samples: stuckSamples,
         progress_epsilon: progressEpsilon,
         position: current,
-        note: "Telemetry only. No direction or action was forced."
+        note: "Telemetry only. The neural policy remains responsible for choosing the next action."
       });
       return { checked: true, moved: false, stalled: true };
     }
-    return { checked: true, moved: false, consecutive_no_progress_samples: noProgressSamples, stalled: lastStallReported };
+    return {
+      checked: true,
+      moved: false,
+      consecutive_no_progress_samples: noProgressSamples,
+      stalled: lastStallReported
+    };
   }
 
   function endAction(reason = "ended") {
-    if (actionName) recordEvent("policy_movement_action_ended", {
+    if (!actionActive) return;
+    const now = clock();
+    recordEvent("policy_movement_action_ended", {
       action_name: actionName,
+      movement_group: movementGroup,
       reason,
       no_progress_samples: noProgressSamples,
       stalled: lastStallReported
     });
-    actionName = null;
-    lastPosition = null;
-    noProgressSamples = 0;
-    lastStallReported = false;
+    actionActive = false;
+    lastActionEndedAt = now;
+
+    // Normal control handoffs are short: preserve the no-progress streak so
+    // consecutive one-second policy actions can be recognized as one stuck pattern.
+    // Death, respawn, disconnection, and other lifecycle changes clear it.
+    if (reason !== "controls_cleared") reset();
   }
 
-  return { beginAction, observe, endAction };
+  return { beginAction, observe, endAction, reset };
 }
 
 module.exports = {
   DEFAULT_STUCK_SAMPLES,
   DEFAULT_PROGRESS_EPSILON,
+  DEFAULT_ACTION_CONTINUITY_MS,
   MOVEMENT_ACTIONS,
+  MOVEMENT_GROUPS,
   createPolicyMovementFeedback
 };
