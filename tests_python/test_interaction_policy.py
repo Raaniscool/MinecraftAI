@@ -340,8 +340,10 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(placement["inventory_slot"][36])
         self.assertTrue(placement["inventory_slot"][45])
 
-    def test_attack_target_mask_allows_non_players_and_excludes_players(self) -> None:
+    def test_attack_target_mask_allows_mobs_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
+        for entity in observation["nearby_entities"]:
+            entity["type"] = "mob"
         masks = build_action_masks(observation)
         self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
 
@@ -358,6 +360,23 @@ class InteractionPolicyTests(unittest.TestCase):
         observation["nearby_entities"][1]["distance"] = 6.0
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+
+    def test_attack_target_mask_rejects_non_mob_entities(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["nearby_entities"] = [{
+            "entity_id": 401,
+            "entity_type_id": 1,
+            "name": "item",
+            "type": "object",
+            "distance": 1.0,
+            "interactable": False,
+        }]
+
+        masks = build_action_masks(observation)
+        attack = build_action_masks(observation, action_name="attack_entity")
+        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertFalse(attack["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertFalse(any(attack["entity_index"]))
 
     def test_policy_parameter_masks_expose_exact_targets_for_strategy_actions(self) -> None:
         observation = make_observation(window_open=False)
