@@ -6,12 +6,13 @@ The neural policy chooses which action to take and which observed target or inve
 
 ## Policy actions
 
-The current 25-action ActorCritic policy exposes:
+The current 37-action ActorCritic policy exposes:
 
 **Movement**
 - `idle`, `forward`, `backward`, `strafe_left`, `strafe_right`, `jump`, and `forward_jump`.
-- `sneak_forward` (forward movement while holding sneak/shift) and `sprint_forward` (forward movement while holding sprint).
-- `look_left` and `look_right`.
+- `sneak_forward`, `sprint_forward`, `sneak`, `backward_jump`, `sneak_backward`, `sneak_left`, `sneak_right`, `sprint_left`, `sprint_right`, and `sprint_jump`.
+- `look_left`, `look_right`, `look_up`, and `look_down`.
+- `swim_up` and `swim_down` (mapped to Mineflayer's jump and sneak controls while in water).
 
 **Inventory and interaction**
 - `inventory_select_hotbar`, `inventory_equip`, and `inventory_unequip`.
@@ -20,7 +21,7 @@ The current 25-action ActorCritic policy exposes:
 **World actions**
 - `interact_entity`, `attack_entity`, `craft_item`, `gather_resource`, `eat_food`, `investigate`, and `place_block`.
 
-The body adapter also supports Mineflayer's `sneak` and `sprint` controls as part of the two new selectable movement actions. These are forward-only combinations for now; standalone sneak-in-place, sneak-strafe, and sprint-direction variants are not yet in the action vocabulary. v10 checkpoints are migrated to v11 by preserving the original 23 policy outputs and initializing the two new logits to zero.
+The body adapter exposes these as neural-policy-selectable actions or combinations of Mineflayer controls. Look actions rotate the camera by a bounded increment. Swimming actions map to Mineflayer's jump and sneak controls for vertical movement in water. v11 checkpoints migrate to v12 by preserving all 25 existing policy outputs and zero-initializing the 12 new movement logits. Older v10 and earlier migrations remain supported.
 
 For `place_block`, the policy chooses a nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks and reports registry-backed block items from inventory, including non-full blocks such as torches. The policy can choose from main inventory, hotbar, and offhand slots (9 through 45).
 
