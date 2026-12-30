@@ -59,6 +59,8 @@ const ACTION_CONTROLS = {
   strafe_right: ["right"],
   jump: ["jump"],
   forward_jump: ["forward", "jump"],
+  sneak_forward: ["forward", "sneak"],
+  sprint_forward: ["forward", "sprint"],
   look_left: [],
   look_right: []
 };
