@@ -791,9 +791,16 @@ class CognitiveMemory:
 
         # Nearby entities receive exposure counts, not blame. Only mobs
         # explicitly identified by the damage event receive a negative update.
-        observed_entity_ids = tuple(sorted(
-            set(groups) | set(current_groups) | damage_source_ids
-        ))[:8]
+        # Explicit damage-source identities must survive the context cap.
+        # Fill the remaining slots with visible entities as exposure-only context;
+        # proximity alone must never grant harm/death credit.
+        visible_entity_ids = set(groups) | set(current_groups)
+        non_source_entity_ids = sorted(visible_entity_ids - damage_source_ids)
+        selected_entity_ids = (
+            set(damage_source_ids)
+            | set(non_source_entity_ids[:max(0, 8 - len(damage_source_ids))])
+        )
+        observed_entity_ids = tuple(sorted(selected_entity_ids))
         context_concept_set = {
             cue for cue in _risk_concepts(previous, include_entity_cues=False)
             if not cue.startswith("damage_source:")
