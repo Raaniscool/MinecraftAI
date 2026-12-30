@@ -448,9 +448,9 @@ class BrainAgent:
     def _load_trained_checkpoint(self) -> str:
         legacy_paths = [
             self.trained_checkpoint_path.with_name(
-                self.trained_checkpoint_path.name.replace("_v11.pt", f"_v{version}.pt")
+                self.trained_checkpoint_path.name.replace("_v12.pt", f"_v{version}.pt")
             )
-            for version in (10, 9, 8, 7, 6, 5)
+            for version in (11, 10, 9, 8, 7, 6, 5)
         ]
         source_path = next((
             candidate for candidate in [self.trained_checkpoint_path, *legacy_paths]
