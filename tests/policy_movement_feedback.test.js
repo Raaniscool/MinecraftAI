@@ -23,7 +23,6 @@ test("reports repeated horizontal non-progress without changing the action", () 
   assert.equal(result.stalled, true);
   const stalls = events.filter(event => event.name === "policy_movement_stalled");
   assert.equal(stalls.length, 1);
-  assert.equal(stalls[0].details.observation_sequence, 9);
   assert.equal(events[0].details.action_name, "forward_jump");
   assert.equal(events[0].details.observation_sequence, 5);
 });
@@ -44,7 +43,9 @@ test("carries a stall streak across repeated short forward actions", () => {
   const result = feedback.observe({ x: 0, y: 65, z: 0 });
 
   assert.equal(result.stalled, true);
-  assert.equal(events.filter(event => event.name === "policy_movement_stalled").length, 1);
+  const stalls = events.filter(event => event.name === "policy_movement_stalled");
+  assert.equal(stalls.length, 1);
+  assert.equal(stalls[0].details.observation_sequence, 9);
 });
 
 test("samples position briefly after the movement controls are cleared", () => {
