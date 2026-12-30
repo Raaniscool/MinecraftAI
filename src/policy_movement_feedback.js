@@ -27,6 +27,7 @@ function createPolicyMovementFeedback(options = {}) {
 
   let actionName = null;
   let movementGroup = null;
+  let observationSequence = null;
   let lastPosition = null;
   let noProgressSamples = 0;
   let lastStallReported = false;
@@ -42,6 +43,7 @@ function createPolicyMovementFeedback(options = {}) {
   function reset() {
     actionName = null;
     movementGroup = null;
+    observationSequence = null;
     lastPosition = null;
     noProgressSamples = 0;
     lastStallReported = false;
@@ -49,7 +51,7 @@ function createPolicyMovementFeedback(options = {}) {
     lastActionEndedAt = 0;
   }
 
-  function beginAction(name, position) {
+  function beginAction(name, position, sequence = null) {
     const nextName = MOVEMENT_ACTIONS.has(name) ? name : null;
     const nextGroup = nextName ? MOVEMENT_GROUPS[nextName] : null;
     const now = clock();
@@ -64,6 +66,7 @@ function createPolicyMovementFeedback(options = {}) {
 
     actionName = nextName;
     movementGroup = nextGroup;
+    observationSequence = Number.isInteger(sequence) && sequence > 0 ? sequence : null;
     actionActive = Boolean(nextGroup);
     if (!nextGroup) {
       lastActionEndedAt = now;
@@ -72,7 +75,12 @@ function createPolicyMovementFeedback(options = {}) {
   }
 
   function observe(position) {
-    if (!actionActive || !movementGroup) return { checked: false, reason: "no_active_movement_action" };
+    const now = clock();
+    if (!movementGroup) return { checked: false, reason: "no_active_movement_action" };
+    if (!actionActive && (!lastActionEndedAt || now - lastActionEndedAt > continuityMs)) {
+      reset();
+      return { checked: false, reason: "movement_observation_window_expired" };
+    }
     const current = readPosition(position);
     if (!current) return { checked: false, reason: "position_unavailable" };
     if (!lastPosition) {
@@ -91,6 +99,7 @@ function createPolicyMovementFeedback(options = {}) {
         recordEvent("policy_movement_recovered", {
           action_name: actionName,
           movement_group: movementGroup,
+          observation_sequence: observationSequence,
           distance_moved: Number(distance.toFixed(2))
         });
       }
@@ -103,6 +112,7 @@ function createPolicyMovementFeedback(options = {}) {
       recordEvent("policy_movement_stalled", {
         action_name: actionName,
         movement_group: movementGroup,
+        observation_sequence: observationSequence,
         consecutive_no_progress_samples: noProgressSamples,
         required_samples: stuckSamples,
         progress_epsilon: progressEpsilon,
@@ -128,6 +138,7 @@ function createPolicyMovementFeedback(options = {}) {
     recordEvent("policy_movement_action_ended", {
       action_name: actionName,
       movement_group: movementGroup,
+      observation_sequence: observationSequence,
       reason,
       no_progress_samples: noProgressSamples,
       stalled: lastStallReported
