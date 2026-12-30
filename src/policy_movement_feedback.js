@@ -65,7 +65,7 @@ function createPolicyMovementFeedback(options = {}) {
     if (!canContinue) {
       noProgressSamples = 0;
       lastStallReported = false;
-      awaitingRecovery = Boolean(nextGroup && wasStalled && withinContinuity);
+      awaitingRecovery = Boolean(wasStalled && withinContinuity);
       lastPosition = nextGroup ? readPosition(position) : null;
     }
 
