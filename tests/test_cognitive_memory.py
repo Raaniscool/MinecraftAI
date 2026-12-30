@@ -181,6 +181,41 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertEqual(damage_cue["observations"], 1)
         self.assertEqual(damage_cue["negative_count"], 1)
 
+    def test_unknown_source_type_still_links_registry_entity_id(self) -> None:
+        previous = self.observation(0, health=20.0)
+        current = self.observation(0, health=18.0)
+        current["recent_damage_sources"] = [{
+            "name": "zombie",
+            "entity_type_id": 54,
+            "type": "unknown",
+            "observed_at_ms": 123456789,
+            "age_ms": 100,
+        }]
+        self.record_observation(1, previous)
+        self.record_observation(2, current)
+
+        self.memory.learn_transition(
+            previous,
+            current,
+            reward=-0.21,
+            reward_components={"health_loss": -0.2},
+            done=False,
+            observation_sequence=1,
+        )
+
+        row = self.connection.execute(
+            """
+            SELECT observations, harm_count, health_loss_total
+            FROM entity_associations
+            WHERE agent_id = ? AND entity_type_id = ?
+            """,
+            ("minebrain-test", 54),
+        ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["observations"], 1)
+        self.assertEqual(row["harm_count"], 1)
+        self.assertAlmostEqual(row["health_loss_total"], 2.0)
+
     def test_repeated_safe_exposure_reduces_learned_harm_estimate(self) -> None:
         entity_id = 911
         for sequence in range(1, 13):
@@ -414,7 +449,7 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertFalse(context["semantic_associations"][0]["causal_claim_allowed"])
         self.assertFalse(context["transferred_semantic_associations"][0]["causal_claim_allowed"])
 
-    def test_negative_context_association_learns_block_risk_and_revises_with_safe_exposure(self) -> None:
+    def test_unattributed_damage_does_not_blame_cooccurring_context(self) -> None:
         block_observation = {
             "health": 20.0,
             "hunger": 20,
@@ -459,10 +494,12 @@ class CognitiveMemoryTests(unittest.TestCase):
             if item["concept_key"] == "environment:block_below:crimson_nylium"
         )
         self.assertEqual(before["observations"], 4)
-        self.assertEqual(before["negative_count"], 4)
+        self.assertEqual(before["negative_count"], 0)
+        self.assertEqual(before["death_count"], 0)
+        self.assertEqual(before["mean_health_loss"], 0.0)
         self.assertFalse(before["causal_claim_allowed"])
-        self.assertGreater(before["risk_signal"], 0.25)
-        self.assertGreater(before_context["features"][1], 0.25)
+        self.assertLess(before["risk_signal"], 0.25)
+        self.assertLess(before_context["features"][1], 0.25)
         observed_keys = {
             item["concept_key"]: item
             for item in before_context["negative_experience"]["observed_concepts"]
@@ -493,10 +530,11 @@ class CognitiveMemoryTests(unittest.TestCase):
             if item["concept_key"] == "environment:block_below:crimson_nylium"
         )
         self.assertEqual(after["observations"], 16)
-        self.assertEqual(after["negative_count"], 4)
+        self.assertEqual(after["negative_count"], 0)
+        self.assertEqual(after["death_count"], 0)
         self.assertLess(after["risk_signal"], before["risk_signal"])
 
-    def test_death_credits_repeated_recent_context_and_active_status_effects(self) -> None:
+    def test_death_keeps_context_but_only_attributes_harm_to_explicit_source(self) -> None:
         earlier = {
             "health": 20.0,
             "hunger": 18,
@@ -560,9 +598,12 @@ class CognitiveMemoryTests(unittest.TestCase):
                 ("minebrain-test",),
             )
         }
-        self.assertEqual(rows["environment:block_below:lava"]["death_count"], 1)
-        self.assertEqual(rows["environment:weather:rain"]["death_count"], 1)
-        self.assertEqual(rows["status_effect:hunger"]["death_count"], 1)
+        self.assertEqual(rows["environment:block_below:lava"]["death_count"], 0)
+        self.assertEqual(rows["environment:block_below:lava"]["negative_count"], 0)
+        self.assertEqual(rows["environment:weather:rain"]["death_count"], 0)
+        self.assertEqual(rows["environment:weather:rain"]["negative_count"], 0)
+        self.assertEqual(rows["status_effect:hunger"]["death_count"], 0)
+        self.assertEqual(rows["status_effect:hunger"]["negative_count"], 0)
         self.assertEqual(rows["damage_source:zombie"]["death_count"], 1)
         self.assertNotIn("environment:dimension:the_nether", rows)
         self.assertEqual(rows["outcome:death"]["death_count"], 1)
@@ -609,7 +650,7 @@ class CognitiveMemoryTests(unittest.TestCase):
         self.assertIn("damage_source:zombie", result["death_credit_concepts"])
         self.assertEqual(result["death_credit_window_observations"], 1)
 
-    def test_unattempted_death_learns_environment_but_does_not_blame_nearby_mob(self) -> None:
+    def test_unattempted_death_records_outcome_without_blaming_context_or_nearby_mob(self) -> None:
         previous = {
             "health": 2.0,
             "hunger": 4,
@@ -664,9 +705,10 @@ class CognitiveMemoryTests(unittest.TestCase):
                 ("minebrain-test",),
             )
         }
-        self.assertEqual(concepts["environment:block_below:lava"], 1)
-        self.assertEqual(concepts["state:low_health"], 1)
-        self.assertEqual(concepts["state:low_hunger"], 1)
+        self.assertEqual(concepts["environment:block_below:lava"], 0)
+        self.assertEqual(concepts["state:low_health"], 0)
+        self.assertEqual(concepts["state:low_hunger"], 0)
+        self.assertEqual(concepts["outcome:death"], 1)
         self.assertNotIn("entity:zombie", concepts)
 
         # A fresh run object represents the post-respawn memory view. The
@@ -679,8 +721,8 @@ class CognitiveMemoryTests(unittest.TestCase):
             item for item in recalled["observed_concepts"]
             if item["concept_key"] == "environment:block_below:lava"
         )
-        self.assertEqual(lava["death_count"], 1)
-        self.assertGreater(lava["risk_signal"], 0.0)
+        self.assertEqual(lava["death_count"], 0)
+        self.assertLess(lava["risk_signal"], 0.1)
 
     def test_multiple_nearby_mob_types_are_not_all_labelled_harmful(self) -> None:
         previous = {

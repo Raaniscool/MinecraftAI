@@ -364,7 +364,13 @@ class CognitiveMemory:
                 self.seen_damage_source_event_keys.add(event_key)
 
             concepts.add(f"damage_source:{source['name']}")
-            if source["type"] == "mob" and source["entity_type_id"] is not None:
+            # The registry lookup in the body already identifies this as an
+            # entity. Mineflayer may report source.type as "unknown" for a valid
+            # registry entity, so do not discard its ID unless it is a player.
+            if (
+                source["type"] != "player"
+                and source["entity_type_id"] is not None
+            ):
                 entity_ids.add(source["entity_type_id"])
 
         return entity_ids, concepts
@@ -760,10 +766,6 @@ class CognitiveMemory:
         new_health = _number(current.get("health"), old_health)
         health_loss = max(0.0, old_health - new_health)
         death = _number(reward_components.get("death"), 0.0) < -0.001
-        low_state_penalty = (
-            _number(reward_components.get("low_health_state"), 0.0) < -0.001
-            or _number(reward_components.get("low_hunger_state"), 0.0) < -0.001
-        )
         # A damage-source event itself is evidence of a hit, even if the health
         # packet changed just before/after the observation boundary. Ordinary
         # transitions consume each event once; death may reuse it as terminal
@@ -777,10 +779,12 @@ class CognitiveMemory:
             max_age_ms=source_age_limit,
             deduplicate=not death,
         )
+        # Low health/hunger are states, not new harmful events. A health
+        # drop without an identified source is a real negative outcome, but it
+        # does not justify blaming every simultaneously visible context cue.
         harmful = (
             health_loss > 0.01
             or death
-            or low_state_penalty
             or bool(damage_source_concepts)
         )
         actual_harm = 1.0 if harmful else 0.0
@@ -899,8 +903,20 @@ class CognitiveMemory:
                         last_seen_ms = excluded.last_seen_ms
                     """,
                     (
-                        self.agent_id, concept_key, 1 if harmful else 0,
-                        health_loss, 1 if death else 0, now_ms,
+                        self.agent_id,
+                        concept_key,
+                        1 if (
+                            concept_key in damage_source_concepts
+                            or concept_key == "outcome:death"
+                        ) else 0,
+                        health_loss if concept_key in damage_source_concepts else 0.0,
+                        1 if (
+                            death and (
+                                concept_key in damage_source_concepts
+                                or concept_key == "outcome:death"
+                            )
+                        ) else 0,
+                        now_ms,
                     ),
                 )
 
