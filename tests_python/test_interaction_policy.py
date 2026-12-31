@@ -410,7 +410,16 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertEqual(attack["entity_index"][: len(entity_types)], [True] * len(entity_types))
 
     def test_attack_target_mask_rejects_non_mob_entities(self) -> None:
-        for entity_type in ("object", "other", "player", "projectile", "living"):
+        for entity_type in (
+            "object",
+            "other",
+            "player",
+            "projectile",
+            "living",
+            None,
+            [],
+            {},
+        ):
             with self.subTest(entity_type=entity_type):
                 observation = make_observation(window_open=False)
                 observation["nearby_entities"] = [{
