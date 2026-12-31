@@ -10,6 +10,9 @@ function createMemoryBridge(options = {}) {
   const port = Number(options.port) || 8765;
   const agentId = options.agentId || "minebrain-001";
   const retryDelayMs = Math.max(50, Math.min(30000, Number(options.retryDelayMs) || 1000));
+  const maxUnacknowledged = Number.isFinite(Number(options.maxUnacknowledged))
+    ? Math.max(1, Math.min(5000, Math.floor(Number(options.maxUnacknowledged))))
+    : 500;
   const netApi = options.net || net;
 
   let socket = null;
@@ -109,6 +112,12 @@ function createMemoryBridge(options = {}) {
     }
     if (closed) return false;
     if (!connected || !socket || socket.destroyed || !socket.writable) {
+      countDropped(messageType);
+      return false;
+    }
+    // Do not allow a stalled brain to create an unbounded TCP buffer or
+    // acknowledgement map. Drop the newest record and report it on reconnect.
+    if (unacknowledged.size >= maxUnacknowledged) {
       countDropped(messageType);
       return false;
     }
@@ -325,6 +334,9 @@ function createMemoryBridge(options = {}) {
     },
     get droppedMessages() {
       return droppedMessages;
+    },
+    get pendingAcknowledgements() {
+      return unacknowledged.size;
     }
   };
 }
