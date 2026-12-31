@@ -426,6 +426,124 @@ class BrainServerIntegrationTests(unittest.TestCase):
             self.assertEqual(agent.trainer.total_timesteps, 1)
 
 
+    def test_sprint_jump_stall_event_is_attached_to_the_matching_attempted_transition(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database_path = root / "memory.sqlite3"
+            agent = BrainAgent(
+                seed=42,
+                checkpoint_path=root / "baseline.pt",
+                trained_checkpoint_path=root / "trained.pt",
+            )
+            action_name = "sprint_jump"
+            action_index = ACTION_NAMES.index(action_name)
+            probabilities = [0.0] * len(ACTION_NAMES)
+            probabilities[action_index] = 1.0
+
+            def choose_sprint_jump(_observation: dict) -> dict:
+                return {
+                    "action_name": action_name,
+                    "action_index": action_index,
+                    "action_parameters": {},
+                    "duration_ticks": 8,
+                    "log_probability": 0.0,
+                    "value_estimate": 0.0,
+                    "probabilities": probabilities,
+                }
+
+            agent.choose_action = choose_sprint_jump
+            server = BrainServer(0, database_path, agent)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+
+            try:
+                with socket.create_connection(server.server_address, timeout=5) as client:
+                    client.settimeout(5)
+                    with client.makefile("rwb") as stream:
+                        def send_message(sequence: int, message_type: str, payload: dict) -> dict:
+                            message = {
+                                "protocol_version": 1,
+                                "agent_id": "movement-feedback-agent",
+                                "run_id": "movement-feedback-run",
+                                "sequence": sequence,
+                                "sent_at_ms": 1_798_100_000_000 + sequence * 1000,
+                                "message_type": message_type,
+                                "payload": payload,
+                            }
+                            stream.write((json.dumps(message) + "\\n").encode("utf-8"))
+                            stream.flush()
+                            return json.loads(stream.readline().decode("utf-8"))
+
+                        first_observation = {
+                            "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+                            "health": 20,
+                            "hunger": 20,
+                            "orientation": {"yaw": 0.0, "pitch": 0.0},
+                            "velocity": {"x": 0.0, "y": 0.0, "z": 0.0},
+                            "on_ground": True,
+                            "environment": {"block_below": "grass_block"},
+                            "nearby_entities": [],
+                        }
+                        self.assertTrue(
+                            send_message(1, "event", {"event_type": "run_started"})["ok"]
+                        )
+                        selected = send_message(2, "observation", first_observation)
+                        self.assertTrue(selected["ok"])
+                        self.assertEqual(selected["action"]["name"], "sprint_jump")
+
+                        self.assertTrue(send_message(3, "event", {
+                            "event_type": "neural_action_attempted",
+                            "source": "neural_policy",
+                            "action_name": "sprint_jump",
+                            "attempted": True,
+                            "observation_sequence": 2,
+                        })["ok"])
+                        self.assertTrue(send_message(4, "event", {
+                            "event_type": "policy_movement_stalled",
+                            "action_name": "sprint_jump",
+                            "movement_group": "forward",
+                            "observation_sequence": 2,
+                            "consecutive_no_progress_samples": 3,
+                        })["ok"])
+
+                        second_observation = {
+                            **first_observation,
+                            "position": {"x": 0.0, "y": 64.0, "z": 0.0},
+                        }
+                        self.assertTrue(
+                            send_message(5, "observation", second_observation)["ok"]
+                        )
+                        self.assertTrue(
+                            send_message(6, "event", {"event_type": "death"})["ok"]
+                        )
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=5)
+                self.assertFalse(worker.is_alive(), "Brain server did not stop.")
+
+            connection = sqlite3.connect(database_path)
+            try:
+                transitions = connection.execute(
+                    """
+                    SELECT observation_sequence, reward, reward_components_json, done, action_name
+                    FROM transitions
+                    ORDER BY observation_sequence
+                    """
+                ).fetchall()
+                self.assertEqual(len(transitions), 2)
+                first = transitions[0]
+                self.assertEqual(first[0], 2)
+                self.assertEqual(first[4], "sprint_jump")
+                self.assertAlmostEqual(first[1], -0.21)
+                self.assertAlmostEqual(json.loads(first[2])["movement_stall"], -0.20)
+                self.assertEqual(first[3], 0)
+                self.assertEqual(transitions[1][0], 5)
+                self.assertEqual(transitions[1][3], 1)
+            finally:
+                connection.close()
+
+
 
 if __name__ == "__main__":
     unittest.main()
