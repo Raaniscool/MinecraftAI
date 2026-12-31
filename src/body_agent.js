@@ -1571,7 +1571,14 @@ async function runManualFoodSearchStep() {
       await collectNearestItemDrop(bot, bot.entity.position, recordEvent, {
         maxDistance: 8,
         movementAuthority,
-        movementReason: "manual_food_pickup"
+        movementReason: "manual_food_pickup",
+        shouldCancel: () => (
+          userPaused ||
+          shuttingDown ||
+          !bot ||
+          !bot.entity ||
+          (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0)
+        )
       });
     }
     const after = countKnownFood();
