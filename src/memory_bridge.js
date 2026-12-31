@@ -33,6 +33,7 @@ function createMemoryBridge(options = {}) {
   let unacknowledgedAtDisconnectObservations = 0;
   let unacknowledgedAtDisconnectEvents = 0;
   let pendingDeliveryReportSequence = null;
+  let pendingDeliveryReportCounts = null;
   let deliveryReportRetryBlocked = false;
   // A successful socket.write() only means Node accepted bytes into its
   // buffer. Keep records pending until the brain acknowledges persistence.
@@ -65,6 +66,30 @@ function createMemoryBridge(options = {}) {
     unacknowledgedAtDisconnectObservations = 0;
     unacknowledgedAtDisconnectEvents = 0;
     pendingDeliveryReportSequence = null;
+    pendingDeliveryReportCounts = null;
+    deliveryReportRetryBlocked = false;
+  }
+
+  function clearAcknowledgedDeliveryCounters() {
+    const reported = pendingDeliveryReportCounts;
+    if (!reported) return;
+    droppedMessages = Math.max(0, droppedMessages - reported.droppedMessages);
+    droppedObservations = Math.max(0, droppedObservations - reported.droppedObservations);
+    droppedEvents = Math.max(0, droppedEvents - reported.droppedEvents);
+    unacknowledgedAtDisconnectMessages = Math.max(
+      0,
+      unacknowledgedAtDisconnectMessages - reported.unacknowledgedMessages
+    );
+    unacknowledgedAtDisconnectObservations = Math.max(
+      0,
+      unacknowledgedAtDisconnectObservations - reported.unacknowledgedObservations
+    );
+    unacknowledgedAtDisconnectEvents = Math.max(
+      0,
+      unacknowledgedAtDisconnectEvents - reported.unacknowledgedEvents
+    );
+    pendingDeliveryReportSequence = null;
+    pendingDeliveryReportCounts = null;
     deliveryReportRetryBlocked = false;
   }
 
@@ -80,19 +105,27 @@ function createMemoryBridge(options = {}) {
       !hasDeliveryCounters()
     ) return false;
 
+    const reportedCounts = {
+      droppedMessages,
+      droppedObservations,
+      droppedEvents,
+      unacknowledgedMessages: unacknowledgedAtDisconnectMessages,
+      unacknowledgedObservations: unacknowledgedAtDisconnectObservations,
+      unacknowledgedEvents: unacknowledgedAtDisconnectEvents
+    };
     const deliveryReport = {};
-    if (droppedMessages > 0) {
+    if (reportedCounts.droppedMessages > 0) {
       deliveryReport.dropped_while_disconnected = {
-        messages: droppedMessages,
-        observations: droppedObservations,
-        events: droppedEvents
+        messages: reportedCounts.droppedMessages,
+        observations: reportedCounts.droppedObservations,
+        events: reportedCounts.droppedEvents
       };
     }
-    if (unacknowledgedAtDisconnectMessages > 0) {
+    if (reportedCounts.unacknowledgedMessages > 0) {
       deliveryReport.unacknowledged_at_disconnect = {
-        messages: unacknowledgedAtDisconnectMessages,
-        observations: unacknowledgedAtDisconnectObservations,
-        events: unacknowledgedAtDisconnectEvents
+        messages: reportedCounts.unacknowledgedMessages,
+        observations: reportedCounts.unacknowledgedObservations,
+        events: reportedCounts.unacknowledgedEvents
       };
     }
 
@@ -101,7 +134,10 @@ function createMemoryBridge(options = {}) {
       ...deliveryReport,
       timestamp: new Date().toISOString()
     });
-    if (reportAccepted) pendingDeliveryReportSequence = sequence;
+    if (reportAccepted) {
+      pendingDeliveryReportSequence = sequence;
+      pendingDeliveryReportCounts = reportedCounts;
+    }
     return reportAccepted;
   }
 
@@ -137,6 +173,7 @@ function createMemoryBridge(options = {}) {
             countDropped(rejected.messageType);
             if (rejectedSequence === pendingDeliveryReportSequence) {
               pendingDeliveryReportSequence = null;
+              pendingDeliveryReportCounts = null;
               deliveryReportRetryBlocked = true;
             }
           }
@@ -152,12 +189,11 @@ function createMemoryBridge(options = {}) {
         if (Number.isInteger(response.sequence)) {
           unacknowledged.delete(response.sequence);
           if (response.sequence === pendingDeliveryReportSequence) {
-            clearDeliveryCounters();
-          } else {
-            // A previously full queue may now have room for the delivery
-            // report. Retry only after a successful ACK frees capacity.
-            sendPendingDeliveryReport();
+            clearAcknowledgedDeliveryCounters();
           }
+          // A previously full queue may now have room for a report, and
+          // counters may have grown while an earlier report was in flight.
+          sendPendingDeliveryReport();
         }
 
         if (response.action && actionHandler) {
@@ -278,6 +314,7 @@ function createMemoryBridge(options = {}) {
           // event rather than silently treating socket.write() as a commit.
           markUnacknowledgedAtDisconnect();
           pendingDeliveryReportSequence = null;
+          pendingDeliveryReportCounts = null;
           deliveryReportRetryBlocked = false;
           console.error("[BRAIN] Python brain disconnected unexpectedly.");
         }
