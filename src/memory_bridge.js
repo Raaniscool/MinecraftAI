@@ -6,19 +6,32 @@ const crypto = require("node:crypto");
 const PROTOCOL_VERSION = 1;
 
 function createMemoryBridge(options = {}) {
-  const host = "127.0.0.1";
-  const port = options.port || 8765;
+  const host = options.host || "127.0.0.1";
+  const port = Number(options.port) || 8765;
   const agentId = options.agentId || "minebrain-001";
-  const timestamp = new Date().toISOString().replace(/[-:.TZ]/g, "");
-  const runId = "run-" + timestamp + "-" + crypto.randomUUID().slice(0, 8);
+  const retryDelayMs = Math.max(50, Math.min(30000, Number(options.retryDelayMs) || 1000));
+  const netApi = options.net || net;
 
   let socket = null;
   let connected = false;
+  let connecting = false;
+  let connectPromise = null;
+  let reconnectTimer = null;
   let closed = false;
+  let hasConnectedBefore = false;
   let sequence = 0;
+  let runId = createRunId();
   let responseBuffer = "";
+  let droppedMessages = 0;
+  let droppedObservations = 0;
+  let droppedEvents = 0;
   let actionHandler =
     typeof options.onAction === "function" ? options.onAction : null;
+
+  function createRunId() {
+    const timestamp = new Date().toISOString().replace(/[-:.TZ]/g, "");
+    return "run-" + timestamp + "-" + crypto.randomUUID().slice(0, 8);
+  }
 
   function handleResponses(chunk) {
     responseBuffer += chunk;
@@ -62,13 +75,15 @@ function createMemoryBridge(options = {}) {
   }
 
   function send(messageType, payload) {
-    if (!connected || !socket || socket.destroyed || closed) {
-      console.error("[BRAIN] Cannot send record: brain connection is not open.");
-      return false;
-    }
-
     if (messageType !== "observation" && messageType !== "event") {
       throw new TypeError("Unsupported message type: " + messageType);
+    }
+    if (closed) return false;
+    if (!connected || !socket || socket.destroyed || !socket.writable) {
+      droppedMessages += 1;
+      if (messageType === "observation") droppedObservations += 1;
+      else droppedEvents += 1;
+      return false;
     }
 
     const message = {
@@ -84,72 +99,171 @@ function createMemoryBridge(options = {}) {
     try {
       return socket.write(JSON.stringify(message) + "\n");
     } catch (error) {
+      droppedMessages += 1;
+      if (messageType === "observation") droppedObservations += 1;
+      else droppedEvents += 1;
       console.error("[BRAIN] Could not send record:", error.message);
       return false;
     }
   }
 
-  function connect() {
-    return new Promise((resolve, reject) => {
-      socket = net.createConnection({ host, port });
+  function scheduleReconnect() {
+    if (closed || !hasConnectedBefore || reconnectTimer || connecting || connected) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      establishConnection(true).catch(error => {
+        if (!closed) {
+          console.error("[BRAIN] Reconnection attempt failed:", error.message);
+          scheduleReconnect();
+        }
+      });
+    }, retryDelayMs);
+    if (typeof reconnectTimer.unref === "function") reconnectTimer.unref();
+  }
+
+  function establishConnection(isReconnect) {
+    if (closed) return Promise.reject(new Error("Memory bridge is closed."));
+    if (connected) return Promise.resolve();
+    if (connecting && connectPromise) return connectPromise;
+
+    connecting = true;
+    connectPromise = new Promise((resolve, reject) => {
+      let client;
+      try {
+        client = netApi.createConnection({ host, port });
+      } catch (error) {
+        connecting = false;
+        connectPromise = null;
+        reject(error);
+        return;
+      }
+
+      socket = client;
       let settled = false;
 
-      const handleError = error => {
+      client.once("close", () => {
+        const wasConnected = connected;
+        if (socket === client) socket = null;
+        connected = false;
+        connecting = false;
+        connectPromise = null;
+        responseBuffer = "";
+        if (wasConnected && !closed) {
+          console.error("[BRAIN] Python brain disconnected unexpectedly.");
+        }
+        scheduleReconnect();
+      });
+
+      const initialError = error => {
         if (!settled) {
           settled = true;
-          socket.destroy();
-          reject(
-            new Error(
-              "Could not connect to the Python brain at " +
-              host + ":" + port + ". Start it with " +
-              '".\\.venv\\Scripts\\python.exe -m brain.server". ' +
-              error.message
-            )
-          );
-        } else {
-          console.error("[BRAIN] Connection error:", error.message);
+          connecting = false;
+          connectPromise = null;
+          if (socket === client) socket = null;
+          client.destroy();
+          reject(error);
+          return;
         }
+
+        console.error("[BRAIN] Connection error:", error.message);
+        if (!client.destroyed) client.destroy();
       };
+      client.once("error", initialError);
 
-      socket.once("error", handleError);
+      client.once("connect", () => {
+        if (closed) {
+          settled = true;
+          connecting = false;
+          client.destroy();
+          resolve();
+          return;
+        }
 
-      socket.once("connect", () => {
         settled = true;
+        connecting = false;
         connected = true;
-        socket.setNoDelay(true);
-        socket.removeListener("error", handleError);
-        socket.on("error", error => {
+        client.setNoDelay(true);
+        client.removeListener("error", initialError);
+        client.on("error", error => {
           console.error("[BRAIN] Connection error:", error.message);
+          if (!client.destroyed) client.destroy();
         });
-        socket.on("data", handleResponses);
-        socket.on("close", () => {
-          connected = false;
-          if (!closed) {
-            console.error("[BRAIN] Python brain disconnected unexpectedly.");
-          }
-        });
+        client.on("data", handleResponses);
 
-        console.log("[BRAIN] Connected to Python neural brain.");
+        if (hasConnectedBefore) {
+          // The server marks a disconnected run as interrupted. A reconnect
+          // must therefore start a new run with a fresh sequence namespace.
+          runId = createRunId();
+          sequence = 0;
+        }
+        hasConnectedBefore = true;
+
+        console.log(
+          isReconnect
+            ? "[BRAIN] Reconnected to Python neural brain."
+            : "[BRAIN] Connected to Python neural brain."
+        );
         send("event", {
           event_type: "run_started",
           timestamp: new Date().toISOString(),
-          node_version: process.version
+          node_version: process.version,
+          reconnected: isReconnect
         });
+
+        if (droppedMessages > 0) {
+          const dropped = {
+            messages: droppedMessages,
+            observations: droppedObservations,
+            events: droppedEvents
+          };
+          droppedMessages = 0;
+          droppedObservations = 0;
+          droppedEvents = 0;
+          send("event", {
+            event_type: "memory_bridge_reconnected",
+            dropped_while_disconnected: dropped,
+            timestamp: new Date().toISOString()
+          });
+        }
         resolve();
       });
+    });
+
+    return connectPromise;
+  }
+
+  function connect() {
+    return establishConnection(false).catch(error => {
+      throw new Error(
+        "Could not connect to the Python brain at " +
+        host + ":" + port + ". Start it with " +
+        '".\\.venv\\Scripts\\python.exe -m brain.server". ' +
+        error.message
+      );
     });
   }
 
   function close() {
-    if (!socket || socket.destroyed || closed) return;
-
-    send("event", {
-      event_type: "run_ended",
-      timestamp: new Date().toISOString()
-    });
+    if (closed) return;
+    if (connected) {
+      send("event", {
+        event_type: "run_ended",
+        timestamp: new Date().toISOString()
+      });
+    }
 
     closed = true;
-    socket.end();
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+
+    const activeSocket = socket;
+    connected = false;
+    if (activeSocket && !activeSocket.destroyed) {
+      if (activeSocket.writable && hasConnectedBefore) activeSocket.end();
+      else activeSocket.destroy();
+    }
   }
 
   return {
@@ -170,6 +284,12 @@ function createMemoryBridge(options = {}) {
     },
     get lastSequence() {
       return sequence;
+    },
+    get connected() {
+      return connected;
+    },
+    get droppedMessages() {
+      return droppedMessages;
     }
   };
 }
