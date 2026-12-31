@@ -1,6 +1,6 @@
 "use strict";
 
-const { createInventorySnapshot, cleanItem } = require("./inventory_perception");
+const { createInventorySnapshot, inventorySignature, cleanItem } = require("./inventory_perception");
 
 const MAX_INTERACTABLES = 8;
 const SCAN_DISTANCE = 6;
@@ -471,7 +471,7 @@ function createInteractability(bot, options = {}) {
         action: name,
         ...details,
         inventory_signature_changed:
-          JSON.stringify(before.inventory.slots) !== JSON.stringify(result.inventory.slots),
+          inventorySignature(before.inventory) !== inventorySignature(result.inventory),
         window_open: result.window.is_open
       });
       return result;
