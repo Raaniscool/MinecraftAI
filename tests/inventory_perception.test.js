@@ -102,3 +102,30 @@ test("food counting safely handles missing inventory or registry metadata", () =
   assert.equal(countFoodItems([{ name: "bread", count: 2 }], null), 0);
   assert.equal(countFoodItems([{ name: "bread", count: 2 }], {}), 0);
 });
+
+test("inventory signatures change when equipment metadata or enchantments change", () => {
+  const base = {
+    selected_hotbar_slot: 0,
+    slots: [{
+      slot: 36,
+      item: {
+        name: "iron_pickaxe",
+        type: 257,
+        count: 1,
+        metadata: 0,
+        durability_used: 12,
+        max_durability: 250,
+        is_food: false,
+        food_points: null,
+        food_saturation: null,
+        enchantments: [{ id: 32, level: 1 }]
+      }
+    }]
+  };
+  const unchanged = structuredClone(base);
+  const changed = structuredClone(base);
+  changed.slots[0].item.enchantments[0].level = 2;
+
+  assert.equal(inventorySignature(base), inventorySignature(unchanged));
+  assert.notEqual(inventorySignature(base), inventorySignature(changed));
+});
