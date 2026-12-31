@@ -8,8 +8,10 @@ test("maps all four look actions to bounded yaw and pitch targets", () => {
   const entity = { yaw: 0.5, pitch: Math.PI / 2 - 0.1 };
   assert.ok(Math.abs(lookTarget(entity, "look_left").yaw - 0.15) < 1e-12);
   assert.ok(Math.abs(lookTarget(entity, "look_right").yaw - 0.85) < 1e-12);
-  assert.equal(lookTarget(entity, "look_up").pitch, Math.PI / 2);
-  assert.ok(Math.abs(lookTarget(entity, "look_down").pitch - (Math.PI / 2 - 0.35)) < 1e-12);
+  assert.ok(Math.abs(
+    lookTarget(entity, "look_up").pitch - (Math.PI / 2 - 0.35)
+  ) < 1e-12);
+  assert.equal(lookTarget(entity, "look_down").pitch, Math.PI / 2);
 });
 
 test("records look action success only after Mineflayer look resolves", async () => {

@@ -33,6 +33,7 @@ const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
 const { LOOK_ACTIONS, executePolicyLookAction } = require("./policy_look_action");
+const { createPolicyTransitionBoundary } = require("./policy_transition_boundary");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const { scanNavigation } = require("./navigation_sensors");
 const {
@@ -195,6 +196,8 @@ function recordEvent(eventType, details = {}) {
     }
   });
 }
+
+const policyTransitionBoundary = createPolicyTransitionBoundary(recordEvent);
 
 function canResumeNavigation(windowOpen = false) {
   return canResumeNavigationAfterAction({
@@ -897,6 +900,7 @@ function dispatchWorldAction(actionName, observationSequence, operation) {
 
 function applyAction(action, policy, observationSequence) {
   if (!bot || !bot.entity || shuttingDown) return;
+  policyTransitionBoundary.notePolicyDecision(observationSequence);
 
   if (!isBotAlive(bot.health)) {
     recordEvent("control_override", {
@@ -1979,6 +1983,11 @@ function handleUserInstruction(input) {
   if (command.type === "stop") {
     userPaused = true;
     activeUserCommand = null;
+    policyTransitionBoundary.interrupt({
+      controller: "user_pause",
+      reason: "user_command_stop",
+      command_type: command.type
+    });
     if (navigator) navigator.stop("user_command_stop");
     if (blockAutonomy && blockAutonomy.isDigging()) {
       blockAutonomy.cancelCurrentDig("user_pause");
@@ -2012,6 +2021,12 @@ function handleUserInstruction(input) {
     }
     return;
   }
+
+  policyTransitionBoundary.interrupt({
+    controller: "manual_user_command",
+    reason: "manual_command_started",
+    command_type: command.type
+  });
 
   if (command.type === "gather") {
     activeUserCommand = { ...command, searchAttempts: 0 };
