@@ -376,20 +376,39 @@ function inventoryDelta(before, after) {
   return changes;
 }
 
-async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
+async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, options = {}) {
   const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
+  const movementAuthority = options.movementAuthority;
   if (
     !bot ||
     !bot.entity ||
     !bot.entities ||
     !bot.pathfinder ||
     typeof bot.pathfinder.goto !== "function" ||
+    typeof bot.pathfinder.setGoal !== "function" ||
     typeof GoalNear !== "function"
   ) {
     return { attempted: false, success: false, reason: "pickup_navigation_unavailable" };
   }
+  if (
+    !movementAuthority ||
+    typeof movementAuthority.acquire !== "function" ||
+    typeof movementAuthority.release !== "function"
+  ) {
+    recordEvent("item_pickup_rejected", { reason: "movement_authority_unavailable" });
+    return { attempted: false, success: false, reason: "movement_authority_unavailable" };
+  }
+  if (bot.pathfinder.goal) {
+    recordEvent("item_pickup_rejected", { reason: "movement_controller_busy" });
+    return { attempted: false, success: false, reason: "movement_controller_busy" };
+  }
 
-  await new Promise(resolve => setTimeout(resolve, 250));
+  const initialWaitMs = Number.isFinite(Number(options.initialWaitMs))
+    ? Math.max(0, Math.min(2000, Number(options.initialWaitMs)))
+    : 250;
+  if (initialWaitMs > 0) {
+    await new Promise(resolve => setTimeout(resolve, initialWaitMs));
+  }
 
   const maxDistance = Number.isFinite(Number(options.maxDistance))
     ? Math.max(2, Math.min(20, Number(options.maxDistance)))
@@ -414,6 +433,20 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
   }
 
   const target = drops[0].entity;
+  const movementLease = movementAuthority.acquire("pathfinder", {
+    reason: options.movementReason || "item_drop_pickup",
+    target_entity_id: target.id
+  });
+  if (!movementLease) {
+    const result = {
+      attempted: false,
+      success: false,
+      reason: "movement_control_not_granted",
+      entity_id: target.id
+    };
+    recordEvent("item_pickup_rejected", result);
+    return result;
+  }
   const before = inventoryTotalsByName(bot);
   let collectionEventSeen = false;
   const onCollect = (collector, collected) => {
@@ -494,6 +527,15 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
     if (typeof bot.removeListener === "function") {
       bot.removeListener("playerCollect", onCollect);
     }
+    try {
+      bot.pathfinder.setGoal(null);
+    } catch (error) {
+      recordEvent("item_pickup_cleanup_failed", {
+        entity_id: target.id,
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    movementAuthority.release(movementLease, "item_drop_pickup_finished");
   }
 }
 
