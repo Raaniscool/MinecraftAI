@@ -673,7 +673,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       ? bot.waitForTicks(10)
       : new Promise(resolve => setTimeout(resolve, 500));
     // Keep pause/death/shutdown cancellation active during the post-navigation
-    // pickup verification window, not only while pathfinder.goto is running.
+    // pickup verification window, not only while pathfinding is in progress.
     await (cancellationPromise
       ? Promise.race([settlePromise, cancellationPromise])
       : settlePromise);
