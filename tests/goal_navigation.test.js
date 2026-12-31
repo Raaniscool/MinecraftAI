@@ -119,10 +119,12 @@ test("ends a one-shot route when its explicitly selected destination is reached"
   const reachedGoal = bot.pathfinder.goal;
   // The pinned pathfinder emits goal_reached before nulling its internal goal.
   bot.emit("goal_reached", reachedGoal);
+  bot.pathfinder.goal = null;
 
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.target, null);
   assert.equal(bot.pathfinder.goal, null);
+  assert.equal(bot.pathfinder.goals.length, 1);
   assert.equal(events.some(event =>
     event.name === "navigation_manual_goal_reached"
   ), true);
