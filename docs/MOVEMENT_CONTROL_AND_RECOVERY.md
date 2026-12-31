@@ -25,6 +25,8 @@ For those explicit routes, the adapter configures conservative world-geometry co
 
 The navigator retries the same selected destination after bounded noPath, timeout, or stuck results. Horizontal progress of at least 0.18 blocks resets the stuck timer; vertical bobbing does not count as progress. After the configured retry budget is exhausted, the navigator clears the destination and releases movement rather than inventing a new goal.
 
+Item-drop collection uses `setGoal()` and waits for the matching `goal_reached` event. It does not rely on `await pathfinder.goto()`: the repository pins `mineflayer-pathfinder` 2.4.5, whose published implementation can resolve `goto()` after a `noPath` result instead of rejecting it. The upstream project documents this mismatch in [issue #405](https://github.com/PrismarineJS/mineflayer-pathfinder/issues/405) and the correction in [PR #375](https://github.com/PrismarineJS/mineflayer-pathfinder/pull/375). MINEBRAIN treats `partial` path updates as work in progress, and only treats the matching `goal_reached` event as arrival. It rejects `noPath`, `timeout`, and premature path stops, and removes listeners when cancelled.
+
 ## What the policy sees
 
 The observation includes four relative terrain affordance scans: forward, left, right, and back. Each reports whether the sampled route is clear, requires a step-up, is blocked, contains damaging terrain (encoded with the existing `lava` status), has a drop, or is unknown. Nearby entity IDs, types, positions, and distances are supplied as generic entity observations, without a built-in danger label.
