@@ -1653,12 +1653,19 @@ async function runManualFoodSearchStep() {
   try {
     await bot.activateBlock(source.block);
     if (typeof bot.waitForTicks === "function") await bot.waitForTicks(5);
-    if (!userPaused && !shuttingDown && typeof collectNearestItemDrop === "function") {
+    // A replacement command must not inherit the old food search's pickup.
+    if (
+      activeUserCommand === command &&
+      !userPaused &&
+      !shuttingDown &&
+      typeof collectNearestItemDrop === "function"
+    ) {
       await collectNearestItemDrop(bot, bot.entity.position, recordEvent, {
         maxDistance: 8,
         movementAuthority,
         movementReason: "manual_food_pickup",
         shouldCancel: () => (
+          activeUserCommand !== command ||
           userPaused ||
           shuttingDown ||
           !bot ||
