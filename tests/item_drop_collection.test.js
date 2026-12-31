@@ -38,7 +38,7 @@ function makePickupHarness() {
     items() { return inventory; }
   };
   bot.waitForTicks = async () => {};
-  let gotoCalls = 0;
+  let setGoalCalls = 0;
   bot.pathfinder = {
     goal: null,
     setGoal(goal) {
@@ -46,7 +46,7 @@ function makePickupHarness() {
         this.goal = null;
         return;
       }
-      gotoCalls += 1;
+      setGoalCalls += 1;
       assert.equal(authority.owns("pathfinder"), true);
       this.goal = goal;
       bot.emit("goal_updated", goal, false);
@@ -60,7 +60,7 @@ function makePickupHarness() {
       });
     }
   };
-  return { bot, drop, authority, events, get gotoCalls() { return gotoCalls; } };
+  return { bot, drop, authority, events, get setGoalCalls() { return setGoalCalls; } };
 }
 
 test("item-drop pickup rejects a noPath result instead of treating it as arrival", async () => {
@@ -126,6 +126,33 @@ test("item-drop pickup waits through partial path updates until goal_reached", a
   assert.equal(harness.authority.snapshot(), null);
 });
 
+
+test("item-drop pickup always releases its listener and movement lease when telemetry throws", async () => {
+  const harness = makePickupHarness();
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    () => {
+      throw new Error("simulated telemetry failure");
+    },
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0
+    }
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.reason, "pickup_verified");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+  assert.equal(harness.bot.listenerCount("goal_reached"), 0);
+  assert.equal(harness.bot.listenerCount("path_update"), 0);
+  assert.equal(harness.bot.listenerCount("goal_updated"), 0);
+  assert.equal(harness.bot.listenerCount("path_stop"), 0);
+});
+
 test("item-drop pickup acquires and releases the shared pathfinder lease", async () => {
   const harness = makePickupHarness();
   const origin = makePosition(0, 64, 0);
@@ -144,7 +171,7 @@ test("item-drop pickup acquires and releases the shared pathfinder lease", async
   assert.equal(result.success, true);
   assert.equal(result.reason, "pickup_verified");
   assert.deepEqual(result.inventory_delta, { sweet_berries: 2 });
-  assert.equal(harness.gotoCalls, 1);
+  assert.equal(harness.setGoalCalls, 1);
   assert.equal(harness.authority.snapshot(), null);
   assert.equal(harness.bot.pathfinder.goal, null);
   assert.equal(harness.bot.listenerCount("playerCollect"), 0);
@@ -169,7 +196,7 @@ test("item-drop pickup refuses to navigate without movement authority", async ()
 
   assert.equal(result.success, false);
   assert.equal(result.reason, "movement_authority_unavailable");
-  assert.equal(harness.gotoCalls, 0);
+  assert.equal(harness.setGoalCalls, 0);
   assert.equal(harness.authority.snapshot(), null);
 });
 
@@ -190,7 +217,7 @@ test("item-drop pickup does not replace an active pathfinder goal", async () => 
 
   assert.equal(result.success, false);
   assert.equal(result.reason, "movement_controller_busy");
-  assert.equal(harness.gotoCalls, 0);
+  assert.equal(harness.setGoalCalls, 0);
   assert.equal(harness.bot.pathfinder.goal, existingGoal);
   assert.equal(harness.authority.snapshot(), null);
 });
@@ -215,7 +242,7 @@ test("item-drop pickup rechecks pathfinder ownership after its initial wait", as
 
   assert.equal(result.success, false);
   assert.equal(result.reason, "movement_controller_busy");
-  assert.equal(harness.gotoCalls, 0);
+  assert.equal(harness.setGoalCalls, 0);
   assert.equal(harness.bot.pathfinder.goal, existingGoal);
   assert.equal(harness.authority.snapshot(), null);
 });
@@ -375,7 +402,7 @@ test("item-drop pickup respects an existing movement lease even while pathfinder
 
     assert.equal(result.success, false, owner);
     assert.equal(result.reason, "movement_controller_busy", owner);
-    assert.equal(harness.gotoCalls, 0, owner);
+    assert.equal(harness.setGoalCalls, 0, owner);
     assert.equal(harness.authority.snapshot().token, existingLease.token, owner);
   }
 });
