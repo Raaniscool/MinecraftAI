@@ -263,6 +263,7 @@ function createGoalNavigator(bot, options = {}) {
       bot.pathfinder.setGoal(null);
     } else if (
       hadGoal &&
+      options.goalAlreadyReached !== true &&
       bot &&
       bot.pathfinder &&
       typeof bot.pathfinder.setGoal !== "function" &&
