@@ -504,12 +504,17 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   let cancellationPromise = null;
   let pickupGoal = null;
   const clearPickupGoalIfOwned = () => {
-    if (!pickupGoal || !bot.pathfinder || bot.pathfinder.goal !== pickupGoal) {
+    const activeLease = movementAuthority.snapshot();
+    const stillOwnsLease = Boolean(activeLease && activeLease.token === movementLease.token);
+    const stillOwnsGoal = Boolean(pickupGoal && bot.pathfinder && bot.pathfinder.goal === pickupGoal);
+    if (!stillOwnsLease || !stillOwnsGoal) {
       if (pickupGoal && bot.pathfinder && bot.pathfinder.goal) {
         try {
           recordEvent("item_pickup_goal_preserved", {
             entity_id: target.id,
-            reason: "another_navigation_task_replaced_pickup_goal"
+            reason: "pickup_no_longer_owns_navigation",
+            lease_still_owned: stillOwnsLease,
+            goal_still_owned: stillOwnsGoal
           });
         } catch {
           // A telemetry failure must not interrupt navigation cleanup.
@@ -1142,8 +1147,20 @@ function createBlockAutonomy(bot, options = {}) {
         ? Number(targetOptions.count)
         : undefined
     };
+    const requestedPosition = targetOptions.position;
     const target = findNearbyBlocks(bot, catalog, [definition.category], targetSearchOptions)
-      .find(block => block && block.name === blockName);
+      .find(block =>
+        block &&
+        block.name === blockName &&
+        (
+          !requestedPosition ||
+          (
+            Number(block.position.x) === Number(requestedPosition.x) &&
+            Number(block.position.y) === Number(requestedPosition.y) &&
+            Number(block.position.z) === Number(requestedPosition.z)
+          )
+        )
+      );
     if (!target) return { action: "idle", reason: "safe_block_not_visible_or_reachable" };
     return {
       action: "break",
