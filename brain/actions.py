@@ -43,6 +43,17 @@ ACTION_NAMES = (
     "swim_down",
 )
 
+# Living non-player mob categories in minecraft-data. "living" is
+# deliberately excluded because it also includes armor stands/mannequins.
+ATTACKABLE_ENTITY_TYPES = frozenset({
+    "ambient",
+    "animal",
+    "hostile",
+    "mob",
+    "passive",
+    "water_creature",
+})
+
 PARAMETER_HEAD_SIZES = {
     "target_index": 8,
     "window_slot": 90,
@@ -224,10 +235,10 @@ def build_action_masks(
             and math.isfinite(float(distance))
             and 0.0 <= float(distance) <= 4.5
         )
-        is_non_player = (
-            not entity.get("username") and entity.get("type") != "player"
+        is_attackable_mob = (
+            not entity.get("username")
+            and entity.get("type") in ATTACKABLE_ENTITY_TYPES
         )
-        is_attackable_mob = is_non_player and entity.get("type") == "mob"
         if valid_identity and entity.get("interactable") is True:
             interactable_entity_available = True
         if valid_identity and is_attackable_mob:
