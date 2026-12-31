@@ -273,7 +273,7 @@ test("item-drop cleanup preserves a newer pathfinder goal and lease", async () =
   assert.equal(harness.authority.snapshot().token, replacementLease.token);
   assert.ok(harness.events.some(event =>
     event.name === "item_pickup_goal_preserved" &&
-    event.details.reason === "another_navigation_task_replaced_pickup_goal"
+    event.details.reason === "pickup_no_longer_owns_navigation"
   ));
 });
 
