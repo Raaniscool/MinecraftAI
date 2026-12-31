@@ -487,6 +487,12 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   };
   const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
   const movementAuthority = options.movementAuthority;
+  const prepareMovement = typeof options.prepareMovement === "function"
+    ? options.prepareMovement
+    : bot && bot.pathfinder &&
+      typeof bot.pathfinder.prepareMovementForPickup === "function"
+      ? bot.pathfinder.prepareMovementForPickup
+      : null;
   if (
     !bot ||
     !bot.entity ||
@@ -496,6 +502,10 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     typeof GoalNear !== "function"
   ) {
     return { attempted: false, success: false, reason: "pickup_navigation_unavailable" };
+  }
+  if (!prepareMovement) {
+    emitEvent("item_pickup_rejected", { reason: "pickup_movement_profile_unavailable" });
+    return { attempted: false, success: false, reason: "pickup_movement_profile_unavailable" };
   }
   if (
     !movementAuthority ||
@@ -645,6 +655,9 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     }
   };
   try {
+    if (prepareMovement() !== true) {
+      throw new Error("The conservative pickup movement profile could not be applied.");
+    }
     pickupGoal = new GoalNear(
       Number(target.position.x),
       Number(target.position.y),
