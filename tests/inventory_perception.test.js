@@ -5,6 +5,7 @@ const test = require("node:test");
 
 const {
   createInventorySnapshot,
+  countFoodItems,
   inventorySignature,
   isFoodItem,
   slotDescriptor
@@ -71,4 +72,33 @@ test("detects food from the versioned Minecraft registry, including new item nam
   assert.equal(snapshot.slots[9].item.is_food, true);
   assert.equal(snapshot.slots[9].item.food_points, 7);
   assert.equal(snapshot.slots[9].item.food_saturation, 8.4);
+});
+
+test("counts registry-recognized food across stacks without a hard-coded name list", () => {
+  const registry = {
+    foodsByName: {
+      bread: { foodPoints: 5 },
+      unfamiliar_mod_food: { foodPoints: 7 }
+    }
+  };
+  const items = [
+    { name: "bread", count: 3 },
+    { name: "unfamiliar_mod_food", count: 2 },
+    { name: "stone", count: 64 },
+    { name: "bread", count: 0 },
+    { name: "bread", count: -4 },
+    { name: "bread", count: NaN },
+    { name: "bread", count: "4" },
+    null
+  ];
+
+  assert.equal(countFoodItems(items, registry), 5);
+});
+
+test("food counting safely handles missing inventory or registry metadata", () => {
+  const registry = { foodsByName: { bread: { foodPoints: 5 } } };
+  assert.equal(countFoodItems(null, registry), 0);
+  assert.equal(countFoodItems([], registry), 0);
+  assert.equal(countFoodItems([{ name: "bread", count: 2 }], null), 0);
+  assert.equal(countFoodItems([{ name: "bread", count: 2 }], {}), 0);
 });
