@@ -32,6 +32,7 @@ const { createEntityAttack, isAttackableEntity } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
+const { createPolicyMovementFeedback } = require("./policy_movement_feedback");
 const { LOOK_ACTIONS, executePolicyLookAction } = require("./policy_look_action");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const { scanNavigation } = require("./navigation_sensors");
@@ -110,6 +111,7 @@ let craftingAutonomy = null;
 let interactability = null;
 let entityAttack = null;
 let movementAuthority = null;
+let policyMovementFeedback = null;
 let activeMovementLease = null;
 let pathfinderMovementLease = null;
 let lastMovementStateSignature = null;
@@ -207,7 +209,8 @@ function canResumeNavigation(windowOpen = false) {
   }) && Boolean(navigator);
 }
 
-function clearControls() {
+function clearControls(reason = "controls_cleared") {
+  if (policyMovementFeedback) policyMovementFeedback.endAction(reason);
   if (bot) {
     try {
       if (typeof bot.clearControlStates === "function") {
@@ -285,7 +288,7 @@ async function runCraftingCycle(trigger = "neural_policy", plannedDecision = nul
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("autonomous_crafting");
   recordEvent("crafting_cycle_started", {
     trigger,
@@ -1105,6 +1108,11 @@ function applyAction(action, policy, observationSequence) {
     observation_sequence: observationSequence
   });
 
+  if (!policyMovementFeedback) {
+    policyMovementFeedback = createPolicyMovementFeedback({ recordEvent });
+  }
+  policyMovementFeedback.beginAction(action.name, bot.entity.position, observationSequence);
+
   if (isLookAction) {
     // Treat the pending look as a bounded body operation so a second policy
     // action cannot race it and produce out-of-order camera movements.
@@ -1133,7 +1141,7 @@ function applyAction(action, policy, observationSequence) {
   } catch (error) {
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
-    clearControls();
+    clearControls("action_dispatch_failed");
     const failure = {
       source: "neural_policy",
       action_name: executedActionName,
@@ -1306,6 +1314,7 @@ function observe() {
   if (!observation) return;
 
   lastObservation = observation;
+  if (policyMovementFeedback) policyMovementFeedback.observe(bot.entity.position);
 
   const inventory = observation.inventory || createInventorySnapshot(bot);
   const signature = inventorySignature(inventory);
@@ -1427,7 +1436,7 @@ function stopManualUserCommand(command, reason, details = {}) {
     console.warn("[MINEBRAIN COMMAND] Could not stop command navigation:", error.message);
   }
   try {
-    clearControls();
+    clearControls("manual_command_failed");
   } catch (error) {
     console.warn("[MINEBRAIN COMMAND] Could not clear controls after command stop:", error.message);
   }
@@ -1898,7 +1907,7 @@ function startSafeUserCommand(commandName, operation) {
           console.warn("[MINEBRAIN COMMAND] Could not stop failed command navigation:", stopError.message);
         }
         try {
-          clearControls();
+          clearControls("manual_command_failed");
         } catch (clearError) {
           console.warn("[MINEBRAIN COMMAND] Could not clear controls after command failure:", clearError.message);
         }
@@ -1981,7 +1990,7 @@ function handleUserInstruction(input) {
     if (blockInteraction && blockInteraction.isBusy()) {
       blockInteraction.cancelCurrentDig("user_pause");
     }
-    clearControls();
+    clearControls("manual_pause");
     recordEvent("user_command_paused");
     console.log("[MINEBRAIN COMMAND] Paused. Type resume to continue.");
     return;
@@ -1992,7 +2001,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "resume" || command.type === "explore") {
     activeUserCommand = null;
-    clearControls();
+    clearControls("manual_resume");
     try {
       if (worldActionBusy) {
         recordEvent("navigation_resume_deferred", { command: command.type });
@@ -2010,7 +2019,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "gather") {
     activeUserCommand = { ...command, searchAttempts: 0 };
-    clearControls();
+    clearControls("manual_command_started");
     if (blockAutonomy && typeof blockAutonomy.resetManualCommandBudget === "function") {
       blockAutonomy.resetManualCommandBudget();
     }
@@ -2023,7 +2032,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "find_food") {
     activeUserCommand = { ...command, searchAttempts: 0 };
-    clearControls();
+    clearControls("manual_command_started");
     if (navigator) navigator.stop("user_food_search_command");
     console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
     startSafeUserCommand("find_food", runManualGatherStep);
@@ -2126,7 +2135,7 @@ function startBody() {
               if (activeMovementLease) {
                 if (actionTimer) clearTimeout(actionTimer);
                 actionTimer = null;
-                clearControls();
+                clearControls("pathfinder_takeover");
               }
             }
           } else {
@@ -2265,11 +2274,12 @@ function startBody() {
     }
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
-    clearControls();
+    clearControls("death");
     recordEvent("death", { death_context: deathContext });
   });
 
   bot.on("respawn", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("respawn");
     recentDamageSources.length = 0;
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
@@ -2303,6 +2313,7 @@ function startBody() {
   });
 
   bot.on("end", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("adapter_disconnected");
 
     if (commandTimer) clearInterval(commandTimer);
     commandTimer = null;
@@ -2341,7 +2352,7 @@ process.once("SIGINT", () => {
   if (actionTimer) clearTimeout(actionTimer);
   observationTimer = null;
   actionTimer = null;
-  clearControls();
+  clearControls("shutdown");
 
   if (navigator) navigator.stop("shutdown");
 
