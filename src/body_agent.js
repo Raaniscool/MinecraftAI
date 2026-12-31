@@ -1112,11 +1112,17 @@ function applyAction(action, policy, observationSequence) {
       const nextYaw = bot.entity.yaw + yawDirection * 0.35;
       const nextPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, bot.entity.pitch + pitchDirection * 0.25));
       Promise.resolve(bot.look(nextYaw, nextPitch, true)).catch(error => {
-        recordEvent("movement_look_failed", {
+        const failure = {
+          source: "neural_policy",
           action_name: executedActionName,
+          attempted: true,
+          success: false,
+          reason: "look_action_failed",
           observation_sequence: observationSequence,
           message: error && error.message ? error.message : String(error)
-        });
+        };
+        recordEvent("neural_action_outcome", failure);
+        recordEvent("action_failed", failure);
       });
     }
 
