@@ -108,8 +108,11 @@ test("reconnects with a new run ID and sequence after the Python brain closes", 
 
 test("close cancels reconnects and drops later messages without opening another run", async () => {
   let connections = 0;
+  const sockets = new Set();
   const server = net.createServer(socket => {
     connections += 1;
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
     socket.on("data", () => socket.end());
   });
   const port = await listen(server);
@@ -124,7 +127,9 @@ test("close cancels reconnects and drops later messages without opening another 
     assert.equal(bridge.send("event", { event_type: "after_close" }), false);
   } finally {
     bridge.close();
-    for (const socket of server.getConnections ? [] : []) void socket;
+    for (const socket of sockets) {
+      if (!socket.destroyed) socket.destroy();
+    }
     await new Promise(resolve => server.close(resolve));
   }
 });
