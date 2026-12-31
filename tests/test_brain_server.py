@@ -470,7 +470,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                                 "message_type": message_type,
                                 "payload": payload,
                             }
-                            stream.write((json.dumps(message) + "\\n").encode("utf-8"))
+                            stream.write((json.dumps(message) + "\n").encode("utf-8"))
                             stream.flush()
                             return json.loads(stream.readline().decode("utf-8"))
 
