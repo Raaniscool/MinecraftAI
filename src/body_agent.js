@@ -338,7 +338,7 @@ async function runAutonomousBlockCycle(trigger = "neural_policy", plannedDecisio
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("autonomous_block_action");
   recordEvent("block_autonomy_cycle_started", {
     trigger,
@@ -456,7 +456,7 @@ async function runInteractionAction(action, policy, observationSequence, observa
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_interaction");
 
   recordEvent("interaction_action_started", {
@@ -563,7 +563,7 @@ async function runPlaceBlockAction(
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_policy_place_block");
   recordEvent("block_placement_started", {
     observation_sequence: observationSequence,
@@ -626,7 +626,7 @@ async function runEntityAttackAction(observationSequence, entityIndex, observati
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_policy_entity_attack");
   recordEvent("entity_attack_started", {
     target_id: target.entity_id,
@@ -677,7 +677,7 @@ async function runEntityInteraction(entityIndex, observationSequence, observatio
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_entity_interaction");
   recordEvent("entity_interaction_started", {
     entity_index: entityIndex,
@@ -746,7 +746,7 @@ async function runEatFoodAction(
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_eat_food");
   recordEvent("eating_started", {
     item_name: itemName,
