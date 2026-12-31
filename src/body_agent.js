@@ -1568,27 +1568,59 @@ async function runManualFoodSearchStep() {
   }
   command.searchAttempts = 0;
 
+  const sourceKey = manualCommandTargetKey(source.block);
   if (source.distance > 4.5) {
     const currentTarget = navigator && navigator.target;
     const sameTarget = currentTarget &&
       Math.abs(Number(currentTarget.x) - Number(source.block.position.x)) <= 2 &&
       Math.abs(Number(currentTarget.z) - Number(source.block.position.z)) <= 2;
-    if (!sameTarget && navigator) {
-      navigator.goTo(source.block.position, "user_food_source");
+    if (!sameTarget) {
+      const attempt = recordCommandFailure(command, "navigation", sourceKey, 4);
+      if (attempt.exhausted) {
+        recordEvent("food_search_navigation_limit_reached", {
+          block_name: source.block.name,
+          attempts: attempt.attempts,
+          max_attempts: attempt.maxAttempts
+        });
+        stopManualUserCommand(command, "food_search_navigation_failed", {
+          block_name: source.block.name,
+          attempts: attempt.attempts
+        });
+        return;
+      }
+      const started = Boolean(navigator && navigator.goTo(source.block.position, "user_food_source"));
+      if (!started) {
+        recordEvent("food_search_navigation_failed", {
+          block_name: source.block.name,
+          attempts: attempt.attempts,
+          reason: "navigation_unavailable"
+        });
+        return;
+      }
       recordEvent("food_search_navigation", {
         block_name: source.block.name,
         age: source.age,
-        distance: Number(source.distance.toFixed(2))
+        distance: Number(source.distance.toFixed(2)),
+        attempt: attempt.attempts
       });
     }
     return;
   }
+  clearCommandFailure(command, "navigation");
 
   if (typeof bot.activateBlock !== "function") {
+    const attempt = recordCommandFailure(command, "harvest", sourceKey, 3);
     recordEvent("food_search_source_unavailable", {
       block_name: source.block.name,
-      reason: "block_activation_unavailable"
+      reason: "block_activation_unavailable",
+      attempts: attempt.attempts
     });
+    if (attempt.exhausted) {
+      stopManualUserCommand(command, "food_source_unavailable", {
+        block_name: source.block.name,
+        attempts: attempt.attempts
+      });
+    }
     return;
   }
 
@@ -1618,24 +1650,48 @@ async function runManualFoodSearchStep() {
         )
       });
     }
+    if (activeUserCommand !== command || userPaused || shuttingDown) return;
     const after = countKnownFood();
+    const harvested = after > before;
     recordEvent("food_harvest_result", {
       block_name: source.block.name,
-      success: after > before,
+      success: harvested,
       food_before: before,
       food_after: after,
       food_item: "sweet_berries"
     });
-    if (after <= before) {
-      console.log("[MINEBRAIN COMMAND] Activated a berry bush, but no food pickup was verified yet.");
-    } else {
+    if (harvested) {
+      clearCommandFailure(command, "harvest");
       console.log("[MINEBRAIN COMMAND] Collected sweet berries. Inventory food:", after);
+    } else {
+      const attempt = recordCommandFailure(command, "harvest", sourceKey, 3);
+      console.log("[MINEBRAIN COMMAND] Activated a berry bush, but no food pickup was verified yet.");
+      if (attempt.exhausted) {
+        stopManualUserCommand(command, "food_harvest_unverified", {
+          block_name: source.block.name,
+          attempts: attempt.attempts,
+          food_before: before,
+          food_after: after
+        });
+      }
     }
   } catch (error) {
-    recordEvent("food_harvest_failed", {
-      block_name: source.block.name,
-      message: error && error.message ? error.message : String(error)
-    });
+    if (activeUserCommand === command && !userPaused && !shuttingDown) {
+      const attempt = recordCommandFailure(command, "harvest", sourceKey, 3);
+      recordEvent("food_harvest_failed", {
+        block_name: source.block.name,
+        attempts: attempt.attempts,
+        message: error && error.message ? error.message : String(error)
+      });
+      if (attempt.exhausted) {
+        stopManualUserCommand(command, "food_harvest_failed", {
+          block_name: source.block.name,
+          attempts: attempt.attempts
+        });
+      }
+    } else {
+      recordEvent("food_harvest_cancelled", { block_name: source.block.name });
+    }
   } finally {
     worldActionBusy = false;
     if (canResumeNavigation()) {
@@ -1694,54 +1750,110 @@ async function runManualGatherStep() {
   const nearest = findNearestUserCommandResource(command.category);
   if (!nearest) {
     command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
-    if (command.searchAttempts >= 120) {
+    if (command.searchAttempts >= 40) {
       recordEvent("user_command_search_limit_reached", {
         command: "gather",
         category: command.category,
         attempts: command.searchAttempts,
-        max_attempts: 120
+        max_attempts: 40,
+        reason: "no_gatherable_resource_found"
       });
-      console.log("[MINEBRAIN COMMAND] Gather search stopped: no reachable resource was found.");
-      activeUserCommand = null;
-      if (navigator) {
-        navigator.stop("user_gather_search_limit");
-      }
+      stopManualUserCommand(command, "user_gather_search_limit", {
+        category: command.category,
+        attempts: command.searchAttempts
+      });
       return;
     }
     return;
   }
   command.searchAttempts = 0;
 
-  const { block, distance } = nearest;
+  const { block, distance, decision } = nearest;
+  const targetKey = manualCommandTargetKey(block);
   if (distance > 6) {
     const currentTarget = navigator && navigator.target;
     const isSameTarget = currentTarget &&
       Math.abs(Number(currentTarget.x) - Number(block.position.x)) <= 2 &&
       Math.abs(Number(currentTarget.z) - Number(block.position.z)) <= 2;
-    if (!isSameTarget && navigator) {
-      navigator.goTo(block.position, "user_gather_resource");
+    if (!isSameTarget) {
+      const attempt = recordCommandFailure(command, "navigation", targetKey, 4);
+      if (attempt.exhausted) {
+        recordEvent("user_command_navigation_limit_reached", {
+          category: command.category,
+          block_name: block.name,
+          attempts: attempt.attempts,
+          max_attempts: attempt.maxAttempts
+        });
+        stopManualUserCommand(command, "user_gather_navigation_failed", {
+          category: command.category,
+          block_name: block.name,
+          attempts: attempt.attempts
+        });
+        return;
+      }
+      const started = Boolean(navigator && navigator.goTo(block.position, "user_gather_resource"));
+      if (!started) {
+        recordEvent("user_command_navigation_failed", {
+          category: command.category,
+          block_name: block.name,
+          attempts: attempt.attempts,
+          reason: "navigation_unavailable"
+        });
+        return;
+      }
       recordEvent("user_command_navigation", {
         category: command.category,
         block_name: block.name,
-        distance: Number(distance.toFixed(2))
+        distance: Number(distance.toFixed(2)),
+        attempt: attempt.attempts
       });
     }
     return;
   }
+  clearCommandFailure(command, "navigation");
 
-  const decision = blockAutonomy.chooseDecisionForBlockName(block.name);
   if (!decision || decision.action !== "break") {
+    const attempt = recordCommandFailure(command, "unavailable", targetKey, 3);
     recordEvent("user_command_resource_unavailable", {
       category: command.category,
       block_name: block.name,
+      attempts: attempt.attempts,
       reason: decision && decision.reason ? decision.reason : "resource_not_gatherable"
     });
+    if (attempt.exhausted) {
+      stopManualUserCommand(command, "user_gather_resource_unavailable", {
+        category: command.category,
+        block_name: block.name,
+        attempts: attempt.attempts
+      });
+    }
     return;
   }
+  clearCommandFailure(command, "unavailable");
 
   console.log("[MINEBRAIN COMMAND] Gathering", block.name, "|", currentCount,
     "/", command.requestedCount);
-  await runAutonomousBlockCycle("user_command", decision);
+  const result = await runAutonomousBlockCycle("user_command", decision);
+  if (activeUserCommand !== command || userPaused || shuttingDown) return;
+  if (result && result.success) {
+    clearCommandFailure(command, "action");
+    return;
+  }
+  const attempt = recordCommandFailure(command, "action", targetKey, 3);
+  recordEvent("user_command_action_failed", {
+    category: command.category,
+    block_name: block.name,
+    attempts: attempt.attempts,
+    reason: result && result.reason ? result.reason : "gather_action_unverified"
+  });
+  if (attempt.exhausted) {
+    stopManualUserCommand(command, "user_gather_action_failed", {
+      category: command.category,
+      block_name: block.name,
+      attempts: attempt.attempts,
+      action_reason: result && result.reason ? result.reason : "gather_action_unverified"
+    });
+  }
 }
 
 function startSafeUserCommand(commandName, operation) {
