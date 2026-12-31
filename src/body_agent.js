@@ -1704,9 +1704,25 @@ function startSafeUserCommand(commandName, operation) {
   if (typeof operation !== "function") {
     throw new TypeError("A user-command operation is required.");
   }
+  const commandContext = activeUserCommand;
   Promise.resolve()
     .then(operation)
     .catch(error => {
+      // A rejected manual command must not stay active and be retried by the
+      // 2.5-second timer forever. Do not clear a newer command that replaced it.
+      if (commandContext && activeUserCommand === commandContext) {
+        activeUserCommand = null;
+        try {
+          if (navigator) navigator.stop("user_command_failed");
+        } catch (stopError) {
+          console.warn("[MINEBRAIN COMMAND] Could not stop failed command navigation:", stopError.message);
+        }
+        try {
+          clearControls();
+        } catch (clearError) {
+          console.warn("[MINEBRAIN COMMAND] Could not clear controls after command failure:", clearError.message);
+        }
+      }
       recordEvent("user_command_failed", {
         command: commandName,
         message: error && error.message ? error.message : String(error)
