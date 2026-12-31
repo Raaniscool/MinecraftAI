@@ -400,6 +400,22 @@ def build_action_masks(
         )
     )
 
+    if is_open:
+        # The body rejects direct movement/look and world actions while a
+        # window is open. Keep only actions that the interaction executor
+        # can actually complete in this state.
+        window_safe_actions = {
+            "idle",
+            "window_click",
+            "window_close",
+            "inventory_select_hotbar",
+            "inventory_equip",
+            "inventory_unequip",
+        }
+        for index, name in enumerate(ACTION_NAMES):
+            if name not in window_safe_actions:
+                action_mask[index] = False
+
     return {
         "action": action_mask,
         "target_index": target_mask,
