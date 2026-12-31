@@ -410,21 +410,23 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertEqual(attack["entity_index"][: len(entity_types)], [True] * len(entity_types))
 
     def test_attack_target_mask_rejects_non_mob_entities(self) -> None:
-        observation = make_observation(window_open=False)
-        observation["nearby_entities"] = [{
-            "entity_id": 401,
-            "entity_type_id": 1,
-            "name": "item",
-            "type": "object",
-            "distance": 1.0,
-            "interactable": False,
-        }]
+        for entity_type in ("object", "other", "player", "projectile", "living"):
+            with self.subTest(entity_type=entity_type):
+                observation = make_observation(window_open=False)
+                observation["nearby_entities"] = [{
+                    "entity_id": 401,
+                    "entity_type_id": 1,
+                    "name": "unsupported_entity",
+                    "type": entity_type,
+                    "distance": 1.0,
+                    "interactable": False,
+                }]
 
-        masks = build_action_masks(observation)
-        attack = build_action_masks(observation, action_name="attack_entity")
-        self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
-        self.assertFalse(attack["action"][ACTION_NAMES.index("attack_entity")])
-        self.assertFalse(any(attack["entity_index"]))
+                masks = build_action_masks(observation)
+                attack = build_action_masks(observation, action_name="attack_entity")
+                self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+                self.assertFalse(attack["action"][ACTION_NAMES.index("attack_entity")])
+                self.assertFalse(any(attack["entity_index"]))
 
     def test_policy_parameter_masks_expose_exact_targets_for_strategy_actions(self) -> None:
         observation = make_observation(window_open=False)
