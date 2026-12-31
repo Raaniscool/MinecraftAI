@@ -22,6 +22,15 @@ async function executePolicyLookAction(options = {}) {
   const actionName = options.actionName;
   const observationSequence = options.observationSequence;
   const recordEvent = typeof options.recordEvent === "function" ? options.recordEvent : () => {};
+  const emitEvent = (name, details) => {
+    try {
+      recordEvent(name, details);
+    } catch (error) {
+      console.warn("[MINEBRAIN] Look-action telemetry failed:", error && error.message
+        ? error.message
+        : String(error));
+    }
+  };
   const base = {
     source: "neural_policy",
     action_name: actionName,
@@ -35,11 +44,11 @@ async function executePolicyLookAction(options = {}) {
     }
     const target = lookTarget(bot.entity, actionName);
     await bot.look(target.yaw, target.pitch, true);
-    recordEvent("policy_action", {
+    emitEvent("policy_action", {
       action_name: actionName,
       observation_sequence: observationSequence
     });
-    recordEvent("action_applied", {
+    emitEvent("action_applied", {
       ...base,
       policy_action_name: actionName,
       safety_overridden: false,
@@ -54,8 +63,8 @@ async function executePolicyLookAction(options = {}) {
       reason: "look_action_failed",
       message: error && error.message ? error.message : String(error)
     };
-    recordEvent("neural_action_outcome", failure);
-    recordEvent("action_failed", failure);
+    emitEvent("neural_action_outcome", failure);
+    emitEvent("action_failed", failure);
     return { success: false, action_name: actionName, reason: failure.reason, message: failure.message };
   }
 }
