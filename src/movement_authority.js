@@ -9,6 +9,16 @@ function createMovementAuthority(options = {}) {
   const recordEvent = typeof options.recordEvent === "function"
     ? options.recordEvent
     : () => {};
+  const emitEvent = (name, details) => {
+    try {
+      recordEvent(name, details);
+    } catch (error) {
+      // Observability must never interrupt ownership changes or strand leases.
+      console.warn("[MINEBRAIN] Movement telemetry failed:", error && error.message
+        ? error.message
+        : String(error));
+    }
+  };
   const priorities = { ...DEFAULT_PRIORITIES, ...(options.priorities || {}) };
   let current = null;
   let sequence = 0;
@@ -17,7 +27,7 @@ function createMovementAuthority(options = {}) {
     const name = String(owner || "").trim();
     if (!name) throw new TypeError("A movement controller owner is required.");
     if (!Object.prototype.hasOwnProperty.call(DEFAULT_PRIORITIES, name)) {
-      recordEvent("movement_control_rejected", {
+      emitEvent("movement_control_rejected", {
         requested_owner: name,
         ...details,
         reason: "controller_not_authorized"
@@ -29,13 +39,13 @@ function createMovementAuthority(options = {}) {
       : 0;
 
     if (current && current.owner !== name && priority <= current.priority) {
-      recordEvent("movement_control_rejected", {
+      emitEvent("movement_control_rejected", {
         requested_owner: name,
         requested_priority: priority,
         active_owner: current.owner,
         active_priority: current.priority,
-        reason: "higher_priority_controller_active",
-        ...details
+        ...details,
+        reason: "higher_priority_controller_active"
       });
       return null;
     }
@@ -45,7 +55,7 @@ function createMovementAuthority(options = {}) {
     current = lease;
 
     if (previous && previous.owner !== name) {
-      recordEvent("movement_control_preempted", {
+      emitEvent("movement_control_preempted", {
         previous_owner: previous.owner,
         previous_priority: previous.priority,
         new_owner: name,
@@ -53,7 +63,7 @@ function createMovementAuthority(options = {}) {
         ...details
       });
     }
-    recordEvent("movement_control_acquired", {
+    emitEvent("movement_control_acquired", {
       owner: name,
       priority,
       token: lease.token,
@@ -70,7 +80,7 @@ function createMovementAuthority(options = {}) {
     if (!matches) return false;
     const released = current;
     current = null;
-    recordEvent("movement_control_released", {
+    emitEvent("movement_control_released", {
       owner: released.owner,
       priority: released.priority,
       token: released.token,

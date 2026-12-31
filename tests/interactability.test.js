@@ -348,6 +348,27 @@ test("validates slots and equipment destinations before changing inventory", asy
   assert.equal(invalid.reason, "invalid_equipment_destination");
 });
 
+test("reports a hotbar selection as an inventory signature change", async () => {
+  const bot = makeBot();
+  const events = [];
+  const interaction = createInteractability(bot, {
+    recordEvent(name, details) {
+      events.push({ name, details });
+    }
+  });
+
+  const result = await interaction.execute({
+    name: "inventory_select_hotbar",
+    slot: 2
+  });
+  const completed = events.find(event => event.name === "interaction_completed");
+
+  assert.equal(result.success, true);
+  assert.equal(result.inventory.selected_hotbar_slot, 2);
+  assert.ok(completed);
+  assert.equal(completed.details.inventory_signature_changed, true);
+});
+
 test("supports hotbar selection, equipment removal, and closing an open window", async () => {
   const bot = makeBot();
   const interaction = createInteractability(bot);

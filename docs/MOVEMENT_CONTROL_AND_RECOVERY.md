@@ -21,16 +21,18 @@ The explore and resume console commands return control to the neural policy. The
 
 A* remains useful when an operator command has already supplied a destination. The pathfinder may calculate a route to that point, but it does not choose what MINEBRAIN should want to do next.
 
-For those explicit routes, the adapter configures conservative world-geometry constraints: it cannot dig, build towers, place scaffolding, open doors, or fall more than one block. Lava and fire blocks are excluded. It does not use a hand-written list of mobs to avoid. These are path-execution constraints, not autonomous survival priorities.
+For those explicit routes, the adapter configures conservative world-geometry constraints: it cannot dig, build towers, place scaffolding, open doors, or fall more than one block. It excludes lava and known contact-damage hazards, including fire, campfires, magma blocks, cactus, berry bushes, powder snow, and wither roses. The same hazards are reported by terrain sensors using the existing `lava` affordance label, so that feature now means "damaging terrain" rather than only liquid lava. It does not use a hand-written list of mobs to avoid. These are path-execution constraints, not autonomous survival priorities.
 
 The navigator retries the same selected destination after bounded noPath, timeout, or stuck results. Horizontal progress of at least 0.18 blocks resets the stuck timer; vertical bobbing does not count as progress. After the configured retry budget is exhausted, the navigator clears the destination and releases movement rather than inventing a new goal.
 
+Item-drop collection first installs the same conservative path profile used for explicit destinations: no digging, towers, parkour, sprinting, door opening, or drops greater than one block, plus the same damaging-terrain exclusions. It then uses `setGoal()` and waits for the matching `goal_reached` event. It does not rely on `await pathfinder.goto()`: the repository pins `mineflayer-pathfinder` 2.4.5, whose published implementation can resolve `goto()` after a `noPath` result instead of rejecting it. The upstream project documents this mismatch in [issue #405](https://github.com/PrismarineJS/mineflayer-pathfinder/issues/405) and the correction in [PR #375](https://github.com/PrismarineJS/mineflayer-pathfinder/pull/375). MINEBRAIN treats `partial` path updates as work in progress, and only treats the matching `goal_reached` event as arrival. It rejects `noPath`, `timeout`, and premature path stops, and removes listeners when cancelled.
+
 ## What the policy sees
 
-The observation includes four relative terrain affordance scans: forward, left, right, and back. Each reports whether the sampled route is clear, requires a step-up, is blocked, contains lava, has a drop, or is unknown. Nearby entity IDs, types, positions, and distances are supplied as generic entity observations, without a built-in danger label.
+The observation includes four relative terrain affordance scans: forward, left, right, and back. Each reports whether the sampled route is clear, requires a step-up, is blocked, contains damaging terrain (encoded with the existing `lava` status), has a drop, or is unknown. Nearby entity IDs, types, positions, and distances are supplied as generic entity observations, without a built-in danger label.
 
 The action mask excludes player entities from the attack and entity-interaction actions, but does not distinguish hostile mobs from passive mobs. The policy must learn from the results of its choices and the health, hunger, memory, and world-state feedback.
 
 ## Validation
 
-Unit tests cover explicit-destination-only pathfinding, one-shot completion, bounded retries, stuck detection, terrain scanning, and generic entity observations. They do not prove that MINEBRAIN has learned navigation or survival. Live Minecraft testing and comparisons between frozen untrained and trained checkpoints are still required.
+Unit tests cover explicit-destination-only pathfinding, one-shot completion, bounded retries, stuck detection, pathfinder-goal ownership handoffs, damaging-terrain scanning, and generic entity observations. They do not prove that MINEBRAIN has learned navigation or survival. Live Minecraft testing and comparisons between frozen untrained and trained checkpoints are still required.

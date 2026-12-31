@@ -28,7 +28,14 @@ function makeBot() {
       lava: { id: 10 },
       flowing_lava: { id: 11 },
       fire: { id: 12 },
-      soul_fire: { id: 13 }
+      soul_fire: { id: 13 },
+      campfire: { id: 14 },
+      soul_campfire: { id: 15 },
+      magma_block: { id: 16 },
+      cactus: { id: 17 },
+      sweet_berry_bush: { id: 18 },
+      powder_snow: { id: 19 },
+      wither_rose: { id: 20 }
     }
   };
   bot.pathfinder = {
@@ -67,6 +74,27 @@ test("does not move or create a destination until an explicit target is supplied
   assert.equal(typeof navigator.resumeAfterThreat, "undefined");
 });
 
+
+test("prepares conservative movement settings for item pickup", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+
+  assert.equal(navigator.prepareMovementForItemPickup(), true);
+  const movements = bot.pathfinder.movements;
+  assert.equal(movements.canDig, false);
+  assert.equal(movements.allow1by1towers, false);
+  assert.equal(movements.allowParkour, false);
+  assert.equal(movements.allowSprinting, false);
+  assert.equal(movements.canOpenDoors, false);
+  assert.equal(movements.allowFreeMotion, false);
+  assert.equal(movements.maxDropDown, 1);
+  assert.deepEqual(movements.scafoldingBlocks, []);
+  assert.deepEqual(
+    [...movements.blocksToAvoid].sort((a, b) => a - b),
+    [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+  );
+});
+
 test("executes only an explicitly supplied destination with conservative movement settings", () => {
   const bot = makeBot();
   const events = [];
@@ -95,7 +123,10 @@ test("executes only an explicitly supplied destination with conservative movemen
   assert.equal(movements.maxDropDown, 1);
   assert.deepEqual(movements.scafoldingBlocks, []);
   assert.equal(Object.hasOwn(movements, "entitiesToAvoid"), false);
-  assert.deepEqual([...movements.blocksToAvoid].sort((a, b) => a - b), [10, 11, 12, 13]);
+  assert.deepEqual(
+    [...movements.blocksToAvoid].sort((a, b) => a - b),
+    [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+  );
   assert.equal(events[0].name, "navigation_goal_set");
 });
 
@@ -106,12 +137,15 @@ test("ends a one-shot route when its explicitly selected destination is reached"
 
   navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
   bot.entity.position = { x: 42, y: 64, z: 18 };
-  bot.emit("goal_reached");
-  await new Promise(resolve => setImmediate(resolve));
+  const reachedGoal = bot.pathfinder.goal;
+  // The pinned pathfinder emits goal_reached before nulling its internal goal.
+  bot.emit("goal_reached", reachedGoal);
+  bot.pathfinder.goal = null;
 
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.target, null);
   assert.equal(bot.pathfinder.goal, null);
+  assert.equal(bot.pathfinder.goals.length, 1);
   assert.equal(events.some(event =>
     event.name === "navigation_manual_goal_reached"
   ), true);
@@ -191,4 +225,84 @@ test("notifies movement ownership only while executing an explicit route", () =>
   assert.equal(changes.at(-1).controller, "pathfinder");
   navigator.stop("test_finish");
   assert.equal(changes.at(-1).active, false);
+});
+
+test("stopping an inactive navigator does not clear another pathfinder goal", () => {
+  const bot = makeBot();
+  const externalGoal = { type: "item_pickup" };
+  bot.pathfinder.goal = externalGoal;
+  const navigator = makeNavigator(bot);
+
+  navigator.stop("unrelated_cleanup");
+
+  assert.equal(bot.pathfinder.goal, externalGoal);
+  assert.equal(navigator.isControlling(), false);
+});
+
+test("stopping a navigator preserves a replacement pathfinder goal", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  const replacementGoal = { type: "item_pickup" };
+  bot.pathfinder.goal = replacementGoal;
+
+  navigator.stop("superseded");
+
+  assert.equal(bot.pathfinder.goal, replacementGoal);
+  assert.equal(navigator.isControlling(), false);
+});
+
+test("navigator drops ownership cleanly when another task replaces its goal", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  bot.pathfinder.goal = { type: "new_navigation_task" };
+
+  const progress = navigator.checkProgress();
+
+  assert.equal(progress.checked, false);
+  assert.equal(progress.reason, "navigation_goal_replaced");
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(events.some(event =>
+    event.name === "navigation_control_lost" &&
+    event.details.reason === "pathfinder_goal_replaced"
+  ), true);
+});
+
+test("ignores a goal_reached event for a different pathfinder goal", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  const externalGoal = { type: "replacement_goal" };
+  bot.pathfinder.goal = externalGoal;
+
+  bot.emit("goal_reached", externalGoal);
+
+  assert.equal(navigator.isControlling(), true);
+  assert.equal(bot.pathfinder.goal, externalGoal);
+  assert.equal(events.some(event =>
+    event.name === "navigation_manual_goal_reached"
+  ), false);
+});
+
+test("navigation completion is not interrupted by telemetry or control callback failures", () => {
+  const bot = makeBot();
+  const navigator = createGoalNavigator(bot, {
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    },
+    recordEvent() { throw new Error("simulated telemetry failure"); },
+    onControlChange() { throw new Error("simulated ownership callback failure"); }
+  });
+
+  assert.equal(navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination"), true);
+  const reachedGoal = bot.pathfinder.goal;
+  assert.ok(reachedGoal);
+
+  assert.doesNotThrow(() => bot.emit("goal_reached", reachedGoal));
+  bot.pathfinder.goal = null;
+  assert.equal(navigator.isControlling(), false);
 });

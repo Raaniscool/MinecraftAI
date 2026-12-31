@@ -376,20 +376,183 @@ function inventoryDelta(before, after) {
   return changes;
 }
 
-async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
+function waitForPathfinderGoal(bot, goal, timeoutMs) {
+  if (
+    !bot ||
+    typeof bot.on !== "function" ||
+    typeof bot.removeListener !== "function" ||
+    !bot.pathfinder ||
+    typeof bot.pathfinder.setGoal !== "function"
+  ) {
+    return Promise.reject(new Error("pickup_navigation_unavailable"));
+  }
+
+  let cancelWait = () => {};
+  const promise = new Promise((resolve, reject) => {
+    let settled = false;
+    let timeoutId = null;
+    const finish = (error = null) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+      bot.removeListener("goal_reached", onGoalReached);
+      bot.removeListener("path_update", onPathUpdate);
+      bot.removeListener("goal_updated", onGoalUpdated);
+      bot.removeListener("path_stop", onPathStop);
+      if (error) reject(error);
+      else resolve();
+    };
+    cancelWait = () => {
+      const error = new Error("pickup_cancelled");
+      error.code = "PICKUP_CANCELLED";
+      finish(error);
+    };
+
+    const onGoalReached = reachedGoal => {
+      // In mineflayer-pathfinder 2.4.5 this event is emitted before the
+      // internal goal is cleared. Use its goal argument as the identity.
+      if (reachedGoal === goal || (
+        reachedGoal == null &&
+        bot.pathfinder.goal === goal
+      )) {
+        finish();
+      }
+    };
+    const onPathUpdate = result => {
+      if (!result || typeof result.status !== "string") return;
+      if (result.status === "noPath") {
+        const error = new Error("No path to the item drop.");
+        error.code = "NO_PATH";
+        finish(error);
+      } else if (result.status === "timeout") {
+        const error = new Error("Pathfinder timed out while locating the item drop.");
+        error.code = "PATH_TIMEOUT";
+        finish(error);
+      }
+      // "partial" is an in-progress search on 2.4.5; do not mistake it for
+      // arrival. Continue waiting for a final result or goal_reached.
+    };
+    const onGoalUpdated = updatedGoal => {
+      if (updatedGoal !== goal) {
+        const error = new Error("Pickup navigation was replaced by another goal.");
+        error.code = "GOAL_REPLACED";
+        finish(error);
+      }
+    };
+    const onPathStop = () => {
+      const error = new Error("Pickup pathfinding stopped before reaching the item.");
+      error.code = "PATH_STOPPED";
+      finish(error);
+    };
+
+    bot.on("goal_reached", onGoalReached);
+    bot.on("path_update", onPathUpdate);
+    bot.on("goal_updated", onGoalUpdated);
+    bot.on("path_stop", onPathStop);
+    timeoutId = setTimeout(() => {
+      const error = new Error("Timed out while navigating to the item drop.");
+      error.code = "PATH_TIMEOUT";
+      finish(error);
+    }, timeoutMs);
+
+    try {
+      bot.pathfinder.setGoal(goal);
+      // Handle an already-satisfied goal for pathfinder implementations that
+      // do not emit goal_reached until a subsequent physics tick.
+      const position = bot.entity && bot.entity.position;
+      const floored = position && typeof position.floored === "function"
+        ? position.floored()
+        : position;
+      if (typeof goal.isEnd === "function" && floored && goal.isEnd(floored)) {
+        finish();
+      }
+    } catch (error) {
+      finish(error);
+    }
+  });
+  promise.cancel = () => cancelWait();
+  return promise;
+}
+
+async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, options = {}) {
+  const emitEvent = (eventType, details) => {
+    try {
+      recordEvent(eventType, details);
+    } catch (error) {
+      // Telemetry is best-effort; it must never bypass pickup cleanup.
+      console.error("[MINEBRAIN] Item-pickup telemetry failed:", error && error.message
+        ? error.message
+        : String(error));
+    }
+  };
   const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
+  const movementAuthority = options.movementAuthority;
+  const prepareMovement = typeof options.prepareMovement === "function"
+    ? options.prepareMovement
+    : bot && bot.pathfinder &&
+      typeof bot.pathfinder.prepareMovementForPickup === "function"
+      ? bot.pathfinder.prepareMovementForPickup
+      : null;
   if (
     !bot ||
     !bot.entity ||
     !bot.entities ||
     !bot.pathfinder ||
-    typeof bot.pathfinder.goto !== "function" ||
+    typeof bot.pathfinder.setGoal !== "function" ||
     typeof GoalNear !== "function"
   ) {
     return { attempted: false, success: false, reason: "pickup_navigation_unavailable" };
   }
+  if (!prepareMovement) {
+    emitEvent("item_pickup_rejected", { reason: "pickup_movement_profile_unavailable" });
+    return { attempted: false, success: false, reason: "pickup_movement_profile_unavailable" };
+  }
+  if (
+    !movementAuthority ||
+    typeof movementAuthority.acquire !== "function" ||
+    typeof movementAuthority.release !== "function" ||
+    typeof movementAuthority.snapshot !== "function"
+  ) {
+    emitEvent("item_pickup_rejected", { reason: "movement_authority_unavailable" });
+    return { attempted: false, success: false, reason: "movement_authority_unavailable" };
+  }
+  const activeController = movementAuthority.snapshot();
+  if (bot.pathfinder.goal || activeController) {
+    emitEvent("item_pickup_rejected", {
+      reason: "movement_controller_busy",
+      active_controller: activeController
+    });
+    return { attempted: false, success: false, reason: "movement_controller_busy" };
+  }
 
-  await new Promise(resolve => setTimeout(resolve, 250));
+  const initialWaitMs = Number.isFinite(Number(options.initialWaitMs))
+    ? Math.max(0, Math.min(2000, Number(options.initialWaitMs)))
+    : 250;
+  if (initialWaitMs > 0) {
+    await new Promise(resolve => setTimeout(resolve, initialWaitMs));
+  }
+  const shouldCancel = () => {
+    if (typeof options.shouldCancel !== "function") return false;
+    try {
+      return options.shouldCancel() === true;
+    } catch {
+      return true;
+    }
+  };
+  if (shouldCancel()) {
+    emitEvent("item_pickup_cancelled", { reason: "pickup_cancelled_before_navigation" });
+    return { attempted: false, success: false, reason: "pickup_cancelled" };
+  }
+  // Another navigation task can start while the bounded initial wait yields.
+  // Recheck immediately before scanning/acquiring so pickup never replaces it.
+  const activeControllerAfterWait = movementAuthority.snapshot();
+  if (bot.pathfinder.goal || activeControllerAfterWait) {
+    emitEvent("item_pickup_rejected", {
+      reason: "movement_controller_busy",
+      active_controller: activeControllerAfterWait
+    });
+    return { attempted: false, success: false, reason: "movement_controller_busy" };
+  }
 
   const maxDistance = Number.isFinite(Number(options.maxDistance))
     ? Math.max(2, Math.min(20, Number(options.maxDistance)))
@@ -414,6 +577,20 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
   }
 
   const target = drops[0].entity;
+  const movementLease = movementAuthority.acquire("pathfinder", {
+    reason: options.movementReason || "item_drop_pickup",
+    target_entity_id: target.id
+  });
+  if (!movementLease) {
+    const result = {
+      attempted: false,
+      success: false,
+      reason: "movement_control_not_granted",
+      entity_id: target.id
+    };
+    emitEvent("item_pickup_rejected", result);
+    return result;
+  }
   const before = inventoryTotalsByName(bot);
   let collectionEventSeen = false;
   const onCollect = (collector, collected) => {
@@ -429,7 +606,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
   };
 
   if (typeof bot.on === "function") bot.on("playerCollect", onCollect);
-  recordEvent("item_pickup_started", {
+  emitEvent("item_pickup_started", {
     entity_id: target.id,
     distance: Number(drops[0].distance.toFixed(2)),
     target: {
@@ -439,28 +616,81 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
     }
   });
 
-  let timeoutId = null;
+  let cancellationTimer = null;
+  let cancellationPromise = null;
+  let navigationPromise = null;
+  let pickupGoal = null;
+  const clearPickupGoalIfOwned = () => {
+    const activeLease = movementAuthority.snapshot();
+    const stillOwnsLease = Boolean(activeLease && activeLease.token === movementLease.token);
+    const stillOwnsGoal = Boolean(pickupGoal && bot.pathfinder && bot.pathfinder.goal === pickupGoal);
+    if (!stillOwnsLease || !stillOwnsGoal) {
+      if (pickupGoal && bot.pathfinder && bot.pathfinder.goal) {
+        try {
+          emitEvent("item_pickup_goal_preserved", {
+            entity_id: target.id,
+            reason: "pickup_no_longer_owns_navigation",
+            lease_still_owned: stillOwnsLease,
+            goal_still_owned: stillOwnsGoal
+          });
+        } catch {
+          // A telemetry failure must not interrupt navigation cleanup.
+        }
+      }
+      return false;
+    }
+    try {
+      bot.pathfinder.setGoal(null);
+      return true;
+    } catch (error) {
+      try {
+        emitEvent("item_pickup_cleanup_failed", {
+          entity_id: target.id,
+          message: error && error.message ? error.message : String(error)
+        });
+      } catch {
+        // A telemetry failure must not interrupt lease release.
+      }
+      return false;
+    }
+  };
   try {
-    const goal = new GoalNear(
+    if (prepareMovement() !== true) {
+      throw new Error("The conservative pickup movement profile could not be applied.");
+    }
+    pickupGoal = new GoalNear(
       Number(target.position.x),
       Number(target.position.y),
       Number(target.position.z),
       1
     );
 
-    await Promise.race([
-      bot.pathfinder.goto(goal),
-      new Promise((_, reject) => {
-        const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
-        timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
-      })
-    ]);
-
-    if (typeof bot.waitForTicks === "function") {
-      await bot.waitForTicks(10);
-    } else {
-      await new Promise(resolve => setTimeout(resolve, 500));
+    const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
+    navigationPromise = waitForPathfinderGoal(bot, pickupGoal, timeoutMs);
+    const navigationPromises = [navigationPromise];
+    if (typeof options.shouldCancel === "function") {
+      cancellationPromise = new Promise((_, reject) => {
+        const pollMs = Number.isFinite(Number(options.cancellationPollMs))
+          ? Math.max(10, Math.min(1000, Number(options.cancellationPollMs)))
+          : 100;
+        cancellationTimer = setInterval(() => {
+          if (shouldCancel()) reject(new Error("pickup_cancelled"));
+        }, pollMs);
+      });
+      navigationPromises.push(cancellationPromise);
     }
+    await Promise.race(navigationPromises);
+
+    if (shouldCancel()) throw new Error("pickup_cancelled");
+    const settlePromise = typeof bot.waitForTicks === "function"
+      ? bot.waitForTicks(10)
+      : new Promise(resolve => setTimeout(resolve, 500));
+    // Keep pause/death/shutdown cancellation active during the post-navigation
+    // pickup verification window, not only while pathfinding is in progress.
+    await (cancellationPromise
+      ? Promise.race([settlePromise, cancellationPromise])
+      : settlePromise);
+    if (shouldCancel()) throw new Error("pickup_cancelled");
 
     const after = inventoryTotalsByName(bot);
     const delta = inventoryDelta(before, after);
@@ -473,11 +703,18 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
       entity_id: target.id,
       inventory_delta: delta
     };
-    recordEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
+    emitEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
     return result;
   } catch (error) {
-    if (bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
-      bot.pathfinder.setGoal(null);
+    if (error && error.message === "pickup_cancelled") {
+      const result = {
+        attempted: true,
+        success: false,
+        reason: "pickup_cancelled",
+        entity_id: target.id
+      };
+      emitEvent("item_pickup_cancelled", result);
+      return result;
     }
 
     const result = {
@@ -487,12 +724,20 @@ async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
       entity_id: target.id,
       message: error && error.message ? error.message : String(error)
     };
-    recordEvent("item_pickup_failed", result);
+    emitEvent("item_pickup_failed", result);
     return result;
   } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+    if (navigationPromise && typeof navigationPromise.cancel === "function") {
+      navigationPromise.cancel();
+    }
+    if (cancellationTimer) clearInterval(cancellationTimer);
     if (typeof bot.removeListener === "function") {
       bot.removeListener("playerCollect", onCollect);
+    }
+    try {
+      clearPickupGoalIfOwned();
+    } finally {
+      movementAuthority.release(movementLease, "item_drop_pickup_finished");
     }
   }
 }
@@ -548,8 +793,16 @@ function isSafeCommonBlock(bot, block, catalog, options = {}) {
   }
 
   if (isPlayerSupportBlock(bot, block)) return false;
-  if (typeof bot.canDigBlock === "function" && !bot.canDigBlock(block)) return false;
-  if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return false;
+  if (
+    options.ignoreReachability !== true &&
+    typeof bot.canDigBlock === "function" &&
+    !bot.canDigBlock(block)
+  ) return false;
+  if (
+    options.ignoreVisibility !== true &&
+    typeof bot.canSeeBlock === "function" &&
+    !bot.canSeeBlock(block)
+  ) return false;
 
   const tool = findCompatibleTool(bot, block);
   if (tool.required && !tool.item) return false;
@@ -568,8 +821,9 @@ function findNearbyBlocks(bot, catalog, categories, options = {}) {
     return [];
   }
 
+  const maxAllowedDistance = options.allowLongRange === true ? 64 : 12;
   const maxDistance = Number.isFinite(Number(options.maxDistance))
-    ? Math.max(1, Math.min(12, Number(options.maxDistance)))
+    ? Math.max(1, Math.min(maxAllowedDistance, Number(options.maxDistance)))
     : DEFAULT_SEARCH_DISTANCE;
   const categorySet = new Set(Array.isArray(categories) ? categories : [categories]);
 
@@ -587,7 +841,7 @@ function findNearbyBlocks(bot, catalog, categories, options = {}) {
 
   const protectedPositions = bot.findBlocks({
     matching: block => Boolean(block && isProtectedUtilityName(block.name)),
-    maxDistance: Math.min(16, maxDistance + 3),
+    maxDistance: Math.min(options.allowLongRange === true ? 64 : 16, maxDistance + 3),
     count: 64
   });
   const protectedBlocks = Array.isArray(protectedPositions)
@@ -996,12 +1250,35 @@ function createBlockAutonomy(bot, options = {}) {
     };
   }
 
-  function chooseDecisionForBlockName(blockName) {
+  function chooseDecisionForBlockName(blockName, targetOptions = {}) {
     const definition = catalog.get(String(blockName || ""));
     if (!definition) return { action: "idle", reason: "block_not_in_safe_resource_catalog" };
-    const target = findNearbyBlocks(bot, catalog, [definition.category], {
-      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE
-    }).find(block => block && block.name === blockName);
+    const requestedDistance = Number(targetOptions.maxDistance);
+    const targetSearchOptions = {
+      maxDistance: Number.isFinite(requestedDistance)
+        ? requestedDistance
+        : (options.searchDistance || DEFAULT_SEARCH_DISTANCE),
+      allowLongRange: targetOptions.allowLongRange === true,
+      ignoreReachability: targetOptions.ignoreReachability === true,
+      ignoreVisibility: targetOptions.ignoreVisibility === true,
+      count: Number.isFinite(Number(targetOptions.count))
+        ? Number(targetOptions.count)
+        : undefined
+    };
+    const requestedPosition = targetOptions.position;
+    const target = findNearbyBlocks(bot, catalog, [definition.category], targetSearchOptions)
+      .find(block =>
+        block &&
+        block.name === blockName &&
+        (
+          !requestedPosition ||
+          (
+            Number(block.position.x) === Number(requestedPosition.x) &&
+            Number(block.position.y) === Number(requestedPosition.y) &&
+            Number(block.position.z) === Number(requestedPosition.z)
+          )
+        )
+      );
     if (!target) return { action: "idle", reason: "safe_block_not_visible_or_reachable" };
     return {
       action: "break",
