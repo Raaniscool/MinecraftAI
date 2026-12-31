@@ -387,7 +387,8 @@ function waitForPathfinderGoal(bot, goal, timeoutMs) {
     return Promise.reject(new Error("pickup_navigation_unavailable"));
   }
 
-  return new Promise((resolve, reject) => {
+  let cancelWait = () => {};
+  const promise = new Promise((resolve, reject) => {
     let settled = false;
     let timeoutId = null;
     const finish = (error = null) => {
@@ -400,6 +401,11 @@ function waitForPathfinderGoal(bot, goal, timeoutMs) {
       bot.removeListener("path_stop", onPathStop);
       if (error) reject(error);
       else resolve();
+    };
+    cancelWait = () => {
+      const error = new Error("pickup_cancelled");
+      error.code = "PICKUP_CANCELLED";
+      finish(error);
     };
 
     const onGoalReached = reachedGoal => {
@@ -464,6 +470,8 @@ function waitForPathfinderGoal(bot, goal, timeoutMs) {
       finish(error);
     }
   });
+  promise.cancel = () => cancelWait();
+  return promise;
 }
 
 async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, options = {}) {
@@ -588,9 +596,9 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     }
   });
 
-  let timeoutId = null;
   let cancellationTimer = null;
   let cancellationPromise = null;
+  let navigationPromise = null;
   let pickupGoal = null;
   const clearPickupGoalIfOwned = () => {
     const activeLease = movementAuthority.snapshot();
@@ -635,9 +643,8 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     );
 
     const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
-    const navigationPromises = [
-      waitForPathfinderGoal(bot, pickupGoal, timeoutMs)
-    ];
+    navigationPromise = waitForPathfinderGoal(bot, pickupGoal, timeoutMs);
+    const navigationPromises = [navigationPromise];
     if (typeof options.shouldCancel === "function") {
       cancellationPromise = new Promise((_, reject) => {
         const pollMs = Number.isFinite(Number(options.cancellationPollMs))
@@ -697,7 +704,9 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     recordEvent("item_pickup_failed", result);
     return result;
   } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+    if (navigationPromise && typeof navigationPromise.cancel === "function") {
+      navigationPromise.cancel();
+    }
     if (cancellationTimer) clearInterval(cancellationTimer);
     if (typeof bot.removeListener === "function") {
       bot.removeListener("playerCollect", onCollect);
