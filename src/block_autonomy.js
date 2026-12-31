@@ -670,8 +670,16 @@ function isSafeCommonBlock(bot, block, catalog, options = {}) {
   }
 
   if (isPlayerSupportBlock(bot, block)) return false;
-  if (typeof bot.canDigBlock === "function" && !bot.canDigBlock(block)) return false;
-  if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return false;
+  if (
+    options.ignoreReachability !== true &&
+    typeof bot.canDigBlock === "function" &&
+    !bot.canDigBlock(block)
+  ) return false;
+  if (
+    options.ignoreVisibility !== true &&
+    typeof bot.canSeeBlock === "function" &&
+    !bot.canSeeBlock(block)
+  ) return false;
 
   const tool = findCompatibleTool(bot, block);
   if (tool.required && !tool.item) return false;
@@ -690,8 +698,9 @@ function findNearbyBlocks(bot, catalog, categories, options = {}) {
     return [];
   }
 
+  const maxAllowedDistance = options.allowLongRange === true ? 64 : 12;
   const maxDistance = Number.isFinite(Number(options.maxDistance))
-    ? Math.max(1, Math.min(12, Number(options.maxDistance)))
+    ? Math.max(1, Math.min(maxAllowedDistance, Number(options.maxDistance)))
     : DEFAULT_SEARCH_DISTANCE;
   const categorySet = new Set(Array.isArray(categories) ? categories : [categories]);
 
@@ -709,7 +718,7 @@ function findNearbyBlocks(bot, catalog, categories, options = {}) {
 
   const protectedPositions = bot.findBlocks({
     matching: block => Boolean(block && isProtectedUtilityName(block.name)),
-    maxDistance: Math.min(16, maxDistance + 3),
+    maxDistance: Math.min(options.allowLongRange === true ? 64 : 16, maxDistance + 3),
     count: 64
   });
   const protectedBlocks = Array.isArray(protectedPositions)
@@ -1118,12 +1127,23 @@ function createBlockAutonomy(bot, options = {}) {
     };
   }
 
-  function chooseDecisionForBlockName(blockName) {
+  function chooseDecisionForBlockName(blockName, targetOptions = {}) {
     const definition = catalog.get(String(blockName || ""));
     if (!definition) return { action: "idle", reason: "block_not_in_safe_resource_catalog" };
-    const target = findNearbyBlocks(bot, catalog, [definition.category], {
-      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE
-    }).find(block => block && block.name === blockName);
+    const requestedDistance = Number(targetOptions.maxDistance);
+    const targetSearchOptions = {
+      maxDistance: Number.isFinite(requestedDistance)
+        ? requestedDistance
+        : (options.searchDistance || DEFAULT_SEARCH_DISTANCE),
+      allowLongRange: targetOptions.allowLongRange === true,
+      ignoreReachability: targetOptions.ignoreReachability === true,
+      ignoreVisibility: targetOptions.ignoreVisibility === true,
+      count: Number.isFinite(Number(targetOptions.count))
+        ? Number(targetOptions.count)
+        : undefined
+    };
+    const target = findNearbyBlocks(bot, catalog, [definition.category], targetSearchOptions)
+      .find(block => block && block.name === blockName);
     if (!target) return { action: "idle", reason: "safe_block_not_visible_or_reachable" };
     return {
       action: "break",
