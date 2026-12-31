@@ -36,3 +36,15 @@ The action mask excludes player entities from the attack and entity-interaction 
 ## Validation
 
 Unit tests cover explicit-destination-only pathfinding, one-shot completion, bounded retries, stuck detection, pathfinder-goal ownership handoffs, damaging-terrain scanning, and generic entity observations. They do not prove that MINEBRAIN has learned navigation or survival. Live Minecraft testing and comparisons between frozen untrained and trained checkpoints are still required.
+
+## Neural-policy movement outcome feedback
+
+The body adapter monitors policy actions that request horizontal travel: forward and forward-jump variants, sprint-forward and sprint-jump, backward variants, left/right strafes, sneak strafes, and the two forward-diagonal sprint actions. Pure jump, sneak-in-place, swimming up/down, idle, and camera actions are not counted as horizontal movement attempts.
+
+Horizontal X/Z displacement of at least 0.18 blocks counts as progress. Vertical motion alone does not. Three consecutive no-progress observation samples emit a sequence-tagged `policy_movement_stalled` event. The monitor can carry a streak across short, repeated actions in the same movement group and keeps a brief recovery watch while the policy considers a different action.
+
+Only ordinary bounded policy-action control handoffs preserve that tracking. Manual commands, world operations, pathfinder takeover, death, respawn, disconnect, and shutdown reset it so non-policy movement cannot be credited to an earlier neural action. Malformed position samples are ignored, and telemetry failures do not interrupt the observation loop.
+
+The brain accepts a stall only when the event sequence and action name match the currently pending, attempted, trainable policy action. A matching transition receives a one-time `-0.20` reward component. An overridden transition discards any stored stall signal. The feedback never chooses a direction or issues movement controls; the neural policy remains responsible for the next action.
+
+This is an outcome signal, not proof that the policy has learned recovery. Live Minecraft testing and repeated checkpoint comparisons remain necessary.
