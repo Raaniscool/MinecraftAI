@@ -475,6 +475,16 @@ function waitForPathfinderGoal(bot, goal, timeoutMs) {
 }
 
 async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, options = {}) {
+  const emitEvent = (eventType, details) => {
+    try {
+      recordEvent(eventType, details);
+    } catch (error) {
+      // Telemetry is best-effort; it must never bypass pickup cleanup.
+      console.error("[MINEBRAIN] Item-pickup telemetry failed:", error && error.message
+        ? error.message
+        : String(error));
+    }
+  };
   const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
   const movementAuthority = options.movementAuthority;
   if (
@@ -493,12 +503,12 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     typeof movementAuthority.release !== "function" ||
     typeof movementAuthority.snapshot !== "function"
   ) {
-    recordEvent("item_pickup_rejected", { reason: "movement_authority_unavailable" });
+    emitEvent("item_pickup_rejected", { reason: "movement_authority_unavailable" });
     return { attempted: false, success: false, reason: "movement_authority_unavailable" };
   }
   const activeController = movementAuthority.snapshot();
   if (bot.pathfinder.goal || activeController) {
-    recordEvent("item_pickup_rejected", {
+    emitEvent("item_pickup_rejected", {
       reason: "movement_controller_busy",
       active_controller: activeController
     });
@@ -520,14 +530,14 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     }
   };
   if (shouldCancel()) {
-    recordEvent("item_pickup_cancelled", { reason: "pickup_cancelled_before_navigation" });
+    emitEvent("item_pickup_cancelled", { reason: "pickup_cancelled_before_navigation" });
     return { attempted: false, success: false, reason: "pickup_cancelled" };
   }
   // Another navigation task can start while the bounded initial wait yields.
   // Recheck immediately before scanning/acquiring so pickup never replaces it.
   const activeControllerAfterWait = movementAuthority.snapshot();
   if (bot.pathfinder.goal || activeControllerAfterWait) {
-    recordEvent("item_pickup_rejected", {
+    emitEvent("item_pickup_rejected", {
       reason: "movement_controller_busy",
       active_controller: activeControllerAfterWait
     });
@@ -568,7 +578,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       reason: "movement_control_not_granted",
       entity_id: target.id
     };
-    recordEvent("item_pickup_rejected", result);
+    emitEvent("item_pickup_rejected", result);
     return result;
   }
   const before = inventoryTotalsByName(bot);
@@ -586,7 +596,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   };
 
   if (typeof bot.on === "function") bot.on("playerCollect", onCollect);
-  recordEvent("item_pickup_started", {
+  emitEvent("item_pickup_started", {
     entity_id: target.id,
     distance: Number(drops[0].distance.toFixed(2)),
     target: {
@@ -607,7 +617,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     if (!stillOwnsLease || !stillOwnsGoal) {
       if (pickupGoal && bot.pathfinder && bot.pathfinder.goal) {
         try {
-          recordEvent("item_pickup_goal_preserved", {
+          emitEvent("item_pickup_goal_preserved", {
             entity_id: target.id,
             reason: "pickup_no_longer_owns_navigation",
             lease_still_owned: stillOwnsLease,
@@ -624,7 +634,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       return true;
     } catch (error) {
       try {
-        recordEvent("item_pickup_cleanup_failed", {
+        emitEvent("item_pickup_cleanup_failed", {
           entity_id: target.id,
           message: error && error.message ? error.message : String(error)
         });
@@ -680,7 +690,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       entity_id: target.id,
       inventory_delta: delta
     };
-    recordEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
+    emitEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
     return result;
   } catch (error) {
     if (error && error.message === "pickup_cancelled") {
@@ -690,7 +700,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
         reason: "pickup_cancelled",
         entity_id: target.id
       };
-      recordEvent("item_pickup_cancelled", result);
+      emitEvent("item_pickup_cancelled", result);
       return result;
     }
 
@@ -701,7 +711,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       entity_id: target.id,
       message: error && error.message ? error.message : String(error)
     };
-    recordEvent("item_pickup_failed", result);
+    emitEvent("item_pickup_failed", result);
     return result;
   } finally {
     if (navigationPromise && typeof navigationPromise.cancel === "function") {
