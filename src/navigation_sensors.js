@@ -1,11 +1,24 @@
 "use strict";
 
 const PROBE_DISTANCES = [1.25, 2.25];
+const DAMAGE_HAZARDS = new Set([
+  "fire",
+  "soul_fire",
+  "campfire",
+  "soul_campfire",
+  "magma_block",
+  "cactus",
+  "sweet_berry_bush",
+  "powder_snow",
+  "wither_rose"
+]);
 
 function blockKind(block) {
   if (!block) return "unknown";
   const name = String(block.name || "").toLowerCase();
-  if (name.includes("lava")) return "lava";
+  // "lava" is the existing policy feature for damaging terrain, not just
+  // liquid lava. Keep all known contact-damage blocks out of the clear path.
+  if (name.includes("lava") || DAMAGE_HAZARDS.has(name)) return "lava";
   if (block.boundingBox === "empty") return "passable";
   if (block.boundingBox === "block") return "solid";
   return "unknown";
