@@ -164,5 +164,110 @@ class ExplorationRewardTests(unittest.TestCase):
         self.assertEqual(components["death"], -8.0)
 
 
+    def test_matching_movement_stall_penalizes_only_its_exact_transition_once(self) -> None:
+        start = self.observation(0, 0)
+        self.reward.observe_initial(start)
+        self.reward.observe_event(
+            {
+                "event_type": "policy_movement_stalled",
+                "action_name": "sprint_jump",
+                "observation_sequence": 21,
+            },
+            expected_observation_sequence=21,
+            expected_action_name="sprint_jump",
+        )
+
+        value, components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=21
+        )
+        self.assertAlmostEqual(value, -0.21)
+        self.assertAlmostEqual(components["movement_stall"], -0.20)
+
+        next_value, next_components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=22
+        )
+        self.assertAlmostEqual(next_value, -0.01)
+        self.assertEqual(next_components["movement_stall"], 0.0)
+
+    def test_stall_signal_requires_matching_valid_sequence_and_action(self) -> None:
+        start = self.observation(0, 0)
+        bad_events = [
+            ({"event_type": "policy_movement_stalled", "action_name": "attack_entity",
+              "observation_sequence": 31}, 31, "attack_entity"),
+            ({"event_type": "policy_movement_stalled", "action_name": "sprint_jump",
+              "observation_sequence": 30}, 31, "sprint_jump"),
+            ({"event_type": "policy_movement_stalled", "action_name": "sprint_jump",
+              "observation_sequence": True}, 1, "sprint_jump"),
+        ]
+        for event, expected_sequence, expected_action in bad_events:
+            self.reward.observe_event(
+                event,
+                expected_observation_sequence=expected_sequence,
+                expected_action_name=expected_action,
+            )
+
+        value, components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=31
+        )
+        self.assertAlmostEqual(value, -0.01)
+        self.assertEqual(components["movement_stall"], 0.0)
+
+    def test_overridden_transition_discards_an_already_received_stall_signal(self) -> None:
+        self.reward.observe_event(
+            {
+                "event_type": "policy_movement_stalled",
+                "action_name": "sprint_jump",
+                "observation_sequence": 41,
+            },
+            expected_observation_sequence=41,
+            expected_action_name="sprint_jump",
+        )
+        self.reward.discard_movement_stall(41)
+        start = self.observation(0, 0)
+        value, components = self.reward.step_reward(
+            start, self.observation(0, 0), observation_sequence=41
+        )
+        self.assertAlmostEqual(value, -0.01)
+        self.assertEqual(components["movement_stall"], 0.0)
+
+    def test_death_can_consume_a_matching_stall_signal_once(self) -> None:
+        self.reward.observe_event(
+            {
+                "event_type": "policy_movement_stalled",
+                "action_name": "sprint_jump",
+                "observation_sequence": 51,
+            },
+            expected_observation_sequence=51,
+            expected_action_name="sprint_jump",
+        )
+        value, components = self.reward.terminal_reward(
+            "death", observation_sequence=51
+        )
+        self.assertAlmostEqual(value, -8.20)
+        self.assertEqual(components["movement_stall"], -0.20)
+
+        next_value, next_components = self.reward.step_reward(
+            self.observation(0, 0), self.observation(0, 0), observation_sequence=52
+        )
+        self.assertAlmostEqual(next_value, -0.01)
+        self.assertEqual(next_components["movement_stall"], 0.0)
+
+    def test_run_end_does_not_turn_unobserved_stall_into_a_terminal_penalty(self) -> None:
+        self.reward.observe_event(
+            {
+                "event_type": "policy_movement_stalled",
+                "action_name": "sprint_jump",
+                "observation_sequence": 61,
+            },
+            expected_observation_sequence=61,
+            expected_action_name="sprint_jump",
+        )
+        value, components = self.reward.terminal_reward(
+            "run_ended", observation_sequence=61
+        )
+        self.assertEqual(value, 0.0)
+        self.assertEqual(components["movement_stall"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
