@@ -235,9 +235,11 @@ def build_action_masks(
             and math.isfinite(float(distance))
             and 0.0 <= float(distance) <= 4.5
         )
+        entity_type = entity.get("type")
         is_attackable_mob = (
             not entity.get("username")
-            and entity.get("type") in ATTACKABLE_ENTITY_TYPES
+            and isinstance(entity_type, str)
+            and entity_type in ATTACKABLE_ENTITY_TYPES
         )
         if valid_identity and entity.get("interactable") is True:
             interactable_entity_available = True
