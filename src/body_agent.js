@@ -1664,6 +1664,11 @@ async function runManualFoodSearchStep() {
         maxDistance: 8,
         movementAuthority,
         movementReason: "manual_food_pickup",
+        prepareMovement: () => Boolean(
+          navigator &&
+          typeof navigator.prepareMovementForItemPickup === "function" &&
+          navigator.prepareMovementForItemPickup()
+        ),
         shouldCancel: () => (
           activeUserCommand !== command ||
           userPaused ||
