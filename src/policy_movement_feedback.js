@@ -43,6 +43,7 @@ function createPolicyMovementFeedback(options = {}) {
   let lastPosition = null;
   let noProgressSamples = 0;
   let lastStallReported = false;
+  let lastStallEventSequence = null;
   let awaitingRecovery = false;
   let actionActive = false;
   let lastActionEndedAt = null;
@@ -75,6 +76,7 @@ function createPolicyMovementFeedback(options = {}) {
     lastPosition = null;
     noProgressSamples = 0;
     lastStallReported = false;
+    lastStallEventSequence = null;
     awaitingRecovery = false;
     actionActive = false;
     lastActionEndedAt = null;
@@ -92,6 +94,7 @@ function createPolicyMovementFeedback(options = {}) {
     if (!canContinue) {
       noProgressSamples = 0;
       lastStallReported = false;
+      lastStallEventSequence = null;
       awaitingRecovery = Boolean(wasStalled && withinContinuity);
       lastPosition = nextGroup ? readPosition(position) : null;
     }
@@ -133,6 +136,7 @@ function createPolicyMovementFeedback(options = {}) {
       const recovered = lastStallReported || awaitingRecovery;
       noProgressSamples = 0;
       lastStallReported = false;
+      lastStallEventSequence = null;
       awaitingRecovery = false;
       if (recovered) {
         emitEvent("policy_movement_recovered", {
@@ -146,8 +150,12 @@ function createPolicyMovementFeedback(options = {}) {
     }
 
     noProgressSamples += 1;
-    if (noProgressSamples >= stuckSamples && !lastStallReported) {
+    if (
+      noProgressSamples >= stuckSamples &&
+      (!lastStallReported || observationSequence !== lastStallEventSequence)
+    ) {
       lastStallReported = true;
+      lastStallEventSequence = observationSequence;
       emitEvent("policy_movement_stalled", {
         action_name: actionName,
         movement_group: movementGroup,
