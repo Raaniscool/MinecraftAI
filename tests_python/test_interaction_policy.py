@@ -284,6 +284,25 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
         self.assertFalse(masks["action"][ACTION_NAMES.index("place_block")])
 
+        movement_actions = (
+            "forward", "backward", "strafe_left", "strafe_right",
+            "jump", "forward_jump", "look_left", "look_right",
+            "look_up", "look_down", "sneak_forward", "sprint_forward",
+            "sneak", "backward_jump", "sneak_backward", "sneak_left",
+            "sneak_right", "sprint_left", "sprint_right", "sprint_jump",
+            "swim_up", "swim_down",
+        )
+        for action_name in movement_actions:
+            with self.subTest(action=action_name):
+                self.assertFalse(masks["action"][ACTION_NAMES.index(action_name)])
+
+        for action_name in (
+            "idle", "window_click", "window_close",
+            "inventory_select_hotbar", "inventory_equip", "inventory_unequip",
+        ):
+            with self.subTest(action=action_name):
+                self.assertTrue(masks["action"][ACTION_NAMES.index(action_name)])
+
     def test_open_action_mask_accepts_implemented_workstation_adapters(self) -> None:
         observation = make_observation(window_open=False)
         observation["interaction"]["candidates"][1].update({
