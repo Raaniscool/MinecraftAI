@@ -131,7 +131,9 @@ function createGoalNavigator(bot, options = {}) {
         bot.pathfinder.goal !== activeGoal
       ) return;
       const reachedTarget = targetDetails();
-      stop("explicit_destination_reached");
+      // The pathfinder clears this goal immediately after the synchronous
+      // goal_reached listener returns. Avoid re-entering setGoal(null) here.
+      stop("explicit_destination_reached", { goalAlreadyReached: true });
       recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
     });
 
@@ -237,7 +239,7 @@ function createGoalNavigator(bot, options = {}) {
     return true;
   }
 
-  function stop(reason = "stopped") {
+  function stop(reason = "stopped", options = {}) {
     const goalToStop = activeGoal;
     const hadGoal = Boolean(goalToStop);
     enabled = false;
@@ -252,6 +254,7 @@ function createGoalNavigator(bot, options = {}) {
     // only the exact goal created by this navigator, never a replacement goal.
     if (
       hadGoal &&
+      options.goalAlreadyReached !== true &&
       bot &&
       bot.pathfinder &&
       typeof bot.pathfinder.setGoal === "function" &&
