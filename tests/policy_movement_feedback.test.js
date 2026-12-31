@@ -178,6 +178,23 @@ test("telemetry exceptions cannot break movement observation", () => {
   });
 });
 
+
+test("repeats a stall signal for each new policy decision that persists in the same blocked direction", () => {
+  const { feedback, events, advance } = createHarness();
+  feedback.beginAction("sprint_jump", { x: 0, y: 64, z: 0 }, 81);
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  feedback.observe({ x: 0, y: 64, z: 0 });
+  assert.equal(feedback.observe({ x: 0, y: 64, z: 0 }).stalled, true);
+  feedback.endAction("controls_cleared");
+
+  advance(1000);
+  feedback.beginAction("sprint_jump", { x: 0, y: 64, z: 0 }, 82);
+  assert.equal(feedback.observe({ x: 0, y: 64, z: 0 }).stalled, true);
+
+  const stalls = events.filter(event => event.name === "policy_movement_stalled");
+  assert.deepEqual(stalls.map(event => event.details.observation_sequence), [81, 82]);
+});
+
 test("the continuity timer works when its clock starts at zero", () => {
   const { feedback, advance, events } = createHarness(0);
   feedback.beginAction("forward", { x: 0, y: 64, z: 0 }, 70);
