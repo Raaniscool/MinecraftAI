@@ -116,6 +116,18 @@ function createGoalNavigator(bot, options = {}) {
     bot.pathfinder.searchRadius = searchRadius;
   }
 
+  function prepareMovementForItemPickup() {
+    if (!bot || !bot.pathfinder || typeof bot.pathfinder.setMovements !== "function") {
+      return false;
+    }
+    // Item collection is a short destination task, not a reason to inherit
+    // permissive Movements defaults such as digging, towers, parkour,
+    // sprinting, and four-block drops.
+    recoveryMode = false;
+    configureMovements();
+    return true;
+  }
+
   function bindEvents() {
     if (listenersBound) return;
     listenersBound = true;
@@ -391,6 +403,7 @@ function createGoalNavigator(bot, options = {}) {
   return {
     goTo,
     stop,
+    prepareMovementForItemPickup,
     isControlling,
     checkProgress,
     get target() {
