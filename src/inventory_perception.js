@@ -52,6 +52,20 @@ function isFoodItem(item, registry = null) {
     Boolean(foodsByName[item.name] && typeof foodsByName[item.name] === "object");
 }
 
+function countFoodItems(items, registry = null) {
+  if (!Array.isArray(items) || !registry) return 0;
+  return items.reduce((total, item) => {
+    if (!isFoodItem(item, registry)) return total;
+    const count = item.count;
+    if (
+      typeof count !== "number" ||
+      !Number.isFinite(count) ||
+      count <= 0
+    ) return total;
+    return total + count;
+  }, 0);
+}
+
 function cleanItem(item, registry = null) {
   if (!item || typeof item !== "object") return null;
 
@@ -158,6 +172,7 @@ module.exports = {
   INVENTORY_SLOT_LAYOUT,
   cleanItem,
   createInventorySnapshot,
+  countFoodItems,
   inventorySignature,
   isFoodItem,
   slotDescriptor
