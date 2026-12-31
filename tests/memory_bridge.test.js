@@ -145,7 +145,7 @@ test("close cancels reconnects and drops later messages without opening another 
   }
 });
 
-test("reports a written record as dropped when the brain closes before acknowledging it", async () => {
+test("reports a written record as unacknowledged when the brain closes before acknowledging it", async () => {
   const sessions = [];
   const server = net.createServer(client => {
     const session = { socket: client, messages: [] };
@@ -213,7 +213,8 @@ test("reports a written record as dropped when the brain closes before acknowled
     const reconnect = sessions[1].messages.find(message =>
       message.payload?.event_type === "memory_bridge_reconnected"
     );
-    assert.deepEqual(reconnect.payload.dropped_while_disconnected, {
+    assert.equal(reconnect.payload.dropped_while_disconnected, undefined);
+    assert.deepEqual(reconnect.payload.unacknowledged_at_disconnect, {
       messages: 1,
       observations: 1,
       events: 0
@@ -293,9 +294,14 @@ test("bounds unacknowledged records when the brain stops responding", async () =
       message.payload?.event_type === "memory_bridge_reconnected"
     );
     assert.deepEqual(reconnect.payload.dropped_while_disconnected, {
-      messages: 3,
+      messages: 1,
+      observations: 0,
+      events: 1
+    });
+    assert.deepEqual(reconnect.payload.unacknowledged_at_disconnect, {
+      messages: 2,
       observations: 1,
-      events: 2
+      events: 1
     });
     assert.ok(bridge.pendingAcknowledgements <= 2);
   } finally {
