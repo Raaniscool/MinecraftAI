@@ -376,6 +376,96 @@ function inventoryDelta(before, after) {
   return changes;
 }
 
+function waitForPathfinderGoal(bot, goal, timeoutMs) {
+  if (
+    !bot ||
+    typeof bot.on !== "function" ||
+    typeof bot.removeListener !== "function" ||
+    !bot.pathfinder ||
+    typeof bot.pathfinder.setGoal !== "function"
+  ) {
+    return Promise.reject(new Error("pickup_navigation_unavailable"));
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timeoutId = null;
+    const finish = (error = null) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId) clearTimeout(timeoutId);
+      bot.removeListener("goal_reached", onGoalReached);
+      bot.removeListener("path_update", onPathUpdate);
+      bot.removeListener("goal_updated", onGoalUpdated);
+      bot.removeListener("path_stop", onPathStop);
+      if (error) reject(error);
+      else resolve();
+    };
+
+    const onGoalReached = reachedGoal => {
+      // In mineflayer-pathfinder 2.4.5 this event is emitted before the
+      // internal goal is cleared. Use its goal argument as the identity.
+      if (reachedGoal === goal || (
+        reachedGoal == null &&
+        bot.pathfinder.goal === goal
+      )) {
+        finish();
+      }
+    };
+    const onPathUpdate = result => {
+      if (!result || typeof result.status !== "string") return;
+      if (result.status === "noPath") {
+        const error = new Error("No path to the item drop.");
+        error.code = "NO_PATH";
+        finish(error);
+      } else if (result.status === "timeout") {
+        const error = new Error("Pathfinder timed out while locating the item drop.");
+        error.code = "PATH_TIMEOUT";
+        finish(error);
+      }
+      // "partial" is an in-progress search on 2.4.5; do not mistake it for
+      // arrival. Continue waiting for a final result or goal_reached.
+    };
+    const onGoalUpdated = updatedGoal => {
+      if (updatedGoal !== goal) {
+        const error = new Error("Pickup navigation was replaced by another goal.");
+        error.code = "GOAL_REPLACED";
+        finish(error);
+      }
+    };
+    const onPathStop = () => {
+      const error = new Error("Pickup pathfinding stopped before reaching the item.");
+      error.code = "PATH_STOPPED";
+      finish(error);
+    };
+
+    bot.on("goal_reached", onGoalReached);
+    bot.on("path_update", onPathUpdate);
+    bot.on("goal_updated", onGoalUpdated);
+    bot.on("path_stop", onPathStop);
+    timeoutId = setTimeout(() => {
+      const error = new Error("Timed out while navigating to the item drop.");
+      error.code = "PATH_TIMEOUT";
+      finish(error);
+    }, timeoutMs);
+
+    try {
+      bot.pathfinder.setGoal(goal);
+      // Handle an already-satisfied goal for pathfinder implementations that
+      // do not emit goal_reached until a subsequent physics tick.
+      const position = bot.entity && bot.entity.position;
+      const floored = position && typeof position.floored === "function"
+        ? position.floored()
+        : position;
+      if (typeof goal.isEnd === "function" && floored && goal.isEnd(floored)) {
+        finish();
+      }
+    } catch (error) {
+      finish(error);
+    }
+  });
+}
+
 async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, options = {}) {
   const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
   const movementAuthority = options.movementAuthority;
@@ -384,7 +474,6 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     !bot.entity ||
     !bot.entities ||
     !bot.pathfinder ||
-    typeof bot.pathfinder.goto !== "function" ||
     typeof bot.pathfinder.setGoal !== "function" ||
     typeof GoalNear !== "function"
   ) {
@@ -545,12 +634,9 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       1
     );
 
+    const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
     const navigationPromises = [
-      bot.pathfinder.goto(pickupGoal),
-      new Promise((_, reject) => {
-        const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
-        timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
-      })
+      waitForPathfinderGoal(bot, pickupGoal, timeoutMs)
     ];
     if (typeof options.shouldCancel === "function") {
       cancellationPromise = new Promise((_, reject) => {
