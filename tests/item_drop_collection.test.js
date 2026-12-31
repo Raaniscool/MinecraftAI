@@ -1,0 +1,151 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const test = require("node:test");
+const { collectNearestItemDrop } = require("../src/block_autonomy");
+const { createMovementAuthority } = require("../src/movement_authority");
+
+function makePosition(x, y, z) {
+  return {
+    x, y, z,
+    distanceTo(other) {
+      return Math.hypot(x - other.x, y - other.y, z - other.z);
+    }
+  };
+}
+
+function makePickupHarness() {
+  const events = [];
+  const authority = createMovementAuthority({
+    recordEvent(name, details) { events.push({ name, details }); }
+  });
+  const bot = new EventEmitter();
+  const player = {
+    id: 1,
+    position: makePosition(0, 64, 0)
+  };
+  const drop = {
+    id: 2,
+    name: "item",
+    objectType: "Item",
+    position: makePosition(2, 64, 0)
+  };
+  const inventory = [];
+  bot.entity = player;
+  bot.entities = { 2: drop };
+  bot.inventory = {
+    items() { return inventory; }
+  };
+  bot.waitForTicks = async () => {};
+  let gotoCalls = 0;
+  bot.pathfinder = {
+    goal: null,
+    async goto(goal) {
+      gotoCalls += 1;
+      assert.equal(authority.owns("pathfinder"), true);
+      this.goal = goal;
+      inventory.push({ name: "sweet_berries", count: 2 });
+      delete bot.entities[drop.id];
+      bot.emit("playerCollect", player, drop);
+    },
+    setGoal(goal) {
+      this.goal = goal;
+    }
+  };
+  return { bot, drop, authority, events, get gotoCalls() { return gotoCalls; } };
+}
+
+test("item-drop pickup acquires and releases the shared pathfinder lease", async () => {
+  const harness = makePickupHarness();
+  const origin = makePosition(0, 64, 0);
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    origin,
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0,
+      maxDistance: 8
+    }
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.reason, "pickup_verified");
+  assert.deepEqual(result.inventory_delta, { sweet_berries: 2 });
+  assert.equal(harness.gotoCalls, 1);
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+  assert.ok(harness.events.some(event =>
+    event.name === "movement_control_acquired" &&
+    event.details.owner === "pathfinder"
+  ));
+  assert.ok(harness.events.some(event =>
+    event.name === "movement_control_released" &&
+    event.details.reason === "item_drop_pickup_finished"
+  ));
+});
+
+test("item-drop pickup refuses to navigate without movement authority", async () => {
+  const harness = makePickupHarness();
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    { initialWaitMs: 0 }
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "movement_authority_unavailable");
+  assert.equal(harness.gotoCalls, 0);
+  assert.equal(harness.authority.snapshot(), null);
+});
+
+test("item-drop pickup does not replace an active pathfinder goal", async () => {
+  const harness = makePickupHarness();
+  const existingGoal = { type: "manual_destination" };
+  harness.bot.pathfinder.goal = existingGoal;
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0
+    }
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "movement_controller_busy");
+  assert.equal(harness.gotoCalls, 0);
+  assert.equal(harness.bot.pathfinder.goal, existingGoal);
+  assert.equal(harness.authority.snapshot(), null);
+});
+
+test("item-drop pickup releases the lease and clears its goal after a navigation failure", async () => {
+  const harness = makePickupHarness();
+  harness.bot.pathfinder.goto = async function goto() {
+    assert.equal(harness.authority.owns("pathfinder"), true);
+    this.goal = { type: "pickup" };
+    throw new Error("no_path");
+  };
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0
+    }
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "pickup_navigation_failed");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+});
