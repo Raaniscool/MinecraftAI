@@ -11,7 +11,12 @@ from pathlib import Path
 
 from brain.actions import ACTION_NAMES
 from brain.agent import BrainAgent
-from brain.server import BrainServer
+from brain.server import (
+    BrainRequestHandler,
+    BrainServer,
+    _finalize_disconnected_policy_rollout,
+)
+from memory.store import open_database, record_message
 
 
 class BrainServerIntegrationTests(unittest.TestCase):
@@ -425,6 +430,69 @@ class BrainServerIntegrationTests(unittest.TestCase):
             self.assertEqual(agent.trainer.update_count, 0)
             self.assertEqual(agent.trainer.total_timesteps, 1)
 
+    def test_disconnect_rollout_metrics_are_returned_and_persistable(self) -> None:
+        metrics = {
+            "update_count": 1,
+            "total_timesteps": 4,
+            "batch_size": 4,
+            "policy_loss": 0.1,
+            "value_loss": 0.2,
+            "entropy": 0.3,
+            "approx_kl": 0.01,
+            "clip_fraction": 0.05,
+            "reward_mean": 0.4,
+            "reward_sum": 1.6,
+        }
+
+        class FakeAgent:
+            def mark_rollout_boundary(self) -> bool:
+                return True
+
+            def flush_rollout(self, minimum_size: int) -> dict[str, float]:
+                assert minimum_size == 2
+                return metrics
+
+            def discard_partial_rollout(self) -> int:
+                raise AssertionError("A flushed rollout must not be discarded.")
+
+        result = _finalize_disconnected_policy_rollout(
+            FakeAgent(),
+            {"action_name": "forward"},
+        )
+        self.assertTrue(result["rollout_flushed"])
+        self.assertEqual(result["metrics"], metrics)
+
+        with tempfile.TemporaryDirectory() as directory:
+            connection = open_database(Path(directory) / "metrics.sqlite3")
+            try:
+                record_message(connection, {
+                    "protocol_version": 1,
+                    "message_type": "event",
+                    "agent_id": "disconnect-test-agent",
+                    "run_id": "disconnect-test-run",
+                    "sequence": 1,
+                    "sent_at_ms": 1_798_000_000_000,
+                    "payload": {"event_type": "run_started"},
+                })
+                BrainRequestHandler._save_update(
+                    None,
+                    connection,
+                    "disconnect-test-agent",
+                    "disconnect-test-run",
+                    result["metrics"],
+                )
+                row = connection.execute(
+                    """
+                    SELECT update_count, total_timesteps, batch_size, reward_sum
+                    FROM training_updates
+                    WHERE agent_id = ? AND run_id = ?
+                    """,
+                    ("disconnect-test-agent", "disconnect-test-run"),
+                ).fetchone()
+                self.assertIsNotNone(row)
+                self.assertEqual(tuple(row), (1, 4, 4, 1.6))
+            finally:
+                connection.close()
 
 
 if __name__ == "__main__":

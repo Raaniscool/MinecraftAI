@@ -17,6 +17,43 @@ const FACES = Object.freeze([
 ]);
 
 const AIR_NAMES = new Set(["air", "cave_air", "void_air"]);
+const DEFAULT_PLAYER_WIDTH = 0.6;
+const DEFAULT_PLAYER_HEIGHT = 1.8;
+
+function targetOverlapsPlayer(bot, targetPosition) {
+  const player = bot && bot.entity;
+  const position = player && player.position;
+  if (!position || !targetPosition) return true;
+
+  const playerX = Number(position.x);
+  const playerY = Number(position.y);
+  const playerZ = Number(position.z);
+  const blockX = Number(targetPosition.x);
+  const blockY = Number(targetPosition.y);
+  const blockZ = Number(targetPosition.z);
+  if (![playerX, playerY, playerZ, blockX, blockY, blockZ].every(Number.isFinite)) {
+    return true;
+  }
+
+  const reportedWidth = Number(player.width);
+  const reportedHeight = Number(player.height);
+  const width = Number.isFinite(reportedWidth) && reportedWidth > 0
+    ? reportedWidth
+    : DEFAULT_PLAYER_WIDTH;
+  const height = Number.isFinite(reportedHeight) && reportedHeight > 0
+    ? reportedHeight
+    : DEFAULT_PLAYER_HEIGHT;
+  const halfWidth = width / 2;
+
+  return (
+    blockX < playerX + halfWidth &&
+    blockX + 1 > playerX - halfWidth &&
+    blockY < playerY + height &&
+    blockY + 1 > playerY &&
+    blockZ < playerZ + halfWidth &&
+    blockZ + 1 > playerZ - halfWidth
+  );
+}
 
 function isPlaceableBlockItem(bot, item) {
   if (!bot || !bot.registry || !bot.registry.blocksByName || !item) return false;
@@ -103,6 +140,7 @@ function findPlacementCandidates(bot, options = {}) {
 
       const targetBlock = bot.blockAt(targetPosition);
       if (!targetBlock || !AIR_NAMES.has(targetBlock.name)) continue;
+      if (targetOverlapsPlayer(bot, targetPosition)) continue;
 
       const center = targetPosition.offset(0.5, 0.5, 0.5);
       const distance = typeof center.distanceTo === "function"
@@ -181,6 +219,9 @@ async function placeSelectedBlock(bot, inventorySlot, candidate) {
   }
   const supportPosition = new Vec3(...rawCoordinates.slice(0, 3));
   const targetPosition = new Vec3(...rawCoordinates.slice(3, 6));
+  if (targetOverlapsPlayer(bot, targetPosition)) {
+    return { success: false, reason: "placement_target_occupied_by_player" };
+  }
   const face = candidate.face_vector;
   const validFace = FACES.find(value =>
     Number(face.x) === value.x &&

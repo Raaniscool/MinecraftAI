@@ -79,6 +79,50 @@ test("perception offers adjacent empty positions supported by visible solid bloc
   ));
 });
 
+test("placement perception excludes air positions intersecting the player's bounding box", () => {
+  const bot = makeBot();
+  const supportPosition = new Vec3(-1, 64, 0);
+  const support = block("stone", 1, supportPosition);
+  bot.entity.position = new Vec3(0, 64, 0);
+  bot.findBlocks = () => [supportPosition];
+  bot.blockAt = position => {
+    if (position.x === -1 && position.y === 64 && position.z === 0) return support;
+    return block("air", 0, new Vec3(position.x, position.y, position.z), "empty");
+  };
+
+  const candidates = findPlacementCandidates(bot);
+  assert.ok(candidates.length > 0);
+  assert.equal(candidates.some(candidate =>
+    candidate.target_position.x === 0 &&
+    candidate.target_position.y === 64 &&
+    candidate.target_position.z === 0
+  ), false);
+});
+
+test("executor refuses a target that intersects the player's bounding box", async () => {
+  const bot = makeBot();
+  bot.entity.position = new Vec3(0, 64, 0);
+  const supportPosition = new Vec3(-1, 64, 0);
+  const support = block("stone", 1, supportPosition);
+  bot.blockAt = position => {
+    if (position.x === -1 && position.y === 64 && position.z === 0) return support;
+    return block("air", 0, new Vec3(position.x, position.y, position.z), "empty");
+  };
+  const candidate = {
+    target_position: { x: 0, y: 64, z: 0 },
+    support_position: { x: -1, y: 64, z: 0 },
+    support_block_name: "stone",
+    support_block_type: 1,
+    face_vector: { x: 1, y: 0, z: 0 },
+    distance: 0.5
+  };
+
+  const result = await placeSelectedBlock(bot, 36, candidate);
+  assert.equal(result.reason, "placement_target_occupied_by_player");
+  assert.equal(bot.equipped.length, 0);
+  assert.equal(bot.placementCalls.length, 0);
+});
+
 test("inventory perception exposes registry-backed block items, including non-full blocks", () => {
   const bot = makeBot();
   const candidates = findPlaceableInventoryCandidates(bot);

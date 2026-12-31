@@ -136,6 +136,7 @@ def _finalize_disconnected_policy_rollout(
         "boundary_marked": bool(boundary_marked),
         "discarded_samples": int(discarded),
         "rollout_flushed": metrics is not None,
+        "metrics": metrics,
     }
 
 
@@ -466,6 +467,21 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     rollout_result = _finalize_disconnected_policy_rollout(
                         self.server.agent, abandoned_pending
                     )
+                    if (
+                        rollout_result["metrics"] is not None
+                        and cognitive_holder[0] is not None
+                    ):
+                        try:
+                            self._save_update(
+                                connection,
+                                cognitive_holder[0].agent_id,
+                                cognitive_holder[0].run_id,
+                                rollout_result["metrics"],
+                            )
+                        except Exception:
+                            logging.exception(
+                                "Failed to persist PPO metrics after body disconnect"
+                            )
                     if cognitive_holder[0] is not None:
                         run_closed = _mark_run_interrupted(
                             connection,
