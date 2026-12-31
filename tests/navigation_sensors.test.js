@@ -38,21 +38,51 @@ test("scans terrain affordances without classifying nearby entities", () => {
 });
 
 test("maps terrain directions to Mineflayer yaw at all cardinal headings", () => {
-  const headings = [0, Math.PI / 2, Math.PI, Math.PI * 1.5];
+  const headings = [
+    {
+      yaw: 0,
+      vectors: {
+        forward: { x: 0, z: -1 },
+        left: { x: -1, z: 0 },
+        right: { x: 1, z: 0 },
+        back: { x: 0, z: 1 }
+      }
+    },
+    {
+      yaw: Math.PI / 2,
+      vectors: {
+        forward: { x: -1, z: 0 },
+        left: { x: 0, z: 1 },
+        right: { x: 0, z: -1 },
+        back: { x: 1, z: 0 }
+      }
+    },
+    {
+      yaw: Math.PI,
+      vectors: {
+        forward: { x: 0, z: 1 },
+        left: { x: 1, z: 0 },
+        right: { x: -1, z: 0 },
+        back: { x: 0, z: -1 }
+      }
+    },
+    {
+      yaw: Math.PI * 1.5,
+      vectors: {
+        forward: { x: 1, z: 0 },
+        left: { x: 0, z: -1 },
+        right: { x: 0, z: 1 },
+        back: { x: -1, z: 0 }
+      }
+    }
+  ];
   const directionNames = ["forward", "left", "right", "back"];
 
-  for (const yaw of headings) {
-    const vectors = {
-      forward: { x: -Math.sin(yaw), z: -Math.cos(yaw) },
-      left: { x: -Math.cos(yaw), z: Math.sin(yaw) },
-      right: { x: Math.cos(yaw), z: -Math.sin(yaw) },
-      back: { x: Math.sin(yaw), z: Math.cos(yaw) }
-    };
-
+  for (const { yaw, vectors } of headings) {
     for (const expectedDirection of directionNames) {
       const vector = vectors[expectedDirection];
-      const hazardX = Math.floor(vector.x * 1.25);
-      const hazardZ = Math.floor(vector.z * 1.25);
+      const expectedX = vector.x * 1.25;
+      const expectedZ = vector.z * 1.25;
       const position = {
         x: 0, y: 64, z: 0,
         offset(dx, dy, dz) {
@@ -68,8 +98,8 @@ test("maps terrain directions to Mineflayer yaw at all cardinal headings", () =>
         entity: { position, yaw },
         blockAt(point) {
           if (
-            Math.floor(point.x) === hazardX &&
-            Math.floor(point.z) === hazardZ &&
+            Math.abs(point.x - expectedX) < 0.01 &&
+            Math.abs(point.z - expectedZ) < 0.01 &&
             Math.floor(point.y) === 63
           ) {
             return { name: "magma_block", boundingBox: "block" };
