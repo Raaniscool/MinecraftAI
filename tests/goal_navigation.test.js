@@ -28,7 +28,14 @@ function makeBot() {
       lava: { id: 10 },
       flowing_lava: { id: 11 },
       fire: { id: 12 },
-      soul_fire: { id: 13 }
+      soul_fire: { id: 13 },
+      campfire: { id: 14 },
+      soul_campfire: { id: 15 },
+      magma_block: { id: 16 },
+      cactus: { id: 17 },
+      sweet_berry_bush: { id: 18 },
+      powder_snow: { id: 19 },
+      wither_rose: { id: 20 }
     }
   };
   bot.pathfinder = {
@@ -95,7 +102,10 @@ test("executes only an explicitly supplied destination with conservative movemen
   assert.equal(movements.maxDropDown, 1);
   assert.deepEqual(movements.scafoldingBlocks, []);
   assert.equal(Object.hasOwn(movements, "entitiesToAvoid"), false);
-  assert.deepEqual([...movements.blocksToAvoid].sort((a, b) => a - b), [10, 11, 12, 13]);
+  assert.deepEqual(
+    [...movements.blocksToAvoid].sort((a, b) => a - b),
+    [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+  );
   assert.equal(events[0].name, "navigation_goal_set");
 });
 
