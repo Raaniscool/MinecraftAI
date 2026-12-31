@@ -482,3 +482,24 @@ test("long-range target validation still rejects protected and structural blocks
     ignoreVisibility: true
   }).action, "idle");
 });
+
+test("block-name lookup can require an exact resource position", () => {
+  const near = makeBlock("oak_log", 12, 64, -6);
+  const far = makeBlock("oak_log", 20, 64, -6, { visible: false });
+  const { bot } = makeBot([near, far]);
+  const autonomy = createBlockAutonomy(bot, { searchDistance: 32 });
+
+  const nearest = autonomy.chooseDecisionForBlockName("oak_log");
+  assert.equal(nearest.action, "break");
+  assert.equal(nearest.target.position.x, near.position.x);
+
+  const exactFar = autonomy.chooseDecisionForBlockName("oak_log", {
+    maxDistance: 32,
+    allowLongRange: true,
+    ignoreReachability: true,
+    ignoreVisibility: true,
+    position: far.position
+  });
+  assert.equal(exactFar.action, "break");
+  assert.equal(exactFar.target.position.x, far.position.x);
+});
