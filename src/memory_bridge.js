@@ -29,6 +29,9 @@ function createMemoryBridge(options = {}) {
   let droppedMessages = 0;
   let droppedObservations = 0;
   let droppedEvents = 0;
+  let unacknowledgedAtDisconnectMessages = 0;
+  let unacknowledgedAtDisconnectObservations = 0;
+  let unacknowledgedAtDisconnectEvents = 0;
   // A successful socket.write() only means Node accepted bytes into its
   // buffer. Keep records pending until the brain acknowledges persistence.
   const unacknowledged = new Map();
@@ -39,9 +42,16 @@ function createMemoryBridge(options = {}) {
     else droppedEvents += 1;
   }
 
-  function markUnacknowledgedAsDropped() {
+  function markUnacknowledgedAtDisconnect() {
+    // TCP may have delivered a record and SQLite may have committed it even
+    // if its ACK was lost. Report this as uncertain, not confirmed loss.
     for (const message of unacknowledged.values()) {
-      countDropped(message.messageType);
+      unacknowledgedAtDisconnectMessages += 1;
+      if (message.messageType === "observation") {
+        unacknowledgedAtDisconnectObservations += 1;
+      } else {
+        unacknowledgedAtDisconnectEvents += 1;
+      }
     }
     unacknowledged.clear();
   }
@@ -191,7 +201,7 @@ function createMemoryBridge(options = {}) {
           // Anything accepted by TCP but not acknowledged by the brain may
           // not have reached SQLite. Report it with the next run's reconnect
           // event rather than silently treating socket.write() as a commit.
-          markUnacknowledgedAsDropped();
+          markUnacknowledgedAtDisconnect();
           console.error("[BRAIN] Python brain disconnected unexpectedly.");
         }
         scheduleReconnect();
@@ -254,18 +264,32 @@ function createMemoryBridge(options = {}) {
           reconnected: isReconnect
         });
 
-        if (droppedMessages > 0) {
-          const dropped = {
-            messages: droppedMessages,
-            observations: droppedObservations,
-            events: droppedEvents
-          };
+        if (droppedMessages > 0 ||
+            unacknowledgedAtDisconnectMessages > 0) {
+          const deliveryReport = {};
+          if (droppedMessages > 0) {
+            deliveryReport.dropped_while_disconnected = {
+              messages: droppedMessages,
+              observations: droppedObservations,
+              events: droppedEvents
+            };
+          }
+          if (unacknowledgedAtDisconnectMessages > 0) {
+            deliveryReport.unacknowledged_at_disconnect = {
+              messages: unacknowledgedAtDisconnectMessages,
+              observations: unacknowledgedAtDisconnectObservations,
+              events: unacknowledgedAtDisconnectEvents
+            };
+          }
           droppedMessages = 0;
           droppedObservations = 0;
           droppedEvents = 0;
+          unacknowledgedAtDisconnectMessages = 0;
+          unacknowledgedAtDisconnectObservations = 0;
+          unacknowledgedAtDisconnectEvents = 0;
           send("event", {
             event_type: "memory_bridge_reconnected",
-            dropped_while_disconnected: dropped,
+            ...deliveryReport,
             timestamp: new Date().toISOString()
           });
         }
