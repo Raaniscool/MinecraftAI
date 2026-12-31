@@ -34,8 +34,8 @@ function createMovementAuthority(options = {}) {
         requested_priority: priority,
         active_owner: current.owner,
         active_priority: current.priority,
-        reason: "higher_priority_controller_active",
-        ...details
+        ...details,
+        reason: "higher_priority_controller_active"
       });
       return null;
     }
