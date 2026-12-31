@@ -421,6 +421,12 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     recordEvent("item_pickup_cancelled", { reason: "pickup_cancelled_before_navigation" });
     return { attempted: false, success: false, reason: "pickup_cancelled" };
   }
+  // Another navigation task can start while the bounded initial wait yields.
+  // Recheck immediately before scanning/acquiring so pickup never replaces it.
+  if (bot.pathfinder.goal) {
+    recordEvent("item_pickup_rejected", { reason: "movement_controller_busy" });
+    return { attempted: false, success: false, reason: "movement_controller_busy" };
+  }
 
   const maxDistance = Number.isFinite(Number(options.maxDistance))
     ? Math.max(2, Math.min(20, Number(options.maxDistance)))
@@ -486,6 +492,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
 
   let timeoutId = null;
   let cancellationTimer = null;
+  let cancellationPromise = null;
   try {
     const goal = new GoalNear(
       Number(target.position.x),
@@ -502,22 +509,28 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       })
     ];
     if (typeof options.shouldCancel === "function") {
-      navigationPromises.push(new Promise((_, reject) => {
+      cancellationPromise = new Promise((_, reject) => {
         const pollMs = Number.isFinite(Number(options.cancellationPollMs))
           ? Math.max(10, Math.min(1000, Number(options.cancellationPollMs)))
           : 100;
         cancellationTimer = setInterval(() => {
           if (shouldCancel()) reject(new Error("pickup_cancelled"));
         }, pollMs);
-      }));
+      });
+      navigationPromises.push(cancellationPromise);
     }
     await Promise.race(navigationPromises);
 
-    if (typeof bot.waitForTicks === "function") {
-      await bot.waitForTicks(10);
-    } else {
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    if (shouldCancel()) throw new Error("pickup_cancelled");
+    const settlePromise = typeof bot.waitForTicks === "function"
+      ? bot.waitForTicks(10)
+      : new Promise(resolve => setTimeout(resolve, 500));
+    // Keep pause/death/shutdown cancellation active during the post-navigation
+    // pickup verification window, not only while pathfinder.goto is running.
+    await (cancellationPromise
+      ? Promise.race([settlePromise, cancellationPromise])
+      : settlePromise);
+    if (shouldCancel()) throw new Error("pickup_cancelled");
 
     const after = inventoryTotalsByName(bot);
     const delta = inventoryDelta(before, after);
