@@ -202,3 +202,46 @@ test("notifies movement ownership only while executing an explicit route", () =>
   navigator.stop("test_finish");
   assert.equal(changes.at(-1).active, false);
 });
+
+test("stopping an inactive navigator does not clear another pathfinder goal", () => {
+  const bot = makeBot();
+  const externalGoal = { type: "item_pickup" };
+  bot.pathfinder.goal = externalGoal;
+  const navigator = makeNavigator(bot);
+
+  navigator.stop("unrelated_cleanup");
+
+  assert.equal(bot.pathfinder.goal, externalGoal);
+  assert.equal(navigator.isControlling(), false);
+});
+
+test("stopping a navigator preserves a replacement pathfinder goal", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  const replacementGoal = { type: "item_pickup" };
+  bot.pathfinder.goal = replacementGoal;
+
+  navigator.stop("superseded");
+
+  assert.equal(bot.pathfinder.goal, replacementGoal);
+  assert.equal(navigator.isControlling(), false);
+});
+
+test("navigator drops ownership cleanly when another task replaces its goal", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  bot.pathfinder.goal = { type: "new_navigation_task" };
+
+  const progress = navigator.checkProgress();
+
+  assert.equal(progress.checked, false);
+  assert.equal(progress.reason, "navigation_goal_replaced");
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(events.some(event =>
+    event.name === "navigation_control_lost" &&
+    event.details.reason === "pathfinder_goal_replaced"
+  ), true);
+});
