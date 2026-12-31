@@ -16,7 +16,7 @@ const {
   collectNearestItemDrop
 } = require("./block_autonomy");
 const { createCuriosity } = require("./curiosity");
-const { createInventorySnapshot, inventorySignature, isFoodItem } = require("./inventory_perception");
+const { createInventorySnapshot, countFoodItems, inventorySignature, isFoodItem } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { formatBodyLog } = require("./body_log");
 const { normalizeStatusEffect, readStatusEffects } = require("./status_effects");
@@ -1407,7 +1407,7 @@ function findNearestUserCommandResource(category) {
 
 
 function countKnownFood() {
-  return countItems(inventoryItems(bot), name => FOOD_ITEM_NAMES.has(name));
+  return countFoodItems(inventoryItems(bot), bot && bot.registry);
 }
 
 function findNearestRipeBerryBush() {
@@ -1643,14 +1643,27 @@ async function runManualGatherStep() {
   await runAutonomousBlockCycle("user_command", decision);
 }
 
-function startCommandTimer() {
-  if (commandTimer || shuttingDown) return;
-  commandTimer = setInterval(() => {
-    void runManualGatherStep().catch(error => {
+function startSafeUserCommand(commandName, operation) {
+  if (typeof operation !== "function") {
+    throw new TypeError("A user-command operation is required.");
+  }
+  Promise.resolve()
+    .then(operation)
+    .catch(error => {
       recordEvent("user_command_failed", {
+        command: commandName,
         message: error && error.message ? error.message : String(error)
       });
     });
+}
+
+function startCommandTimer() {
+  if (commandTimer || shuttingDown) return;
+  commandTimer = setInterval(() => {
+    startSafeUserCommand(
+      activeUserCommand && activeUserCommand.type ? activeUserCommand.type : "manual_gather",
+      runManualGatherStep
+    );
   }, 2500);
 }
 
@@ -1751,7 +1764,7 @@ function handleUserInstruction(input) {
     if (navigator) navigator.stop("user_gather_command");
     console.log("[MINEBRAIN COMMAND] Gathering", command.category,
       "until inventory reaches", command.requestedCount, "items.");
-    void runManualGatherStep();
+    startSafeUserCommand("gather", runManualGatherStep);
     return;
   }
 
@@ -1760,17 +1773,17 @@ function handleUserInstruction(input) {
     clearControls();
     if (navigator) navigator.stop("user_food_search_command");
     console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
-    void runManualFoodSearchStep();
+    startSafeUserCommand("find_food", runManualGatherStep);
     return;
   }
 
   activeUserCommand = null;
   if (command.type === "craft") {
-    void runCraftingCycle("user_command");
+    startSafeUserCommand("craft", () => runCraftingCycle("user_command"));
   } else if (command.type === "eat") {
-    void runEatFoodAction(null, "user_command");
+    startSafeUserCommand("eat", () => runEatFoodAction(null, "user_command"));
   } else if (command.type === "investigate") {
-    void runCuriosityExperiment(null, "user_command");
+    startSafeUserCommand("investigate", () => runCuriosityExperiment(null, "user_command"));
   }
 }
 
@@ -2018,7 +2031,7 @@ function startBody() {
             }
             if (!userPaused && activeUserCommand &&
               (activeUserCommand.type === "gather" || activeUserCommand.type === "find_food")) {
-              void runManualGatherStep();
+              startSafeUserCommand(activeUserCommand.type, runManualGatherStep);
             }
           } catch (error) {
             console.warn("[MINEBRAIN PLANNER] Could not restart after respawn:", error.message);
