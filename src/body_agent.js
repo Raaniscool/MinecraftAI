@@ -1105,24 +1105,51 @@ function applyAction(action, policy, observationSequence) {
     observation_sequence: observationSequence
   });
 
-  if (["look_left", "look_right", "look_up", "look_down"].includes(action.name)) {
-    const yawDirection = action.name === "look_left" ? -1 : action.name === "look_right" ? 1 : 0;
-    const pitchDirection = action.name === "look_up" ? -1 : action.name === "look_down" ? 1 : 0;
-    const nextYaw = bot.entity.yaw + yawDirection * 0.35;
-    const nextPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, bot.entity.pitch + pitchDirection * 0.25));
-    bot.look(nextYaw, nextPitch, true).catch(error => {
-      console.warn("[BODY] Look action failed:", error.message);
-    });
-  }
+  try {
+    if (["look_left", "look_right", "look_up", "look_down"].includes(action.name)) {
+      const yawDirection = action.name === "look_left" ? -1 : action.name === "look_right" ? 1 : 0;
+      const pitchDirection = action.name === "look_up" ? -1 : action.name === "look_down" ? 1 : 0;
+      const nextYaw = bot.entity.yaw + yawDirection * 0.35;
+      const nextPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, bot.entity.pitch + pitchDirection * 0.25));
+      Promise.resolve(bot.look(nextYaw, nextPitch, true)).catch(error => {
+        recordEvent("movement_look_failed", {
+          action_name: executedActionName,
+          observation_sequence: observationSequence,
+          message: error && error.message ? error.message : String(error)
+        });
+      });
+    }
 
-  for (const control of controlList) {
-    bot.setControlState(control, true);
-  }
+    for (const control of controlList) {
+      bot.setControlState(control, true);
+    }
 
-  actionTimer = setTimeout(() => {
-    clearControls();
+    actionTimer = setTimeout(() => {
+      clearControls();
+      actionTimer = null;
+    }, durationTicks * 50);
+  } catch (error) {
+    if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
-  }, durationTicks * 50);
+    clearControls();
+    const failure = {
+      source: "neural_policy",
+      action_name: executedActionName,
+      attempted: true,
+      success: false,
+      reason: "movement_control_dispatch_failed",
+      observation_sequence: observationSequence,
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("neural_action_outcome", failure);
+    recordEvent("action_failed", {
+      action_name: executedActionName,
+      observation_sequence: observationSequence,
+      ...failure
+    });
+    policyObservationHistory.delete(observationSequence);
+    return;
+  }
 
   recordEvent("policy_action", {
     action_name: executedActionName,
