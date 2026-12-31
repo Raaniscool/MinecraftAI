@@ -39,8 +39,12 @@ function makePickupHarness() {
   };
   bot.waitForTicks = async () => {};
   let setGoalCalls = 0;
+  let movementPreparationCalls = 0;
   bot.pathfinder = {
-    prepareMovementForPickup() { return true; },
+    prepareMovementForPickup() {
+      movementPreparationCalls += 1;
+      return true;
+    },
     goal: null,
     setGoal(goal) {
       if (!goal) {
@@ -48,6 +52,7 @@ function makePickupHarness() {
         return;
       }
       setGoalCalls += 1;
+      assert.equal(movementPreparationCalls, 1);
       assert.equal(authority.owns("pathfinder"), true);
       this.goal = goal;
       bot.emit("goal_updated", goal, false);
@@ -61,7 +66,14 @@ function makePickupHarness() {
       });
     }
   };
-  return { bot, drop, authority, events, get setGoalCalls() { return setGoalCalls; } };
+  return {
+    bot,
+    drop,
+    authority,
+    events,
+    get setGoalCalls() { return setGoalCalls; },
+    get movementPreparationCalls() { return movementPreparationCalls; }
+  };
 }
 
 test("item-drop pickup rejects a noPath result instead of treating it as arrival", async () => {
@@ -170,6 +182,7 @@ test("item-drop pickup refuses to use Mineflayer's permissive default movement p
   assert.equal(result.reason, "pickup_movement_profile_unavailable");
   assert.equal(harness.authority.snapshot(), null);
   assert.equal(harness.setGoalCalls, 0);
+  assert.equal(harness.movementPreparationCalls, 0);
 });
 
 test("item-drop pickup acquires and releases the shared pathfinder lease", async () => {
