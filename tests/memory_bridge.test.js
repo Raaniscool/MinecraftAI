@@ -251,7 +251,7 @@ test("bounds unacknowledged records when the brain stops responding", async () =
           }) + "\n");
         } else if (sessionIndex === 1 && message.message_type === "observation") {
           client.destroy();
-        } else {
+        } else if (sessionIndex !== 1) {
           client.write(JSON.stringify({
             ok: true, sequence: message.sequence,
             record_id: session.messages.length
