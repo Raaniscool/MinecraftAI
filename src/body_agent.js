@@ -1094,6 +1094,9 @@ function applyAction(action, policy, observationSequence) {
       observation_sequence: observationSequence,
       reason: "movement_control_not_granted"
     });
+    if (policyMovementFeedback) {
+      policyMovementFeedback.endAction("movement_control_not_granted");
+    }
     return;
   }
   activeMovementLease = movementLease;
