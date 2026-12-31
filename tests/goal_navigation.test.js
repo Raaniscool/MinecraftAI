@@ -74,6 +74,27 @@ test("does not move or create a destination until an explicit target is supplied
   assert.equal(typeof navigator.resumeAfterThreat, "undefined");
 });
 
+
+test("prepares conservative movement settings for item pickup", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+
+  assert.equal(navigator.prepareMovementForItemPickup(), true);
+  const movements = bot.pathfinder.movements;
+  assert.equal(movements.canDig, false);
+  assert.equal(movements.allow1by1towers, false);
+  assert.equal(movements.allowParkour, false);
+  assert.equal(movements.allowSprinting, false);
+  assert.equal(movements.canOpenDoors, false);
+  assert.equal(movements.allowFreeMotion, false);
+  assert.equal(movements.maxDropDown, 1);
+  assert.deepEqual(movements.scafoldingBlocks, []);
+  assert.deepEqual(
+    [...movements.blocksToAvoid].sort((a, b) => a - b),
+    [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+  );
+});
+
 test("executes only an explicitly supplied destination with conservative movement settings", () => {
   const bot = makeBot();
   const events = [];
