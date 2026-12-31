@@ -267,6 +267,13 @@ class ExplorationRewardTests(unittest.TestCase):
         )
         self.assertEqual(value, 0.0)
         self.assertEqual(components["movement_stall"], 0.0)
+        later_value, later_components = self.reward.step_reward(
+            self.observation(0, 0),
+            self.observation(0, 0),
+            observation_sequence=61,
+        )
+        self.assertAlmostEqual(later_value, -0.01)
+        self.assertEqual(later_components["movement_stall"], 0.0)
 
 
 if __name__ == "__main__":
