@@ -897,6 +897,7 @@ function applyAction(action, policy, observationSequence) {
   if (!bot || !bot.entity || shuttingDown) return;
 
   if (!isBotAlive(bot.health)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("agent_dead");
     recordEvent("control_override", {
       controller: "death",
       policy_action: action && typeof action.name === "string" ? action.name : null,
@@ -907,6 +908,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (!action || typeof action.name !== "string") {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("malformed_policy_action");
     console.warn("[BODY] Rejected malformed action from Python.");
     recordEvent("action_rejected", {
       action_name: null,
@@ -917,6 +919,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (userPaused) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("user_paused");
     recordEvent("control_override", {
       controller: "user_pause",
       policy_action: action.name,
@@ -928,6 +931,7 @@ function applyAction(action, policy, observationSequence) {
 
   const policyObservation = policyObservationHistory.get(observationSequence);
   if (!policyObservation) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("missing_policy_observation");
     recordEvent("action_rejected", {
       action_name: action.name,
       observation_sequence: observationSequence,
@@ -937,6 +941,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (activeUserCommand !== null) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("manual_command_active");
     recordEvent("control_override", {
       controller: "manual_user_command",
       policy_action: action.name,
@@ -947,6 +952,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (INTERACTION_ACTION_SET.has(action.name)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("policy_world_action");
     dispatchWorldAction(
       action.name,
       observationSequence,
@@ -999,6 +1005,7 @@ function applyAction(action, policy, observationSequence) {
     attack_entity: () => runEntityAttackAction(observationSequence, action.entity_index, policyObservation)
   };
   if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("policy_world_action");
     if (windowOpen || worldActionBusy) {
       recordEvent("action_rejected", {
         action_name: action.name,
@@ -1013,6 +1020,7 @@ function applyAction(action, policy, observationSequence) {
 
   const policyControls = ACTION_CONTROLS[action.name];
   if (!policyControls) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("non_allowlisted_action");
     console.warn("[BODY] Rejected non-allowlisted action:", action.name);
     recordEvent("action_rejected", {
       action_name: action.name,
@@ -1024,6 +1032,7 @@ function applyAction(action, policy, observationSequence) {
 
   const rawDuration = Number(action.duration_ticks);
   if (!Number.isFinite(rawDuration)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("invalid_action_duration");
     console.warn("[BODY] Rejected action with invalid duration.");
     recordEvent("action_rejected", {
       action_name: action.name,
@@ -1034,6 +1043,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (worldActionBusy) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("world_action_busy");
     recordEvent("control_override", {
       controller: "block_interaction",
       policy_action: action.name,
@@ -1047,6 +1057,7 @@ function applyAction(action, policy, observationSequence) {
     interactability &&
     interactability.observe().window.is_open
   ) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("open_interaction_window");
     recordEvent("control_override", {
       controller: "open_interaction_window",
       policy_action: action.name,
@@ -1057,6 +1068,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (navigator && navigator.isControlling()) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("pathfinder_handoff");
     const interruptedTarget = navigator.target;
     navigator.stop("superseded_by_neural_policy");
     recordEvent("movement_controller_handoff", {
