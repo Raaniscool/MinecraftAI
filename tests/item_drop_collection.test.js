@@ -89,6 +89,8 @@ test("item-drop pickup rejects a noPath result instead of treating it as arrival
   assert.equal(harness.bot.pathfinder.goal, null);
   assert.equal(harness.bot.listenerCount("goal_reached"), 0);
   assert.equal(harness.bot.listenerCount("path_update"), 0);
+  assert.equal(harness.bot.listenerCount("goal_updated"), 0);
+  assert.equal(harness.bot.listenerCount("path_stop"), 0);
 });
 
 test("item-drop pickup waits through partial path updates until goal_reached", async () => {
@@ -284,6 +286,8 @@ test("item-drop pickup releases the lease and clears its goal after a path stop"
   assert.equal(harness.bot.listenerCount("playerCollect"), 0);
   assert.equal(harness.bot.listenerCount("goal_reached"), 0);
   assert.equal(harness.bot.listenerCount("path_update"), 0);
+  assert.equal(harness.bot.listenerCount("goal_updated"), 0);
+  assert.equal(harness.bot.listenerCount("path_stop"), 0);
 });
 
 test("item-drop pickup cancels pathfinding when a manual command is paused", async () => {
