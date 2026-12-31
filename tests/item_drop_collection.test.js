@@ -149,3 +149,36 @@ test("item-drop pickup releases the lease and clears its goal after a navigation
   assert.equal(harness.bot.pathfinder.goal, null);
   assert.equal(harness.bot.listenerCount("playerCollect"), 0);
 });
+
+test("item-drop pickup cancels pathfinding when a manual command is paused", async () => {
+  const harness = makePickupHarness();
+  let cancelled = false;
+  harness.bot.pathfinder.goto = function goto() {
+    assert.equal(harness.authority.owns("pathfinder"), true);
+    this.goal = { type: "pickup" };
+    return new Promise(() => {});
+  };
+
+  const operation = collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0,
+      cancellationPollMs: 10,
+      shouldCancel: () => cancelled,
+      maxDistance: 8
+    }
+  );
+  await new Promise(resolve => setTimeout(resolve, 25));
+  cancelled = true;
+  const result = await operation;
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "pickup_cancelled");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+  assert.ok(harness.events.some(event => event.name === "item_pickup_cancelled"));
+});
