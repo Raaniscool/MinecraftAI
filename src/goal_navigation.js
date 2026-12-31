@@ -17,6 +17,16 @@ function createGoalNavigator(bot, options = {}) {
 
   const recordEvent =
     typeof options.recordEvent === "function" ? options.recordEvent : () => {};
+  const emitEvent = (name, details) => {
+    try {
+      recordEvent(name, details);
+    } catch (error) {
+      // Reporting must not interrupt pathfinder lifecycle events or ownership.
+      console.warn("[MINEBRAIN] Navigation telemetry failed:", error && error.message
+        ? error.message
+        : String(error));
+    }
+  };
   const goalRadius = Number.isFinite(options.goalRadius)
     ? Math.max(1, Math.min(5, Math.floor(options.goalRadius)))
     : DEFAULT_GOAL_RADIUS;
@@ -48,7 +58,7 @@ function createGoalNavigator(bot, options = {}) {
     try {
       onControlChange({ active, controller: "pathfinder", reason });
     } catch (error) {
-      recordEvent("navigation_control_notification_failed", {
+      emitEvent("navigation_control_notification_failed", {
         active,
         reason,
         message: error && error.message ? error.message : String(error)
@@ -146,12 +156,12 @@ function createGoalNavigator(bot, options = {}) {
       // The pathfinder clears this goal immediately after the synchronous
       // goal_reached listener returns. Avoid re-entering setGoal(null) here.
       stop("explicit_destination_reached", { goalAlreadyReached: true });
-      recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
+      emitEvent("navigation_manual_goal_reached", { target: reachedTarget });
     });
 
     bot.on("path_update", result => {
       if (!result || !result.status) return;
-      recordEvent("navigation_path_update", {
+      emitEvent("navigation_path_update", {
         status: result.status,
         target: targetDetails(),
         path_nodes: Array.isArray(result.path) ? result.path.length : null
@@ -182,7 +192,7 @@ function createGoalNavigator(bot, options = {}) {
             bot.pathfinder.setGoal(activeGoal);
             notifyControl(true, "path_update_recovery_" + attempt);
           });
-          recordEvent("navigation_recovery_attempted", {
+          emitEvent("navigation_recovery_attempted", {
             attempt,
             mode: recoveryMode ? "parkour_replan" : "pathfinder_replan",
             trigger_status: result.status,
@@ -201,7 +211,7 @@ function createGoalNavigator(bot, options = {}) {
         setImmediate(() => {
           if (bot.pathfinder.goal === failedGoal) bot.pathfinder.setGoal(null);
         });
-        recordEvent("navigation_goal_failed", {
+        emitEvent("navigation_goal_failed", {
           reason: result.status === "noPath" ? "no_path" : "timeout",
           target: failedTarget
         });
@@ -209,7 +219,7 @@ function createGoalNavigator(bot, options = {}) {
     });
 
     bot.on("path_reset", reason => {
-      recordEvent("navigation_path_reset", {
+      emitEvent("navigation_path_reset", {
         reason: String(reason || "unknown"),
         target: targetDetails()
       });
@@ -243,7 +253,7 @@ function createGoalNavigator(bot, options = {}) {
     captureProgressBaseline();
     notifyControl(true, reason);
     bot.pathfinder.setGoal(activeGoal);
-    recordEvent("navigation_goal_set", {
+    emitEvent("navigation_goal_set", {
       target: targetDetails(),
       range: goalRadius,
       reason
@@ -283,7 +293,7 @@ function createGoalNavigator(bot, options = {}) {
     ) {
       bot.pathfinder.stop();
     }
-    if (hadGoal) recordEvent("navigation_stopped", { reason });
+    if (hadGoal) emitEvent("navigation_stopped", { reason });
   }
 
   function checkProgress(now = clock()) {
@@ -299,7 +309,7 @@ function createGoalNavigator(bot, options = {}) {
       recoveryMode = false;
       stuckRecoveries = 0;
       notifyControl(false, "navigation_goal_replaced");
-      recordEvent("navigation_control_lost", {
+      emitEvent("navigation_control_lost", {
         reason: "pathfinder_goal_replaced",
         target: replacedTarget
       });
@@ -332,7 +342,7 @@ function createGoalNavigator(bot, options = {}) {
         if (enabled && activeGoal) bot.pathfinder.setGoal(activeGoal);
       }
       if (recovered) {
-        recordEvent("navigation_recovery_succeeded", {
+        emitEvent("navigation_recovery_succeeded", {
           target: targetDetails(),
           distance_moved: Number(distance.toFixed(2))
         });
@@ -345,7 +355,7 @@ function createGoalNavigator(bot, options = {}) {
     }
 
     const failedTarget = targetDetails();
-    recordEvent("navigation_stuck_detected", {
+    emitEvent("navigation_stuck_detected", {
       target: failedTarget,
       elapsed_ms: now - lastProgressAt,
       recovery_attempt: stuckRecoveries + 1,
@@ -373,7 +383,7 @@ function createGoalNavigator(bot, options = {}) {
         bot.pathfinder.setGoal(activeGoal);
         notifyControl(true, "stuck_recovery_attempt_" + attempt);
       });
-      recordEvent("navigation_recovery_attempted", {
+      emitEvent("navigation_recovery_attempted", {
         attempt,
         mode: recoveryMode ? "parkour_replan" : "replan",
         target: failedTarget
@@ -388,7 +398,7 @@ function createGoalNavigator(bot, options = {}) {
     lastProgressPosition = null;
     if (bot.pathfinder.goal === failedGoal) bot.pathfinder.setGoal(null);
     notifyControl(false, "stuck_recovery_exhausted");
-    recordEvent("navigation_goal_failed", {
+    emitEvent("navigation_goal_failed", {
       reason: "stuck_timeout",
       target: failedTarget,
       recovery_attempts: stuckRecoveries
