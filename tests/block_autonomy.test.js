@@ -441,3 +441,44 @@ test("can select one specific safe block for a curiosity experiment", () => {
   const unsupported = autonomy.chooseDecisionForBlockName("chest");
   assert.equal(unsupported.action, "idle");
 });
+
+test("manual target validation can find safe gather targets beyond immediate digging reach", () => {
+  const distant = makeBlock("oak_log", 30, 64, -6, { visible: false });
+  const { bot } = makeBot([distant]);
+  const catalog = buildCommonBlockCatalog(bot.registry.blocksByName);
+  const autonomy = createBlockAutonomy(bot, { searchDistance: 6 });
+
+  const nearbyOnly = autonomy.chooseDecisionForBlockName("oak_log");
+  assert.equal(nearbyOnly.action, "idle");
+
+  const navigationTarget = autonomy.chooseDecisionForBlockName("oak_log", {
+    maxDistance: 32,
+    allowLongRange: true,
+    ignoreReachability: true,
+    ignoreVisibility: true,
+    count: 128
+  });
+  assert.equal(navigationTarget.action, "break");
+  assert.equal(navigationTarget.target.name, "oak_log");
+});
+
+test("long-range target validation still rejects protected and structural blocks", () => {
+  const chest = makeBlock("chest", 30, 64, -6);
+  const button = makeBlock("oak_button", 28, 64, -6);
+  const { bot } = makeBot([chest, button]);
+  const catalog = buildCommonBlockCatalog(bot.registry.blocksByName);
+  const autonomy = createBlockAutonomy(bot, { searchDistance: 6 });
+
+  assert.equal(autonomy.chooseDecisionForBlockName("oak_button", {
+    maxDistance: 32,
+    allowLongRange: true,
+    ignoreReachability: true,
+    ignoreVisibility: true
+  }).action, "idle");
+  assert.equal(autonomy.chooseDecisionForBlockName("chest", {
+    maxDistance: 32,
+    allowLongRange: true,
+    ignoreReachability: true,
+    ignoreVisibility: true
+  }).action, "idle");
+});
