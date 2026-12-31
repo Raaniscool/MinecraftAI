@@ -393,9 +393,14 @@ test("keeps delivery counters until the reconnect report is acknowledged and ret
             ok: true, sequence: message.sequence, record_id: 1
           }) + "\n");
         } else if (message.payload?.event_type === "memory_bridge_reconnected") {
-          client.write(JSON.stringify({
-            ok: true, sequence: message.sequence, record_id: 2
-          }) + "\n");
+          const reportsSeen = session.messages.filter(entry =>
+            entry.payload?.event_type === "memory_bridge_reconnected"
+          ).length;
+          if (reportsSeen > 1) {
+            client.write(JSON.stringify({
+              ok: true, sequence: message.sequence, record_id: reportsSeen + 1
+            }) + "\n");
+          }
         }
       }
     });
@@ -419,16 +424,41 @@ test("keeps delivery counters until the reconnect report is acknowledged and ret
     await waitFor(
       () => sessions.length === 1 && sessions[0].messages.some(message =>
         message.payload?.event_type === "memory_bridge_reconnected"
-      ) && bridge.pendingAcknowledgements === 0,
-      "The bridge did not retry and acknowledge its delivery report."
+      ) && bridge.pendingAcknowledgements === 1,
+      "The bridge did not send its initial delivery report."
     );
 
-    const report = sessions[0].messages.find(message =>
+    const firstReport = sessions[0].messages.find(message =>
       message.payload?.event_type === "memory_bridge_reconnected"
     );
-    assert.deepEqual(report.payload.dropped_while_disconnected, {
+    assert.deepEqual(firstReport.payload.dropped_while_disconnected, {
       messages: 2,
       observations: 1,
+      events: 1
+    });
+
+    // Add a new local drop while the first report is still unacknowledged.
+    assert.equal(bridge.send("event", { event_type: "drop_while_report_pending" }), false);
+    assert.equal(bridge.droppedMessages, 3);
+    sessions[0].socket.write(JSON.stringify({
+      ok: true,
+      sequence: firstReport.sequence,
+      record_id: 2
+    }) + "\n");
+
+    await waitFor(
+      () => sessions[0].messages.filter(message =>
+        message.payload?.event_type === "memory_bridge_reconnected"
+      ).length === 2 && bridge.pendingAcknowledgements === 0,
+      "The bridge did not report the additional drop after the first report was acknowledged."
+    );
+
+    const reports = sessions[0].messages.filter(message =>
+      message.payload?.event_type === "memory_bridge_reconnected"
+    );
+    assert.deepEqual(reports[1].payload.dropped_while_disconnected, {
+      messages: 1,
+      observations: 0,
       events: 1
     });
     assert.equal(bridge.droppedMessages, 0);
