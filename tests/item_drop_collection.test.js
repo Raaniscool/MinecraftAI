@@ -245,3 +245,56 @@ test("item-drop pickup cancels pathfinding when a manual command is paused", asy
   assert.equal(harness.bot.listenerCount("playerCollect"), 0);
   assert.ok(harness.events.some(event => event.name === "item_pickup_cancelled"));
 });
+
+test("item-drop cleanup preserves a newer pathfinder goal and lease", async () => {
+  const harness = makePickupHarness();
+  const replacementGoal = { type: "new_navigation_task" };
+  let replacementLease = null;
+  harness.bot.waitForTicks = async () => {
+    replacementLease = harness.authority.acquire("pathfinder", {
+      reason: "new_navigation_task"
+    });
+    harness.bot.pathfinder.goal = replacementGoal;
+  };
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0,
+      maxDistance: 8
+    }
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(harness.bot.pathfinder.goal, replacementGoal);
+  assert.equal(harness.authority.snapshot().token, replacementLease.token);
+  assert.ok(harness.events.some(event =>
+    event.name === "item_pickup_goal_preserved" &&
+    event.details.reason === "another_navigation_task_replaced_pickup_goal"
+  ));
+});
+
+test("item-drop pickup respects an existing movement lease even while pathfinder goal is null", async () => {
+  for (const owner of ["pathfinder", "neural_policy"]) {
+    const harness = makePickupHarness();
+    const existingLease = harness.authority.acquire(owner, { reason: "active_controller" });
+
+    const result = await collectNearestItemDrop(
+      harness.bot,
+      makePosition(0, 64, 0),
+      (name, details) => harness.events.push({ name, details }),
+      {
+        movementAuthority: harness.authority,
+        initialWaitMs: 0
+      }
+    );
+
+    assert.equal(result.success, false, owner);
+    assert.equal(result.reason, "movement_controller_busy", owner);
+    assert.equal(harness.gotoCalls, 0, owner);
+    assert.equal(harness.authority.snapshot().token, existingLease.token, owner);
+  }
+});
