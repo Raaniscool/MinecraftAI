@@ -290,7 +290,10 @@ test("ignores a goal_reached event for a different pathfinder goal", () => {
 test("navigation completion is not interrupted by telemetry or control callback failures", () => {
   const bot = makeBot();
   const navigator = createGoalNavigator(bot, {
-    pathfinderApi: fakePathfinderApi,
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    },
     recordEvent() { throw new Error("simulated telemetry failure"); },
     onControlChange() { throw new Error("simulated ownership callback failure"); }
   });
