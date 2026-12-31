@@ -1110,12 +1110,16 @@ function applyAction(action, policy, observationSequence) {
   });
 
   if (isLookAction) {
+    // Treat the pending look as a bounded body operation so a second policy
+    // action cannot race it and produce out-of-order camera movements.
+    worldActionBusy = true;
     void executePolicyLookAction({
       bot,
       actionName: executedActionName,
       observationSequence,
       recordEvent
     }).finally(() => {
+      worldActionBusy = false;
       policyObservationHistory.delete(observationSequence);
     });
     return;
