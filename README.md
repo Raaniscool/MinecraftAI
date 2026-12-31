@@ -24,7 +24,7 @@ The first milestone is deliberately small: **one AI-controlled player in one per
 | Player body | Mineflayer | Connects as a real protocol player and supplies movement, physics, world, inventory, and interaction APIs |
 | Runtime for body | Node.js 24 LTS | Mature supported LTS line; Mineflayer documents Node.js 18+ |
 | Brain and learning | Python 3.14 + PyTorch CPU | Local neural-network experiments without requiring CUDA |
-| Local bridge | TCP + JSON Lines on 127.0.0.1 | Small, debuggable protocol using built-in networking APIs |
+| Local bridge | TCP + JSON Lines on 127.0.0.1 | Small, debuggable protocol with per-record acknowledgements and bounded pending state |
 | Persistent experience | SQLite | One local database file; no separate database server |
 | Model checkpoints | PyTorch state dictionaries | Keep learned weights separate from recorded experiences |
 | Observation viewer | Prismarine Viewer, optional | Lets us watch the bot without needing a second Minecraft client |
@@ -124,6 +124,8 @@ The first version now includes a PPO learning path. The original v1 untrained ch
 **Body and sensors:** The Mineflayer player successfully connected, spawned, died, respawned, and produced structured observations. Position, health, hunger, block-below, and nearby-entity detection were smoke-tested. Nearby player detection and disappearance were both observed.
 
 **Persistent memory:** The Python/SQLite recorder saves observations, events, decisions, transitions, and training updates. The current branch uses database schema version 6, adding compact semantic entity associations and important-episode references while preserving existing detailed records.
+
+**Bridge delivery:** Each sent observation or event remains pending until the brain replies after its SQLite transaction. A disconnected connection accounts for unacknowledged records as dropped and reports the count in the next run. The pending acknowledgement map is capped at 500 records by default to prevent unbounded buffering; records are counted rather than replayed into a new run, so this is loss accounting, not a durable retry queue.
 
 **Neural interaction policy:** The current feature branch uses observation schema v9 (805 features) and a 37-action ActorCritic with conditional parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and v12 checkpoints. It exposes inventory/container operations, block activation, generic non-player entity interaction and attacks, crafting, gathering, eating, curiosity-question selection, and primitive block placement. For placement, the policy chooses both a nearby empty target position and an inventory slot containing a registry-backed block item, including offhand items and some non-full blocks such as torches. Nearby entities are presented without hard-coded hostile labels; six retired hostile-summary input positions remain zero-filled so old checkpoints cannot reuse those labels. The policy receives up to eight visible resource, recipe, curiosity, and placement candidates and chooses target indices itself. The encoder also supplies generic nearby-entity type/position features, vertical position/velocity, block-below type, and per-direction terrain affordances (clear, step-up, blocked, drop, lava, or unknown). These are bounded capabilities, not skills the policy has already mastered. Live Minecraft 1.21.11 testing is still required.
 
