@@ -298,3 +298,41 @@ test("item-drop pickup respects an existing movement lease even while pathfinder
     assert.equal(harness.authority.snapshot().token, existingLease.token, owner);
   }
 });
+
+test("item-drop pickup cancels when its owning manual command is replaced", async () => {
+  const harness = makePickupHarness();
+  const originalCommand = { type: "find_food" };
+  let activeCommand = originalCommand;
+  let waitingForVerification = false;
+  harness.bot.waitForTicks = () => {
+    waitingForVerification = true;
+    return new Promise(() => {});
+  };
+
+  const operation = collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0,
+      cancellationPollMs: 10,
+      shouldCancel: () => activeCommand !== originalCommand,
+      maxDistance: 8
+    }
+  );
+
+  const deadline = Date.now() + 1000;
+  while (!waitingForVerification && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(waitingForVerification, true);
+  activeCommand = { type: "eat" };
+  const result = await operation;
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "pickup_cancelled");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+});
