@@ -124,7 +124,7 @@ function createGoalNavigator(bot, options = {}) {
       if (!enabled || !activeGoal) return;
       const reachedTarget = targetDetails();
       setImmediate(() => {
-        if (!enabled || !activeGoal) return;
+        if (!enabled || !activeGoal || bot.pathfinder.goal !== activeGoal) return;
         stop("explicit_destination_reached");
         recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
       });
@@ -155,7 +155,11 @@ function createGoalNavigator(bot, options = {}) {
           const failedGoal = activeGoal;
           bot.pathfinder.setGoal(null);
           setImmediate(() => {
-            if (!enabled || activeGoal !== failedGoal) return;
+            if (
+              !enabled ||
+              activeGoal !== failedGoal ||
+              (bot.pathfinder.goal && bot.pathfinder.goal !== failedGoal)
+            ) return;
             bot.pathfinder.setGoal(activeGoal);
             notifyControl(true, "path_update_recovery_" + attempt);
           });
@@ -229,7 +233,8 @@ function createGoalNavigator(bot, options = {}) {
   }
 
   function stop(reason = "stopped") {
-    const hadGoal = Boolean(activeGoal);
+    const goalToStop = activeGoal;
+    const hadGoal = Boolean(goalToStop);
     enabled = false;
     lastProgressPosition = null;
     activeGoal = null;
@@ -238,9 +243,23 @@ function createGoalNavigator(bot, options = {}) {
     stuckRecoveries = 0;
     notifyControl(false, reason);
 
-    if (bot && bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
+    // Pathfinder is shared with short-lived tasks such as item pickup. Clear
+    // only the exact goal created by this navigator, never a replacement goal.
+    if (
+      hadGoal &&
+      bot &&
+      bot.pathfinder &&
+      typeof bot.pathfinder.setGoal === "function" &&
+      bot.pathfinder.goal === goalToStop
+    ) {
       bot.pathfinder.setGoal(null);
-    } else if (bot && bot.pathfinder && typeof bot.pathfinder.stop === "function") {
+    } else if (
+      hadGoal &&
+      bot &&
+      bot.pathfinder &&
+      typeof bot.pathfinder.setGoal !== "function" &&
+      typeof bot.pathfinder.stop === "function"
+    ) {
       bot.pathfinder.stop();
     }
     if (hadGoal) recordEvent("navigation_stopped", { reason });
@@ -249,6 +268,21 @@ function createGoalNavigator(bot, options = {}) {
   function checkProgress(now = clock()) {
     if (!enabled || !activeGoal || !bot || !bot.entity || !bot.entity.position) {
       return { checked: false, reason: "navigation_not_active" };
+    }
+    if (bot.pathfinder.goal !== activeGoal) {
+      const replacedTarget = targetDetails();
+      enabled = false;
+      activeGoal = null;
+      activeTarget = null;
+      lastProgressPosition = null;
+      recoveryMode = false;
+      stuckRecoveries = 0;
+      notifyControl(false, "navigation_goal_replaced");
+      recordEvent("navigation_control_lost", {
+        reason: "pathfinder_goal_replaced",
+        target: replacedTarget
+      });
+      return { checked: false, reason: "navigation_goal_replaced" };
     }
 
     const position = bot.entity.position;
@@ -310,7 +344,11 @@ function createGoalNavigator(bot, options = {}) {
       const targetGoal = activeGoal;
       bot.pathfinder.setGoal(null);
       setImmediate(() => {
-        if (!enabled || activeGoal !== targetGoal) return;
+        if (
+          !enabled ||
+          activeGoal !== targetGoal ||
+          (bot.pathfinder.goal && bot.pathfinder.goal !== targetGoal)
+        ) return;
         bot.pathfinder.setGoal(activeGoal);
         notifyControl(true, "stuck_recovery_attempt_" + attempt);
       });
@@ -327,7 +365,7 @@ function createGoalNavigator(bot, options = {}) {
     activeGoal = null;
     activeTarget = null;
     lastProgressPosition = null;
-    bot.pathfinder.setGoal(null);
+    if (bot.pathfinder.goal === failedGoal) bot.pathfinder.setGoal(null);
     notifyControl(false, "stuck_recovery_exhausted");
     recordEvent("navigation_goal_failed", {
       reason: "stuck_timeout",
