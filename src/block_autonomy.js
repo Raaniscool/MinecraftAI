@@ -409,6 +409,18 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   if (initialWaitMs > 0) {
     await new Promise(resolve => setTimeout(resolve, initialWaitMs));
   }
+  const shouldCancel = () => {
+    if (typeof options.shouldCancel !== "function") return false;
+    try {
+      return options.shouldCancel() === true;
+    } catch {
+      return true;
+    }
+  };
+  if (shouldCancel()) {
+    recordEvent("item_pickup_cancelled", { reason: "pickup_cancelled_before_navigation" });
+    return { attempted: false, success: false, reason: "pickup_cancelled" };
+  }
 
   const maxDistance = Number.isFinite(Number(options.maxDistance))
     ? Math.max(2, Math.min(20, Number(options.maxDistance)))
@@ -473,6 +485,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   });
 
   let timeoutId = null;
+  let cancellationTimer = null;
   try {
     const goal = new GoalNear(
       Number(target.position.x),
@@ -481,13 +494,24 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       1
     );
 
-    await Promise.race([
+    const navigationPromises = [
       bot.pathfinder.goto(goal),
       new Promise((_, reject) => {
         const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
         timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
       })
-    ]);
+    ];
+    if (typeof options.shouldCancel === "function") {
+      navigationPromises.push(new Promise((_, reject) => {
+        const pollMs = Number.isFinite(Number(options.cancellationPollMs))
+          ? Math.max(10, Math.min(1000, Number(options.cancellationPollMs)))
+          : 100;
+        cancellationTimer = setInterval(() => {
+          if (shouldCancel()) reject(new Error("pickup_cancelled"));
+        }, pollMs);
+      }));
+    }
+    await Promise.race(navigationPromises);
 
     if (typeof bot.waitForTicks === "function") {
       await bot.waitForTicks(10);
@@ -513,6 +537,17 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       bot.pathfinder.setGoal(null);
     }
 
+    if (error && error.message === "pickup_cancelled") {
+      const result = {
+        attempted: true,
+        success: false,
+        reason: "pickup_cancelled",
+        entity_id: target.id
+      };
+      recordEvent("item_pickup_cancelled", result);
+      return result;
+    }
+
     const result = {
       attempted: true,
       success: false,
@@ -524,6 +559,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     return result;
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+    if (cancellationTimer) clearInterval(cancellationTimer);
     if (typeof bot.removeListener === "function") {
       bot.removeListener("playerCollect", onCollect);
     }
