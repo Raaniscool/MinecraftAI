@@ -312,3 +312,62 @@ test("bounds unacknowledged records when the brain stops responding", async () =
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("treats a false socket.write result as accepted backpressure, not a dropped message", async () => {
+  const { EventEmitter } = require("node:events");
+  class BackpressuredSocket extends EventEmitter {
+    constructor() {
+      super();
+      this.destroyed = false;
+      this.writable = true;
+      this.lines = [];
+    }
+    setNoDelay() {}
+    write(line) {
+      this.lines.push(JSON.parse(line));
+      // Node's false return means bytes were queued, not rejected.
+      return false;
+    }
+    end() {
+      this.writable = false;
+      this.destroyed = true;
+      this.emit("close");
+    }
+    destroy() {
+      this.destroyed = true;
+      this.writable = false;
+      this.emit("close");
+    }
+  }
+
+  const socket = new BackpressuredSocket();
+  const bridge = createMemoryBridge({
+    net: {
+      createConnection() {
+        queueMicrotask(() => socket.emit("connect"));
+        return socket;
+      }
+    }
+  });
+
+  try {
+    await bridge.connect();
+    assert.equal(bridge.send("observation", { observation_id: "queued" }), true);
+    const message = socket.lines.find(entry =>
+      entry.message_type === "observation"
+    );
+    assert.ok(message);
+    assert.equal(bridge.lastSequence, message.sequence);
+    assert.equal(bridge.droppedMessages, 0);
+    assert.equal(bridge.pendingAcknowledgements, 2);
+
+    socket.emit("data", JSON.stringify({
+      ok: true,
+      sequence: message.sequence,
+      record_id: 2
+    }) + "\n");
+    assert.equal(bridge.pendingAcknowledgements, 1);
+  } finally {
+    bridge.close();
+  }
+});
