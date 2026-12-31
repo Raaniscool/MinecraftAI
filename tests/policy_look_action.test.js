@@ -74,3 +74,21 @@ test("records synchronous look API errors as failures", async () => {
   assert.equal(events.some(event => event.name === "action_applied"), false);
   assert.equal(events.some(event => event.name === "neural_action_outcome"), true);
 });
+
+test("a telemetry failure cannot turn a completed look into an action failure", async () => {
+  let lookCalls = 0;
+  const result = await executePolicyLookAction({
+    bot: {
+      entity: { yaw: 0, pitch: 0 },
+      async look() { lookCalls += 1; }
+    },
+    actionName: "look_right",
+    observationSequence: 44,
+    recordEvent() { throw new Error("simulated telemetry failure"); }
+  });
+
+  assert.equal(lookCalls, 1);
+  assert.equal(result.success, true);
+  assert.equal(result.action_name, "look_right");
+});
+
