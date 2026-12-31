@@ -125,6 +125,69 @@ test("item-drop pickup does not replace an active pathfinder goal", async () => 
   assert.equal(harness.authority.snapshot(), null);
 });
 
+test("item-drop pickup rechecks pathfinder ownership after its initial wait", async () => {
+  const harness = makePickupHarness();
+  const existingGoal = { type: "manual_destination" };
+  const operation = collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 40,
+      maxDistance: 8
+    }
+  );
+
+  await new Promise(resolve => setTimeout(resolve, 5));
+  harness.bot.pathfinder.goal = existingGoal;
+  const result = await operation;
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "movement_controller_busy");
+  assert.equal(harness.gotoCalls, 0);
+  assert.equal(harness.bot.pathfinder.goal, existingGoal);
+  assert.equal(harness.authority.snapshot(), null);
+});
+
+test("item-drop pickup remains cancellable during post-navigation verification", async () => {
+  const harness = makePickupHarness();
+  let waitingForVerification = false;
+  let cancelled = false;
+  harness.bot.waitForTicks = () => {
+    waitingForVerification = true;
+    return new Promise(() => {});
+  };
+
+  const operation = collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    {
+      movementAuthority: harness.authority,
+      initialWaitMs: 0,
+      cancellationPollMs: 10,
+      shouldCancel: () => cancelled,
+      maxDistance: 8
+    }
+  );
+
+  const deadline = Date.now() + 1000;
+  while (!waitingForVerification && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(waitingForVerification, true);
+  cancelled = true;
+  const result = await operation;
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "pickup_cancelled");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+  assert.ok(harness.events.some(event => event.name === "item_pickup_cancelled"));
+});
+
 test("item-drop pickup releases the lease and clears its goal after a navigation failure", async () => {
   const harness = makePickupHarness();
   harness.bot.pathfinder.goto = async function goto() {
