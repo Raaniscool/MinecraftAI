@@ -90,3 +90,31 @@ test("caller details cannot overwrite the authoritative rejection reason", () =>
   assert.equal(rejection.details.reason, "higher_priority_controller_active");
   assert.equal(rejection.details.request_id, "movement-test");
 });
+
+test("telemetry failures cannot strand or interrupt movement ownership", () => {
+  const authority = createMovementAuthority({
+    recordEvent() { throw new Error("simulated telemetry failure"); }
+  });
+
+  const lease = authority.acquire("neural_policy");
+  assert.ok(lease);
+  assert.equal(authority.snapshot().token, lease.token);
+  assert.equal(authority.owns("neural_policy"), true);
+
+  assert.equal(authority.release(lease, "finished"), true);
+  assert.equal(authority.snapshot(), null);
+  assert.equal(authority.release(lease, "duplicate_release"), false);
+});
+
+test("telemetry failures cannot interrupt a rejected ownership request", () => {
+  const authority = createMovementAuthority({
+    recordEvent() { throw new Error("simulated telemetry failure"); }
+  });
+  const lease = authority.acquire("pathfinder");
+  assert.ok(lease);
+
+  assert.equal(authority.acquire("neural_policy"), null);
+  assert.equal(authority.snapshot().token, lease.token);
+  assert.equal(authority.acquire("safety_override"), null);
+});
+
