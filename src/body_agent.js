@@ -1382,6 +1382,28 @@ function observe() {
 }
 
 
+let lastObservationFailureAt = 0;
+let lastObservationFailureMessage = "";
+
+function observeSafely() {
+  try {
+    observe();
+  } catch (error) {
+    const message = error && error.message ? error.message : String(error);
+    const now = Date.now();
+    if (message !== lastObservationFailureMessage || now - lastObservationFailureAt >= 10000) {
+      lastObservationFailureMessage = message;
+      lastObservationFailureAt = now;
+      console.error("[BODY] Observation cycle failed:", message);
+      try {
+        recordEvent("observation_failed", { message });
+      } catch (recordError) {
+        console.error("[BODY] Could not record observation failure:", recordError.message);
+      }
+    }
+  }
+}
+
 function userCommandResourceCount(category) {
   const items = inventoryItems(bot);
   if (category === "wood") return countItems(items, name => isWoodStockItem(name));
@@ -1934,14 +1956,14 @@ function startBody() {
       }
     });
 
-    observe();
+    observeSafely();
     startCommandInterface();
     startCommandTimer();
 
 
 
     if (observationTimer) clearInterval(observationTimer);
-    observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
+    observationTimer = setInterval(observeSafely, ACTION_INTERVAL_MS);
   });
 
   bot.on("entityHurt", (entity, source) => {
