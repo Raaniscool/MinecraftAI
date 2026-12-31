@@ -256,12 +256,15 @@ test("item-drop pickup remains cancellable during post-navigation verification",
   assert.ok(harness.events.some(event => event.name === "item_pickup_cancelled"));
 });
 
-test("item-drop pickup releases the lease and clears its goal after a navigation failure", async () => {
+test("item-drop pickup releases the lease and clears its goal after a path stop", async () => {
   const harness = makePickupHarness();
   harness.bot.pathfinder.setGoal = function setGoal(goal) {
     assert.equal(harness.authority.owns("pathfinder"), true);
     this.goal = goal;
-    if (goal) harness.bot.emit("goal_updated", goal, false);
+    if (goal) {
+      harness.bot.emit("goal_updated", goal, false);
+      queueMicrotask(() => harness.bot.emit("path_stop"));
+    }
   };
 
   const result = await collectNearestItemDrop(
@@ -279,6 +282,8 @@ test("item-drop pickup releases the lease and clears its goal after a navigation
   assert.equal(harness.authority.snapshot(), null);
   assert.equal(harness.bot.pathfinder.goal, null);
   assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+  assert.equal(harness.bot.listenerCount("goal_reached"), 0);
+  assert.equal(harness.bot.listenerCount("path_update"), 0);
 });
 
 test("item-drop pickup cancels pathfinding when a manual command is paused", async () => {
@@ -311,6 +316,10 @@ test("item-drop pickup cancels pathfinding when a manual command is paused", asy
   assert.equal(harness.authority.snapshot(), null);
   assert.equal(harness.bot.pathfinder.goal, null);
   assert.equal(harness.bot.listenerCount("playerCollect"), 0);
+  assert.equal(harness.bot.listenerCount("goal_reached"), 0);
+  assert.equal(harness.bot.listenerCount("path_update"), 0);
+  assert.equal(harness.bot.listenerCount("goal_updated"), 0);
+  assert.equal(harness.bot.listenerCount("path_stop"), 0);
   assert.ok(harness.events.some(event => event.name === "item_pickup_cancelled"));
 });
 
