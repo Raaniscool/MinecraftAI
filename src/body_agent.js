@@ -31,6 +31,7 @@ const { createEntityAttack } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
+const { LOOK_ACTIONS, executePolicyLookAction } = require("./policy_look_action");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const { scanNavigation } = require("./navigation_sensors");
 const {
@@ -1070,20 +1071,23 @@ function applyAction(action, policy, observationSequence) {
 
   const executedActionName = action.name;
   const controlList = [...policyControls];
+  const isLookAction = LOOK_ACTIONS.has(action.name);
   const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
 
   if (actionTimer) clearTimeout(actionTimer);
   clearControls();
 
   const movementOwner = "neural_policy";
-  const movementLease = movementAuthority
+  // Looking and idling do not control translation, so they must not reserve
+  // the movement controller or block a real movement owner.
+  const movementLease = movementAuthority && controlList.length > 0
     ? movementAuthority.acquire(movementOwner, {
         policy_action: action.name,
         executed_action: executedActionName,
         observation_sequence: observationSequence
       })
     : null;
-  if (movementAuthority && !movementLease) {
+  if (controlList.length > 0 && movementAuthority && !movementLease) {
     recordEvent("movement_action_rejected", {
       policy_action: action.name,
       executed_action: executedActionName,
@@ -1105,27 +1109,19 @@ function applyAction(action, policy, observationSequence) {
     observation_sequence: observationSequence
   });
 
-  try {
-    if (["look_left", "look_right", "look_up", "look_down"].includes(action.name)) {
-      const yawDirection = action.name === "look_left" ? -1 : action.name === "look_right" ? 1 : 0;
-      const pitchDirection = action.name === "look_up" ? -1 : action.name === "look_down" ? 1 : 0;
-      const nextYaw = bot.entity.yaw + yawDirection * 0.35;
-      const nextPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, bot.entity.pitch + pitchDirection * 0.25));
-      Promise.resolve(bot.look(nextYaw, nextPitch, true)).catch(error => {
-        const failure = {
-          source: "neural_policy",
-          action_name: executedActionName,
-          attempted: true,
-          success: false,
-          reason: "look_action_failed",
-          observation_sequence: observationSequence,
-          message: error && error.message ? error.message : String(error)
-        };
-        recordEvent("neural_action_outcome", failure);
-        recordEvent("action_failed", failure);
-      });
-    }
+  if (isLookAction) {
+    void executePolicyLookAction({
+      bot,
+      actionName: executedActionName,
+      observationSequence,
+      recordEvent
+    }).finally(() => {
+      policyObservationHistory.delete(observationSequence);
+    });
+    return;
+  }
 
+  try {
     for (const control of controlList) {
       bot.setControlState(control, true);
     }
