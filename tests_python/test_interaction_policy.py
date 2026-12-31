@@ -363,8 +363,8 @@ class InteractionPolicyTests(unittest.TestCase):
 
     def test_attack_target_mask_allows_mobs_and_excludes_players(self) -> None:
         observation = make_observation(window_open=False)
-        for entity in observation["nearby_entities"]:
-            entity["type"] = "mob"
+        observation["nearby_entities"][0]["type"] = "hostile"
+        observation["nearby_entities"][1]["type"] = "animal"
         masks = build_action_masks(observation)
         self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
 
@@ -381,6 +381,33 @@ class InteractionPolicyTests(unittest.TestCase):
         observation["nearby_entities"][1]["distance"] = 6.0
         masks = build_action_masks(observation)
         self.assertFalse(masks["action"][ACTION_NAMES.index("attack_entity")])
+
+    def test_attack_target_mask_accepts_registry_living_mob_categories(self) -> None:
+        entity_types = (
+            "ambient",
+            "animal",
+            "hostile",
+            "mob",
+            "passive",
+            "water_creature",
+        )
+        observation = make_observation(window_open=False)
+        observation["nearby_entities"] = [
+            {
+                "entity_id": 500 + index,
+                "entity_type_id": index + 1,
+                "name": f"entity_{index}",
+                "type": entity_type,
+                "distance": 1.0 + index * 0.1,
+                "interactable": False,
+            }
+            for index, entity_type in enumerate(entity_types)
+        ]
+
+        masks = build_action_masks(observation)
+        attack = build_action_masks(observation, action_name="attack_entity")
+        self.assertTrue(masks["action"][ACTION_NAMES.index("attack_entity")])
+        self.assertEqual(attack["entity_index"][: len(entity_types)], [True] * len(entity_types))
 
     def test_attack_target_mask_rejects_non_mob_entities(self) -> None:
         observation = make_observation(window_open=False)
