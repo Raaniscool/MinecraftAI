@@ -32,6 +32,7 @@ const { createEntityAttack, isAttackableEntity } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
+const { createPolicyMovementFeedback } = require("./policy_movement_feedback");
 const { LOOK_ACTIONS, executePolicyLookAction } = require("./policy_look_action");
 const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
 const { scanNavigation } = require("./navigation_sensors");
@@ -110,6 +111,7 @@ let craftingAutonomy = null;
 let interactability = null;
 let entityAttack = null;
 let movementAuthority = null;
+let policyMovementFeedback = null;
 let activeMovementLease = null;
 let pathfinderMovementLease = null;
 let lastMovementStateSignature = null;
@@ -207,7 +209,8 @@ function canResumeNavigation(windowOpen = false) {
   }) && Boolean(navigator);
 }
 
-function clearControls() {
+function clearControls(reason = "controls_cleared") {
+  if (policyMovementFeedback) policyMovementFeedback.endAction(reason);
   if (bot) {
     try {
       if (typeof bot.clearControlStates === "function") {
@@ -285,7 +288,7 @@ async function runCraftingCycle(trigger = "neural_policy", plannedDecision = nul
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("autonomous_crafting");
   recordEvent("crafting_cycle_started", {
     trigger,
@@ -335,7 +338,7 @@ async function runAutonomousBlockCycle(trigger = "neural_policy", plannedDecisio
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("autonomous_block_action");
   recordEvent("block_autonomy_cycle_started", {
     trigger,
@@ -453,7 +456,7 @@ async function runInteractionAction(action, policy, observationSequence, observa
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_interaction");
 
   recordEvent("interaction_action_started", {
@@ -560,7 +563,7 @@ async function runPlaceBlockAction(
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_policy_place_block");
   recordEvent("block_placement_started", {
     observation_sequence: observationSequence,
@@ -623,7 +626,7 @@ async function runEntityAttackAction(observationSequence, entityIndex, observati
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_policy_entity_attack");
   recordEvent("entity_attack_started", {
     target_id: target.entity_id,
@@ -674,7 +677,7 @@ async function runEntityInteraction(entityIndex, observationSequence, observatio
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_entity_interaction");
   recordEvent("entity_interaction_started", {
     entity_index: entityIndex,
@@ -743,7 +746,7 @@ async function runEatFoodAction(
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
-  clearControls();
+  clearControls("policy_world_action");
   if (navigator) navigator.stop("neural_eat_food");
   recordEvent("eating_started", {
     item_name: itemName,
@@ -894,6 +897,7 @@ function applyAction(action, policy, observationSequence) {
   if (!bot || !bot.entity || shuttingDown) return;
 
   if (!isBotAlive(bot.health)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("agent_dead");
     recordEvent("control_override", {
       controller: "death",
       policy_action: action && typeof action.name === "string" ? action.name : null,
@@ -904,6 +908,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (!action || typeof action.name !== "string") {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("malformed_policy_action");
     console.warn("[BODY] Rejected malformed action from Python.");
     recordEvent("action_rejected", {
       action_name: null,
@@ -914,6 +919,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (userPaused) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("user_paused");
     recordEvent("control_override", {
       controller: "user_pause",
       policy_action: action.name,
@@ -925,6 +931,7 @@ function applyAction(action, policy, observationSequence) {
 
   const policyObservation = policyObservationHistory.get(observationSequence);
   if (!policyObservation) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("missing_policy_observation");
     recordEvent("action_rejected", {
       action_name: action.name,
       observation_sequence: observationSequence,
@@ -934,6 +941,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (activeUserCommand !== null) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("manual_command_active");
     recordEvent("control_override", {
       controller: "manual_user_command",
       policy_action: action.name,
@@ -944,6 +952,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (INTERACTION_ACTION_SET.has(action.name)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("policy_world_action");
     dispatchWorldAction(
       action.name,
       observationSequence,
@@ -996,6 +1005,7 @@ function applyAction(action, policy, observationSequence) {
     attack_entity: () => runEntityAttackAction(observationSequence, action.entity_index, policyObservation)
   };
   if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("policy_world_action");
     if (windowOpen || worldActionBusy) {
       recordEvent("action_rejected", {
         action_name: action.name,
@@ -1010,6 +1020,7 @@ function applyAction(action, policy, observationSequence) {
 
   const policyControls = ACTION_CONTROLS[action.name];
   if (!policyControls) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("non_allowlisted_action");
     console.warn("[BODY] Rejected non-allowlisted action:", action.name);
     recordEvent("action_rejected", {
       action_name: action.name,
@@ -1021,6 +1032,7 @@ function applyAction(action, policy, observationSequence) {
 
   const rawDuration = Number(action.duration_ticks);
   if (!Number.isFinite(rawDuration)) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("invalid_action_duration");
     console.warn("[BODY] Rejected action with invalid duration.");
     recordEvent("action_rejected", {
       action_name: action.name,
@@ -1031,6 +1043,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (worldActionBusy) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("world_action_busy");
     recordEvent("control_override", {
       controller: "block_interaction",
       policy_action: action.name,
@@ -1044,6 +1057,7 @@ function applyAction(action, policy, observationSequence) {
     interactability &&
     interactability.observe().window.is_open
   ) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("open_interaction_window");
     recordEvent("control_override", {
       controller: "open_interaction_window",
       policy_action: action.name,
@@ -1054,6 +1068,7 @@ function applyAction(action, policy, observationSequence) {
   }
 
   if (navigator && navigator.isControlling()) {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("pathfinder_handoff");
     const interruptedTarget = navigator.target;
     navigator.stop("superseded_by_neural_policy");
     recordEvent("movement_controller_handoff", {
@@ -1091,6 +1106,9 @@ function applyAction(action, policy, observationSequence) {
       observation_sequence: observationSequence,
       reason: "movement_control_not_granted"
     });
+    if (policyMovementFeedback) {
+      policyMovementFeedback.endAction("movement_control_not_granted");
+    }
     return;
   }
   activeMovementLease = movementLease;
@@ -1104,6 +1122,11 @@ function applyAction(action, policy, observationSequence) {
     attempted: true,
     observation_sequence: observationSequence
   });
+
+  if (!policyMovementFeedback) {
+    policyMovementFeedback = createPolicyMovementFeedback({ recordEvent });
+  }
+  policyMovementFeedback.beginAction(action.name, bot.entity.position, observationSequence);
 
   if (isLookAction) {
     // Treat the pending look as a bounded body operation so a second policy
@@ -1133,7 +1156,7 @@ function applyAction(action, policy, observationSequence) {
   } catch (error) {
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
-    clearControls();
+    clearControls("action_dispatch_failed");
     const failure = {
       source: "neural_policy",
       action_name: executedActionName,
@@ -1306,6 +1329,7 @@ function observe() {
   if (!observation) return;
 
   lastObservation = observation;
+  if (policyMovementFeedback) policyMovementFeedback.observe(bot.entity.position);
 
   const inventory = observation.inventory || createInventorySnapshot(bot);
   const signature = inventorySignature(inventory);
@@ -1427,7 +1451,7 @@ function stopManualUserCommand(command, reason, details = {}) {
     console.warn("[MINEBRAIN COMMAND] Could not stop command navigation:", error.message);
   }
   try {
-    clearControls();
+    clearControls("manual_command_failed");
   } catch (error) {
     console.warn("[MINEBRAIN COMMAND] Could not clear controls after command stop:", error.message);
   }
@@ -1898,7 +1922,7 @@ function startSafeUserCommand(commandName, operation) {
           console.warn("[MINEBRAIN COMMAND] Could not stop failed command navigation:", stopError.message);
         }
         try {
-          clearControls();
+          clearControls("manual_command_failed");
         } catch (clearError) {
           console.warn("[MINEBRAIN COMMAND] Could not clear controls after command failure:", clearError.message);
         }
@@ -1981,7 +2005,7 @@ function handleUserInstruction(input) {
     if (blockInteraction && blockInteraction.isBusy()) {
       blockInteraction.cancelCurrentDig("user_pause");
     }
-    clearControls();
+    clearControls("manual_pause");
     recordEvent("user_command_paused");
     console.log("[MINEBRAIN COMMAND] Paused. Type resume to continue.");
     return;
@@ -1992,7 +2016,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "resume" || command.type === "explore") {
     activeUserCommand = null;
-    clearControls();
+    clearControls("manual_resume");
     try {
       if (worldActionBusy) {
         recordEvent("navigation_resume_deferred", { command: command.type });
@@ -2010,7 +2034,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "gather") {
     activeUserCommand = { ...command, searchAttempts: 0 };
-    clearControls();
+    clearControls("manual_command_started");
     if (blockAutonomy && typeof blockAutonomy.resetManualCommandBudget === "function") {
       blockAutonomy.resetManualCommandBudget();
     }
@@ -2023,7 +2047,7 @@ function handleUserInstruction(input) {
 
   if (command.type === "find_food") {
     activeUserCommand = { ...command, searchAttempts: 0 };
-    clearControls();
+    clearControls("manual_command_started");
     if (navigator) navigator.stop("user_food_search_command");
     console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
     startSafeUserCommand("find_food", runManualGatherStep);
@@ -2126,7 +2150,7 @@ function startBody() {
               if (activeMovementLease) {
                 if (actionTimer) clearTimeout(actionTimer);
                 actionTimer = null;
-                clearControls();
+                clearControls("pathfinder_takeover");
               }
             }
           } else {
@@ -2265,11 +2289,12 @@ function startBody() {
     }
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
-    clearControls();
+    clearControls("death");
     recordEvent("death", { death_context: deathContext });
   });
 
   bot.on("respawn", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("respawn");
     recentDamageSources.length = 0;
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
@@ -2303,6 +2328,7 @@ function startBody() {
   });
 
   bot.on("end", () => {
+    if (policyMovementFeedback) policyMovementFeedback.endAction("adapter_disconnected");
 
     if (commandTimer) clearInterval(commandTimer);
     commandTimer = null;
@@ -2341,7 +2367,7 @@ process.once("SIGINT", () => {
   if (actionTimer) clearTimeout(actionTimer);
   observationTimer = null;
   actionTimer = null;
-  clearControls();
+  clearControls("shutdown");
 
   if (navigator) navigator.stop("shutdown");
 

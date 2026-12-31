@@ -542,6 +542,23 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                         if pending is not None else None
                     ),
                 )
+            if event_name == "policy_movement_stalled":
+                eligible_pending = (
+                    pending is not None
+                    and pending.get("policy_trainable") is True
+                    and pending.get("policy_action_attempted") is True
+                )
+                reward_tracker.observe_event(
+                    payload,
+                    expected_observation_sequence=(
+                        pending.get("observation_sequence")
+                        if eligible_pending else None
+                    ),
+                    expected_action_name=(
+                        pending.get("action_name")
+                        if eligible_pending else None
+                    ),
+                )
 
             # Execution telemetry is separate from reward. Only matching body
             # evidence may mark a policy action as executed.
@@ -551,6 +568,10 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 pending, event_name, payload
             )
             if override_recorded:
+                if pending is not None:
+                    reward_tracker.discard_movement_stall(
+                        pending.get("observation_sequence")
+                    )
                 boundary_marked = self.server.agent.mark_rollout_boundary()
                 exclusion_label = {
                     "safety_override": "Safety override",
@@ -578,7 +599,10 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
 
             if event_name in ("death", "run_ended") and pending is not None:
                 if _terminal_event_has_observed_outcome(event_name):
-                    reward, components = reward_tracker.terminal_reward(event_name)
+                    reward, components = reward_tracker.terminal_reward(
+                        event_name,
+                        observation_sequence=pending.get("observation_sequence"),
+                    )
                     death_observation = _merge_death_context(
                         pending["observation"], payload
                     )
@@ -608,6 +632,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                     # action still in flight. Keep its decision/event records,
                     # but do not manufacture a zero-reward transition for PPO
                     # or the empirical world model.
+                    reward_tracker.discard_movement_stall(
+                        pending.get("observation_sequence")
+                    )
                     logging.info(
                         "Run ended with pending action %s; outcome was unobserved, "
                         "so the censored transition was not used for learning.",
@@ -634,7 +661,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         observation = message["payload"]
         if pending is not None:
             reward, components = reward_tracker.step_reward(
-                pending["observation"], observation
+                pending["observation"],
+                observation,
+                observation_sequence=pending.get("observation_sequence"),
             )
             self._finish_transition(
                 connection,
