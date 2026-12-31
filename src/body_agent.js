@@ -1370,9 +1370,9 @@ function observe() {
   previousNearbyEntityIds = currentNearbyIds;
   if (shouldSendPolicyObservation(worldActionBusy, userPaused, activeUserCommand !== null)) {
     const previousSequence = memory.lastSequence;
-    memory.send("observation", observation);
+    const accepted = memory.send("observation", observation);
     const sentSequence = memory.lastSequence;
-    if (sentSequence > previousSequence) {
+    if (accepted && sentSequence > previousSequence) {
       policyObservationHistory.set(sentSequence, observation);
       while (policyObservationHistory.size > 32) {
         const oldestSequence = policyObservationHistory.keys().next().value;
