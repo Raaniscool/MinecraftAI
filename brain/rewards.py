@@ -5,6 +5,14 @@ import math
 from typing import Any
 
 
+MOVEMENT_STALL_ACTIONS = frozenset({
+    "forward", "forward_jump", "sneak_forward", "sprint_forward", "sprint_jump",
+    "backward", "backward_jump", "sneak_backward",
+    "strafe_left", "sneak_left", "strafe_right", "sneak_right",
+    "sprint_left", "sprint_right",
+})
+
+
 class ExplorationReward:
     """Reward discovering new 4x4 X/Z cells, with small costs for inactivity and harm.
 
@@ -32,6 +40,8 @@ class ExplorationReward:
     LOW_HEALTH_STEP_COST = 0.10
     LOW_HUNGER_STEP_COST = 0.06
     DEATH_PENALTY = 8.0
+    MOVEMENT_STALL_PENALTY = -0.20
+
     def __init__(self, *, discovery_reward: float = DISCOVERY_REWARD) -> None:
         if (
             isinstance(discovery_reward, bool)
@@ -44,6 +54,7 @@ class ExplorationReward:
         self.discovery_reward = float(discovery_reward)
         self.visited_cells: set[tuple[int, int]] = set()
         self.initialized = False
+        self._movement_stall_sequences: set[int] = set()
 
     @staticmethod
     def _valid_scalar(value: Any) -> bool:
@@ -79,19 +90,51 @@ class ExplorationReward:
         event: dict[str, Any],
         *,
         expected_observation_sequence: int | None,
+        expected_action_name: str | None = None,
     ) -> None:
-        """Keep action telemetry separate from intrinsic reward.
+        """Attach a measured movement stall only to its matching policy action."""
+        if not isinstance(event, dict) or event.get("event_type") != "policy_movement_stalled":
+            return
+        sequence = event.get("observation_sequence")
+        action_name = event.get("action_name")
+        if (
+            isinstance(sequence, bool)
+            or not isinstance(sequence, int)
+            or sequence < 1
+            or isinstance(expected_observation_sequence, bool)
+            or not isinstance(expected_observation_sequence, int)
+            or sequence != expected_observation_sequence
+            or not isinstance(expected_action_name, str)
+            or action_name != expected_action_name
+            or action_name not in MOVEMENT_STALL_ACTIONS
+        ):
+            return
+        self._movement_stall_sequences.add(sequence)
 
-        A command succeeding is not inherently good: the selected action may
-        have had a poor consequence. Reward is derived from observed state
-        changes and terminal outcomes, never from the action's name or status.
-        """
-        return
+    def discard_movement_stall(self, observation_sequence: int | None) -> None:
+        """Discard feedback when its pending policy transition is overridden."""
+        if (
+            isinstance(observation_sequence, int)
+            and not isinstance(observation_sequence, bool)
+        ):
+            self._movement_stall_sequences.discard(observation_sequence)
+
+    def _take_movement_stall_penalty(self, observation_sequence: int | None) -> float:
+        if (
+            isinstance(observation_sequence, int)
+            and not isinstance(observation_sequence, bool)
+            and observation_sequence in self._movement_stall_sequences
+        ):
+            self._movement_stall_sequences.discard(observation_sequence)
+            return self.MOVEMENT_STALL_PENALTY
+        return 0.0
 
     def step_reward(
         self,
         previous: dict[str, Any],
         current: dict[str, Any],
+        *,
+        observation_sequence: int | None = None,
     ) -> tuple[float, dict[str, float]]:
         self.observe_initial(previous)
         reward = -self.STEP_COST
@@ -103,7 +146,13 @@ class ExplorationReward:
             "low_health_state": 0.0,
             "low_hunger_state": 0.0,
             "task_outcome": 0.0,
+            "movement_stall": 0.0,
         }
+
+        movement_stall = self._take_movement_stall_penalty(observation_sequence)
+        if movement_stall:
+            reward += movement_stall
+            components["movement_stall"] = movement_stall
 
         cell = self._cell(current)
         if cell not in self.visited_cells:
@@ -151,8 +200,19 @@ class ExplorationReward:
 
         return reward, components
 
-    def terminal_reward(self, event_type: str) -> tuple[float, dict[str, float]]:
+    def terminal_reward(
+        self,
+        event_type: str,
+        *,
+        observation_sequence: int | None = None,
+    ) -> tuple[float, dict[str, float]]:
+        # A clean run end is not an observed action outcome. Only death closes
+        # a terminal transition with a measured movement-stall signal.
         if event_type == "death":
             penalty = -self.DEATH_PENALTY
-            return penalty, {"death": penalty}
-        return 0.0, {"terminal": 0.0}
+            movement_stall = self._take_movement_stall_penalty(observation_sequence)
+            return penalty + movement_stall, {
+                "death": penalty,
+                "movement_stall": movement_stall,
+            }
+        return 0.0, {"terminal": 0.0, "movement_stall": 0.0}
