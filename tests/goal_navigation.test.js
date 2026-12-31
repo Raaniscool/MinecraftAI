@@ -116,8 +116,9 @@ test("ends a one-shot route when its explicitly selected destination is reached"
 
   navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
   bot.entity.position = { x: 42, y: 64, z: 18 };
-  bot.emit("goal_reached");
-  await new Promise(resolve => setImmediate(resolve));
+  const reachedGoal = bot.pathfinder.goal;
+  // The pinned pathfinder emits goal_reached before nulling its internal goal.
+  bot.emit("goal_reached", reachedGoal);
 
   assert.equal(navigator.isControlling(), false);
   assert.equal(navigator.target, null);
@@ -244,4 +245,21 @@ test("navigator drops ownership cleanly when another task replaces its goal", ()
     event.name === "navigation_control_lost" &&
     event.details.reason === "pathfinder_goal_replaced"
   ), true);
+});
+
+test("ignores a goal_reached event for a different pathfinder goal", () => {
+  const bot = makeBot();
+  const events = [];
+  const navigator = makeNavigator(bot, events);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  const externalGoal = { type: "replacement_goal" };
+  bot.pathfinder.goal = externalGoal;
+
+  bot.emit("goal_reached", externalGoal);
+
+  assert.equal(navigator.isControlling(), true);
+  assert.equal(bot.pathfinder.goal, externalGoal);
+  assert.equal(events.some(event =>
+    event.name === "navigation_manual_goal_reached"
+  ), false);
 });
