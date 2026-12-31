@@ -17,6 +17,7 @@ function createMemoryBridge(options = {}) {
   let connecting = false;
   let connectPromise = null;
   let reconnectTimer = null;
+  let reconnectAttempts = 0;
   let closed = false;
   let hasConnectedBefore = false;
   let sequence = 0;
@@ -109,6 +110,8 @@ function createMemoryBridge(options = {}) {
 
   function scheduleReconnect() {
     if (closed || !hasConnectedBefore || reconnectTimer || connecting || connected) return;
+    const delayMs = Math.min(30000, retryDelayMs * (2 ** Math.min(reconnectAttempts, 5)));
+    reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       establishConnection(true).catch(error => {
@@ -117,7 +120,7 @@ function createMemoryBridge(options = {}) {
           scheduleReconnect();
         }
       });
-    }, retryDelayMs);
+    }, delayMs);
     if (typeof reconnectTimer.unref === "function") reconnectTimer.unref();
   }
 
@@ -197,6 +200,7 @@ function createMemoryBridge(options = {}) {
           sequence = 0;
         }
         hasConnectedBefore = true;
+        reconnectAttempts = 0;
 
         console.log(
           isReconnect
