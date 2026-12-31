@@ -28,7 +28,7 @@ const {
   isInteractableEntity,
   activateEntity
 } = require("./entity_interaction");
-const { createEntityAttack } = require("./entity_attack");
+const { createEntityAttack, isAttackableEntity } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
 const { createMovementAuthority } = require("./movement_authority");
@@ -616,12 +616,7 @@ async function runEntityAttackAction(observationSequence, entityIndex, observati
   const target = observationSnapshot && Array.isArray(observationSnapshot.nearby_entities)
     ? observationSnapshot.nearby_entities[entityIndex]
     : null;
-  if (
-    !target ||
-    target.username ||
-    target.type !== "mob" ||
-    !Number.isInteger(target.entity_id)
-  ) {
+  if (!isAttackableEntity(target) || !Number.isInteger(target.entity_id)) {
     return { success: false, reason: "policy_selected_entity_unavailable" };
   }
 
