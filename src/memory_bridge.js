@@ -32,6 +32,8 @@ function createMemoryBridge(options = {}) {
   let unacknowledgedAtDisconnectMessages = 0;
   let unacknowledgedAtDisconnectObservations = 0;
   let unacknowledgedAtDisconnectEvents = 0;
+  let pendingDeliveryReportSequence = null;
+  let deliveryReportRetryBlocked = false;
   // A successful socket.write() only means Node accepted bytes into its
   // buffer. Keep records pending until the brain acknowledges persistence.
   const unacknowledged = new Map();
@@ -55,6 +57,54 @@ function createMemoryBridge(options = {}) {
     }
     unacknowledged.clear();
   }
+  function clearDeliveryCounters() {
+    droppedMessages = 0;
+    droppedObservations = 0;
+    droppedEvents = 0;
+    unacknowledgedAtDisconnectMessages = 0;
+    unacknowledgedAtDisconnectObservations = 0;
+    unacknowledgedAtDisconnectEvents = 0;
+    pendingDeliveryReportSequence = null;
+    deliveryReportRetryBlocked = false;
+  }
+
+  function hasDeliveryCounters() {
+    return droppedMessages > 0 || unacknowledgedAtDisconnectMessages > 0;
+  }
+
+  function sendPendingDeliveryReport() {
+    if (
+      !connected ||
+      pendingDeliveryReportSequence !== null ||
+      deliveryReportRetryBlocked ||
+      !hasDeliveryCounters()
+    ) return false;
+
+    const deliveryReport = {};
+    if (droppedMessages > 0) {
+      deliveryReport.dropped_while_disconnected = {
+        messages: droppedMessages,
+        observations: droppedObservations,
+        events: droppedEvents
+      };
+    }
+    if (unacknowledgedAtDisconnectMessages > 0) {
+      deliveryReport.unacknowledged_at_disconnect = {
+        messages: unacknowledgedAtDisconnectMessages,
+        observations: unacknowledgedAtDisconnectObservations,
+        events: unacknowledgedAtDisconnectEvents
+      };
+    }
+
+    const reportAccepted = send("event", {
+      event_type: "memory_bridge_reconnected",
+      ...deliveryReport,
+      timestamp: new Date().toISOString()
+    });
+    if (reportAccepted) pendingDeliveryReportSequence = sequence;
+    return reportAccepted;
+  }
+
   let actionHandler =
     typeof options.onAction === "function" ? options.onAction : null;
 
@@ -85,6 +135,10 @@ function createMemoryBridge(options = {}) {
           if (rejected) {
             unacknowledged.delete(rejectedSequence);
             countDropped(rejected.messageType);
+            if (rejectedSequence === pendingDeliveryReportSequence) {
+              pendingDeliveryReportSequence = null;
+              deliveryReportRetryBlocked = true;
+            }
           }
           console.error(
             "[BRAIN] Python rejected message sequence",
@@ -97,6 +151,13 @@ function createMemoryBridge(options = {}) {
 
         if (Number.isInteger(response.sequence)) {
           unacknowledged.delete(response.sequence);
+          if (response.sequence === pendingDeliveryReportSequence) {
+            clearDeliveryCounters();
+          } else {
+            // A previously full queue may now have room for the delivery
+            // report. Retry only after a successful ACK frees capacity.
+            sendPendingDeliveryReport();
+          }
         }
 
         if (response.action && actionHandler) {
@@ -216,6 +277,8 @@ function createMemoryBridge(options = {}) {
           // not have reached SQLite. Report it with the next run's reconnect
           // event rather than silently treating socket.write() as a commit.
           markUnacknowledgedAtDisconnect();
+          pendingDeliveryReportSequence = null;
+          deliveryReportRetryBlocked = false;
           console.error("[BRAIN] Python brain disconnected unexpectedly.");
         }
         scheduleReconnect();
@@ -278,40 +341,7 @@ function createMemoryBridge(options = {}) {
           reconnected: isReconnect
         });
 
-        if (droppedMessages > 0 ||
-            unacknowledgedAtDisconnectMessages > 0) {
-          const deliveryReport = {};
-          if (droppedMessages > 0) {
-            deliveryReport.dropped_while_disconnected = {
-              messages: droppedMessages,
-              observations: droppedObservations,
-              events: droppedEvents
-            };
-          }
-          if (unacknowledgedAtDisconnectMessages > 0) {
-            deliveryReport.unacknowledged_at_disconnect = {
-              messages: unacknowledgedAtDisconnectMessages,
-              observations: unacknowledgedAtDisconnectObservations,
-              events: unacknowledgedAtDisconnectEvents
-            };
-          }
-          const reportAccepted = send("event", {
-            event_type: "memory_bridge_reconnected",
-            ...deliveryReport,
-            timestamp: new Date().toISOString()
-          });
-          // Do not erase the counters until the report itself has been
-          // accepted by the socket. A write error must carry the original
-          // loss/uncertainty forward to the next connection.
-          if (reportAccepted) {
-            droppedMessages = 0;
-            droppedObservations = 0;
-            droppedEvents = 0;
-            unacknowledgedAtDisconnectMessages = 0;
-            unacknowledgedAtDisconnectObservations = 0;
-            unacknowledgedAtDisconnectEvents = 0;
-          }
-        }
+        sendPendingDeliveryReport();
         resolve();
       });
     });
