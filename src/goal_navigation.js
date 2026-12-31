@@ -91,7 +91,19 @@ function createGoalNavigator(bot, options = {}) {
     movements.dontCreateFlow = true;
 
     const blocksToAvoid = new Set(movements.blocksToAvoid || []);
-    for (const name of ["lava", "flowing_lava", "fire", "soul_fire"]) {
+    for (const name of [
+      "lava",
+      "flowing_lava",
+      "fire",
+      "soul_fire",
+      "campfire",
+      "soul_campfire",
+      "magma_block",
+      "cactus",
+      "sweet_berry_bush",
+      "powder_snow",
+      "wither_rose"
+    ]) {
       const block = bot.registry && bot.registry.blocksByName &&
         bot.registry.blocksByName[name];
       if (block && Number.isInteger(block.id)) blocksToAvoid.add(block.id);
