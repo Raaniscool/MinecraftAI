@@ -12,6 +12,12 @@ test("maps all four look actions to bounded yaw and pitch targets", () => {
   assert.ok(Math.abs(lookTarget(entity, "look_down").pitch - (Math.PI / 2 - 0.35)) < 1e-12);
 });
 
+test("look up increases pitch and look down decreases pitch away from the clamps", () => {
+  const entity = { yaw: 0.5, pitch: 0 };
+  assert.ok(lookTarget(entity, "look_up").pitch > 0);
+  assert.ok(lookTarget(entity, "look_down").pitch < 0);
+});
+
 test("records look action success only after Mineflayer look resolves", async () => {
   const events = [];
   let resolveLook;
