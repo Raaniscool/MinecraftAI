@@ -295,17 +295,22 @@ function createMemoryBridge(options = {}) {
               events: unacknowledgedAtDisconnectEvents
             };
           }
-          droppedMessages = 0;
-          droppedObservations = 0;
-          droppedEvents = 0;
-          unacknowledgedAtDisconnectMessages = 0;
-          unacknowledgedAtDisconnectObservations = 0;
-          unacknowledgedAtDisconnectEvents = 0;
-          send("event", {
+          const reportAccepted = send("event", {
             event_type: "memory_bridge_reconnected",
             ...deliveryReport,
             timestamp: new Date().toISOString()
           });
+          // Do not erase the counters until the report itself has been
+          // accepted by the socket. A write error must carry the original
+          // loss/uncertainty forward to the next connection.
+          if (reportAccepted) {
+            droppedMessages = 0;
+            droppedObservations = 0;
+            droppedEvents = 0;
+            unacknowledgedAtDisconnectMessages = 0;
+            unacknowledgedAtDisconnectObservations = 0;
+            unacknowledgedAtDisconnectEvents = 0;
+          }
         }
         resolve();
       });
