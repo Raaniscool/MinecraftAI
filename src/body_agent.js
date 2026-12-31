@@ -1483,15 +1483,31 @@ function findNearestUserCommandResource(category) {
     .map(position => {
       const block = bot.blockAt(position);
       if (!block || !allowedNames.has(block.name) || block.diggable === false) return null;
-      if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return null;
       const definition = blockAutonomy.catalog.get(block.name);
       if (!definition || definition.structural) return null;
-      // Skip nearby catalog blocks that cannot currently be gathered (for
-      // example, because no compatible tool is available).
-      const decision = blockAutonomy.chooseDecisionForBlockName(block.name);
-      if (!decision || decision.action !== "break") return null;
+
       const distance = block.position.distanceTo(bot.entity.position);
-      return { block, distance, decision };
+      const canDigNow = typeof bot.canDigBlock !== "function" || bot.canDigBlock(block);
+      const canSeeNow = typeof bot.canSeeBlock !== "function" || bot.canSeeBlock(block);
+      const requiresNavigation = distance > 6 || !canDigNow || !canSeeNow;
+
+      // Long-range discovery only validates that a destination is a safe,
+      // supported resource with a compatible tool. It deliberately defers
+      // reachability and line-of-sight checks until the bot arrives nearby.
+      const decision = blockAutonomy.chooseDecisionForBlockName(
+        block.name,
+        requiresNavigation
+          ? {
+              maxDistance: Math.min(64, Math.ceil(distance) + 1),
+              allowLongRange: true,
+              ignoreReachability: true,
+              ignoreVisibility: true,
+              count: 128
+            }
+          : {}
+      );
+      if (!decision || decision.action !== "break") return null;
+      return { block, distance, decision, requiresNavigation };
     })
     .filter(Boolean)
     .sort((a, b) => a.distance - b.distance)[0] || null;
@@ -1768,9 +1784,9 @@ async function runManualGatherStep() {
   }
   command.searchAttempts = 0;
 
-  const { block, distance, decision } = nearest;
+  const { block, distance, decision, requiresNavigation } = nearest;
   const targetKey = manualCommandTargetKey(block);
-  if (distance > 6) {
+  if (requiresNavigation || distance > 6) {
     const currentTarget = navigator && navigator.target;
     const isSameTarget = currentTarget &&
       Math.abs(Number(currentTarget.x) - Number(block.position.x)) <= 2 &&
