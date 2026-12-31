@@ -286,3 +286,20 @@ test("ignores a goal_reached event for a different pathfinder goal", () => {
     event.name === "navigation_manual_goal_reached"
   ), false);
 });
+
+test("navigation completion is not interrupted by telemetry or control callback failures", () => {
+  const bot = makeBot();
+  const navigator = createGoalNavigator(bot, {
+    pathfinderApi: fakePathfinderApi,
+    recordEvent() { throw new Error("simulated telemetry failure"); },
+    onControlChange() { throw new Error("simulated ownership callback failure"); }
+  });
+
+  assert.equal(navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination"), true);
+  const reachedGoal = bot.pathfinder.goal;
+  assert.ok(reachedGoal);
+
+  assert.doesNotThrow(() => bot.emit("goal_reached", reachedGoal));
+  bot.pathfinder.goal = null;
+  assert.equal(navigator.isControlling(), false);
+});
