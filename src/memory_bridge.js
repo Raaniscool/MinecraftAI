@@ -58,18 +58,6 @@ function createMemoryBridge(options = {}) {
     }
     unacknowledged.clear();
   }
-  function clearDeliveryCounters() {
-    droppedMessages = 0;
-    droppedObservations = 0;
-    droppedEvents = 0;
-    unacknowledgedAtDisconnectMessages = 0;
-    unacknowledgedAtDisconnectObservations = 0;
-    unacknowledgedAtDisconnectEvents = 0;
-    pendingDeliveryReportSequence = null;
-    pendingDeliveryReportCounts = null;
-    deliveryReportRetryBlocked = false;
-  }
-
   function clearAcknowledgedDeliveryCounters() {
     const reported = pendingDeliveryReportCounts;
     if (!reported) return;
