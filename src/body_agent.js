@@ -1502,9 +1502,10 @@ function findNearestUserCommandResource(category) {
               allowLongRange: true,
               ignoreReachability: true,
               ignoreVisibility: true,
-              count: 128
+              count: 128,
+              position: block.position
             }
-          : {}
+          : { position: block.position }
       );
       if (!decision || decision.action !== "break") return null;
       return { block, distance, decision, requiresNavigation };
