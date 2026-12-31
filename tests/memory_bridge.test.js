@@ -43,8 +43,19 @@ test("reconnects with a new run ID and sequence after the Python brain closes", 
         const message = JSON.parse(line);
         session.messages.push(message);
         if (connectionCount === 1 && message.payload?.event_type === "run_started") {
-          // Simulate a brain restart / dropped TCP connection after startup.
+          // Acknowledge startup, then simulate a brain restart.
+          client.write(JSON.stringify({
+            ok: true,
+            sequence: message.sequence,
+            record_id: 1
+          }) + "\n");
           client.end();
+        } else {
+          client.write(JSON.stringify({
+            ok: true,
+            sequence: message.sequence,
+            record_id: session.messages.length
+          }) + "\n");
         }
       }
     });
@@ -129,6 +140,88 @@ test("close cancels reconnects and drops later messages without opening another 
     bridge.close();
     for (const socket of sockets) {
       if (!socket.destroyed) socket.destroy();
+    }
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("reports a written record as dropped when the brain closes before acknowledging it", async () => {
+  const sessions = [];
+  const server = net.createServer(client => {
+    const session = { socket: client, messages: [] };
+    sessions.push(session);
+    const sessionIndex = sessions.length;
+    client.setEncoding("utf8");
+    let pending = "";
+    client.on("data", chunk => {
+      pending += chunk;
+      let boundary;
+      while ((boundary = pending.indexOf("\n")) >= 0) {
+        const line = pending.slice(0, boundary);
+        pending = pending.slice(boundary + 1);
+        if (!line) continue;
+        const message = JSON.parse(line);
+        session.messages.push(message);
+        if (sessionIndex === 1 && message.payload?.event_type === "run_started") {
+          client.write(JSON.stringify({
+            ok: true,
+            sequence: message.sequence,
+            record_id: 1
+          }) + "\n");
+        } else if (sessionIndex === 1) {
+          // The message reached the test server, but it deliberately never
+          // sends the application-level acknowledgement before disconnecting.
+          client.destroy();
+        } else {
+          client.write(JSON.stringify({
+            ok: true,
+            sequence: message.sequence,
+            record_id: session.messages.length
+          }) + "\n");
+        }
+      }
+    });
+  });
+
+  const port = await listen(server);
+  const bridge = createMemoryBridge({
+    port,
+    agentId: "memory-bridge-unacked-test",
+    retryDelayMs: 60
+  });
+
+  try {
+    await bridge.connect();
+    await waitFor(
+      () => sessions.length === 1 && sessions[0].messages.length >= 1 && bridge.connected,
+      "The first connection did not acknowledge its startup event."
+    );
+    assert.equal(sessions[0].messages[0].payload.event_type, "run_started");
+
+    assert.equal(
+      bridge.send("observation", { observation_id: "unacknowledged" }),
+      true
+    );
+    await waitFor(
+      () => sessions.length >= 2 && sessions[1].messages.length >= 2 &&
+        sessions[1].messages.some(message =>
+          message.payload?.event_type === "memory_bridge_reconnected"
+        ) && bridge.connected,
+      "The bridge did not reconnect and report the unacknowledged observation."
+    );
+
+    const reconnect = sessions[1].messages.find(message =>
+      message.payload?.event_type === "memory_bridge_reconnected"
+    );
+    assert.deepEqual(reconnect.payload.dropped_while_disconnected, {
+      messages: 1,
+      observations: 1,
+      events: 0
+    });
+  } finally {
+    bridge.close();
+    for (const session of sessions) {
+      if (!session.socket.destroyed) session.socket.destroy();
     }
     await new Promise(resolve => server.close(resolve));
   }
