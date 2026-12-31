@@ -40,6 +40,7 @@ function makePickupHarness() {
   bot.waitForTicks = async () => {};
   let setGoalCalls = 0;
   bot.pathfinder = {
+    prepareMovementForPickup() { return true; },
     goal: null,
     setGoal(goal) {
       if (!goal) {
@@ -151,6 +152,24 @@ test("item-drop pickup always releases its listener and movement lease when tele
   assert.equal(harness.bot.listenerCount("path_update"), 0);
   assert.equal(harness.bot.listenerCount("goal_updated"), 0);
   assert.equal(harness.bot.listenerCount("path_stop"), 0);
+});
+
+
+test("item-drop pickup refuses to use Mineflayer's permissive default movement profile", async () => {
+  const harness = makePickupHarness();
+  delete harness.bot.pathfinder.prepareMovementForPickup;
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    { movementAuthority: harness.authority, initialWaitMs: 0 }
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "pickup_movement_profile_unavailable");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.setGoalCalls, 0);
 });
 
 test("item-drop pickup acquires and releases the shared pathfinder lease", async () => {
