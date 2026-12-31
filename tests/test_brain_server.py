@@ -513,8 +513,15 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(
                             send_message(5, "observation", second_observation)["ok"]
                         )
+                        # This action has not been dispatched by the body, so its
+                        # matching-looking stall event must not affect the reward.
+                        self.assertTrue(send_message(6, "event", {
+                            "event_type": "policy_movement_stalled",
+                            "action_name": "sprint_jump",
+                            "observation_sequence": 5,
+                        })["ok"])
                         self.assertTrue(
-                            send_message(6, "event", {"event_type": "death"})["ok"]
+                            send_message(7, "event", {"event_type": "death"})["ok"]
                         )
             finally:
                 server.shutdown()
@@ -539,6 +546,8 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 self.assertAlmostEqual(json.loads(first[2])["movement_stall"], -0.20)
                 self.assertEqual(first[3], 0)
                 self.assertEqual(transitions[1][0], 5)
+                self.assertAlmostEqual(transitions[1][1], -8.0)
+                self.assertEqual(json.loads(transitions[1][2])["movement_stall"], 0.0)
                 self.assertEqual(transitions[1][3], 1)
             finally:
                 connection.close()
