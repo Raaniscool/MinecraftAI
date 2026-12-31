@@ -523,6 +523,9 @@ class BrainServerIntegrationTests(unittest.TestCase):
                         self.assertTrue(
                             send_message(7, "event", {"event_type": "death"})["ok"]
                         )
+                        self.assertTrue(
+                            send_message(8, "event", {"event_type": "run_ended"})["ok"]
+                        )
             finally:
                 server.shutdown()
                 server.server_close()
