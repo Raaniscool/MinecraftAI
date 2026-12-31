@@ -132,22 +132,36 @@ function createMemoryBridge(options = {}) {
       return false;
     }
 
+    const nextSequence = sequence + 1;
     const message = {
       protocol_version: PROTOCOL_VERSION,
       message_type: messageType,
       agent_id: agentId,
       run_id: runId,
-      sequence: ++sequence,
+      sequence: nextSequence,
       sent_at_ms: Date.now(),
       payload
     };
 
+    let line;
     try {
-      const line = JSON.stringify(message) + "\n";
-      unacknowledged.set(message.sequence, { messageType });
-      return socket.write(line);
+      line = JSON.stringify(message) + "\n";
     } catch (error) {
-      unacknowledged.delete(message.sequence);
+      countDropped(messageType);
+      console.error("[BRAIN] Could not serialize record:", error.message);
+      return false;
+    }
+
+    try {
+      // Node returns false when the data was queued but the writable buffer
+      // reached its high-water mark. The record was still accepted, so this
+      // API returns true and tracks it until the application-level ACK.
+      unacknowledged.set(nextSequence, { messageType });
+      socket.write(line);
+      sequence = nextSequence;
+      return true;
+    } catch (error) {
+      unacknowledged.delete(nextSequence);
       countDropped(messageType);
       console.error("[BRAIN] Could not send record:", error.message);
       return false;
