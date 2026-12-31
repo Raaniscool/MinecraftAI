@@ -19,6 +19,7 @@ const { createCuriosity } = require("./curiosity");
 const { createInventorySnapshot, countFoodItems, inventorySignature, isFoodItem } = require("./inventory_perception");
 const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { formatBodyLog } = require("./body_log");
+const { recordCommandFailure, clearCommandFailure } = require("./user_command_retry");
 const { normalizeStatusEffect, readStatusEffects } = require("./status_effects");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
@@ -1412,6 +1413,38 @@ function userCommandResourceCount(category) {
   return 0;
 }
 
+function manualCommandTargetKey(block) {
+  const position = block && block.position ? block.position : {};
+  return [
+    String(block && block.name || "unknown"),
+    Math.floor(Number(position.x) || 0),
+    Math.floor(Number(position.y) || 0),
+    Math.floor(Number(position.z) || 0)
+  ].join("@");
+}
+
+function stopManualUserCommand(command, reason, details = {}) {
+  if (!command || activeUserCommand !== command) return false;
+  activeUserCommand = null;
+  try {
+    if (navigator) navigator.stop(reason);
+  } catch (error) {
+    console.warn("[MINEBRAIN COMMAND] Could not stop command navigation:", error.message);
+  }
+  try {
+    clearControls();
+  } catch (error) {
+    console.warn("[MINEBRAIN COMMAND] Could not clear controls after command stop:", error.message);
+  }
+  recordEvent("user_command_failed", {
+    command: command.type || "unknown",
+    ...details,
+    reason
+  });
+  console.log("[MINEBRAIN COMMAND] Command stopped:", reason);
+  return true;
+}
+
 function findNearestUserCommandResource(category) {
   if (
     !bot || !bot.entity || !bot.entity.position ||
@@ -1453,8 +1486,12 @@ function findNearestUserCommandResource(category) {
       if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return null;
       const definition = blockAutonomy.catalog.get(block.name);
       if (!definition || definition.structural) return null;
+      // Skip nearby catalog blocks that cannot currently be gathered (for
+      // example, because no compatible tool is available).
+      const decision = blockAutonomy.chooseDecisionForBlockName(block.name);
+      if (!decision || decision.action !== "break") return null;
       const distance = block.position.distanceTo(bot.entity.position);
-      return { block, distance };
+      return { block, distance, decision };
     })
     .filter(Boolean)
     .sort((a, b) => a.distance - b.distance)[0] || null;
