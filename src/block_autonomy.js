@@ -428,11 +428,11 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   }
   // Another navigation task can start while the bounded initial wait yields.
   // Recheck immediately before scanning/acquiring so pickup never replaces it.
-  const activeController = movementAuthority.snapshot();
-  if (bot.pathfinder.goal || activeController) {
+  const activeControllerAfterWait = movementAuthority.snapshot();
+  if (bot.pathfinder.goal || activeControllerAfterWait) {
     recordEvent("item_pickup_rejected", {
       reason: "movement_controller_busy",
-      active_controller: activeController
+      active_controller: activeControllerAfterWait
     });
     return { attempted: false, success: false, reason: "movement_controller_busy" };
   }
