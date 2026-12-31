@@ -393,13 +393,18 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   if (
     !movementAuthority ||
     typeof movementAuthority.acquire !== "function" ||
-    typeof movementAuthority.release !== "function"
+    typeof movementAuthority.release !== "function" ||
+    typeof movementAuthority.snapshot !== "function"
   ) {
     recordEvent("item_pickup_rejected", { reason: "movement_authority_unavailable" });
     return { attempted: false, success: false, reason: "movement_authority_unavailable" };
   }
-  if (bot.pathfinder.goal) {
-    recordEvent("item_pickup_rejected", { reason: "movement_controller_busy" });
+  const activeController = movementAuthority.snapshot();
+  if (bot.pathfinder.goal || activeController) {
+    recordEvent("item_pickup_rejected", {
+      reason: "movement_controller_busy",
+      active_controller: activeController
+    });
     return { attempted: false, success: false, reason: "movement_controller_busy" };
   }
 
@@ -423,8 +428,12 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   }
   // Another navigation task can start while the bounded initial wait yields.
   // Recheck immediately before scanning/acquiring so pickup never replaces it.
-  if (bot.pathfinder.goal) {
-    recordEvent("item_pickup_rejected", { reason: "movement_controller_busy" });
+  const activeController = movementAuthority.snapshot();
+  if (bot.pathfinder.goal || activeController) {
+    recordEvent("item_pickup_rejected", {
+      reason: "movement_controller_busy",
+      active_controller: activeController
+    });
     return { attempted: false, success: false, reason: "movement_controller_busy" };
   }
 
@@ -493,8 +502,38 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
   let timeoutId = null;
   let cancellationTimer = null;
   let cancellationPromise = null;
+  let pickupGoal = null;
+  const clearPickupGoalIfOwned = () => {
+    if (!pickupGoal || !bot.pathfinder || bot.pathfinder.goal !== pickupGoal) {
+      if (pickupGoal && bot.pathfinder && bot.pathfinder.goal) {
+        try {
+          recordEvent("item_pickup_goal_preserved", {
+            entity_id: target.id,
+            reason: "another_navigation_task_replaced_pickup_goal"
+          });
+        } catch {
+          // A telemetry failure must not interrupt navigation cleanup.
+        }
+      }
+      return false;
+    }
+    try {
+      bot.pathfinder.setGoal(null);
+      return true;
+    } catch (error) {
+      try {
+        recordEvent("item_pickup_cleanup_failed", {
+          entity_id: target.id,
+          message: error && error.message ? error.message : String(error)
+        });
+      } catch {
+        // A telemetry failure must not interrupt lease release.
+      }
+      return false;
+    }
+  };
   try {
-    const goal = new GoalNear(
+    pickupGoal = new GoalNear(
       Number(target.position.x),
       Number(target.position.y),
       Number(target.position.z),
@@ -502,7 +541,7 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     );
 
     const navigationPromises = [
-      bot.pathfinder.goto(goal),
+      bot.pathfinder.goto(pickupGoal),
       new Promise((_, reject) => {
         const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
         timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
@@ -546,10 +585,6 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
     recordEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
     return result;
   } catch (error) {
-    if (bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
-      bot.pathfinder.setGoal(null);
-    }
-
     if (error && error.message === "pickup_cancelled") {
       const result = {
         attempted: true,
@@ -577,14 +612,10 @@ async function collectNearestItemDrop(bot, origin, recordEvent = () => {}, optio
       bot.removeListener("playerCollect", onCollect);
     }
     try {
-      bot.pathfinder.setGoal(null);
-    } catch (error) {
-      recordEvent("item_pickup_cleanup_failed", {
-        entity_id: target.id,
-        message: error && error.message ? error.message : String(error)
-      });
+      clearPickupGoalIfOwned();
+    } finally {
+      movementAuthority.release(movementLease, "item_drop_pickup_finished");
     }
-    movementAuthority.release(movementLease, "item_drop_pickup_finished");
   }
 }
 
