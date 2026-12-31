@@ -37,9 +37,9 @@ This is a primitive placement capability, not a house-building planner. It does 
 
 ## Entity interactions and attacks
 
-Nearby entities are exposed using their registry type ID, name, type, relative position, and distance. There is no hard-coded hostile/safe entity label in the policy observation. `interact_entity` can target an observed, interactable non-player entity. `attack_entity` is limited to non-player entities whose Mineflayer type is `mob`; this includes peaceful mobs as well as hostile mobs, with no hostile-versus-peaceful classification. Player entities are excluded as a multiplayer boundary.
+Nearby entities are exposed using their registry type ID, name, type, relative position, and distance. There is no hard-coded hostile/safe entity label in the policy observation. `interact_entity` can target an observed, interactable non-player entity. `attack_entity` accepts the living-mob categories present in the versioned entity registry: `hostile`, `animal`, `passive`, `ambient`, `water_creature`, and the legacy/general `mob` category. These categories are not threat ratings; peaceful and hostile entities remain distinguishable only through their observed registry information and experience. Player entities, projectiles, objects, vehicles, and non-mob `living` entities such as armor stands are excluded.
 
-The action mask and attack executor use the same mob-type requirement. The adapters also recheck that the selected entity still exists, is within reach, and is visible. They do not select a different entity, choose a weapon, equip an item, or decide whether an interaction is strategically useful.
+The Python action mask, body adapter, and attack executor share the same entity-type predicate. They also recheck that the selected entity still exists, is within reach, and is visible. They do not select a different entity, equip an item, or decide whether an interaction is strategically useful.
 
 Attacking currently confirms that the attack command was issued, not that the target took damage. Reliable target-health or damage-event confirmation is still needed before combat outcomes can be accurately measured.
 

@@ -24,7 +24,7 @@ test("scans terrain affordances without classifying nearby entities", () => {
       const y = Math.floor(point.y);
       const z = Math.floor(point.z);
       if (y >= 64) return { name: "air", boundingBox: "empty" };
-      if (z > 0 && y <= 63) return { name: "air", boundingBox: "empty" };
+      if (z < 0 && y <= 63) return { name: "air", boundingBox: "empty" };
       return { name: "stone", boundingBox: "block" };
     }
   };
@@ -35,6 +35,96 @@ test("scans terrain affordances without classifying nearby entities", () => {
   assert.equal(scan.paths.back.status, "clear");
   assert.equal(Object.hasOwn(scan, "nearest_hostile"), false);
   assert.equal(Object.hasOwn(scan, "hostile_count"), false);
+});
+
+test("maps terrain directions to Mineflayer yaw at all cardinal headings", () => {
+  const headings = [
+    {
+      yaw: 0,
+      vectors: {
+        forward: { x: 0, z: -1 },
+        left: { x: -1, z: 0 },
+        right: { x: 1, z: 0 },
+        back: { x: 0, z: 1 }
+      }
+    },
+    {
+      yaw: Math.PI / 2,
+      vectors: {
+        forward: { x: -1, z: 0 },
+        left: { x: 0, z: 1 },
+        right: { x: 0, z: -1 },
+        back: { x: 1, z: 0 }
+      }
+    },
+    {
+      yaw: Math.PI,
+      vectors: {
+        forward: { x: 0, z: 1 },
+        left: { x: 1, z: 0 },
+        right: { x: -1, z: 0 },
+        back: { x: 0, z: -1 }
+      }
+    },
+    {
+      yaw: Math.PI * 1.5,
+      vectors: {
+        forward: { x: 1, z: 0 },
+        left: { x: 0, z: -1 },
+        right: { x: 0, z: 1 },
+        back: { x: -1, z: 0 }
+      }
+    }
+  ];
+  const directionNames = ["forward", "left", "right", "back"];
+
+  for (const { yaw, vectors } of headings) {
+    for (const expectedDirection of directionNames) {
+      const vector = vectors[expectedDirection];
+      const expectedX = vector.x * 1.25;
+      const expectedZ = vector.z * 1.25;
+      const position = {
+        x: 0, y: 64, z: 0,
+        offset(dx, dy, dz) {
+          return {
+            x: this.x + dx,
+            y: this.y + dy,
+            z: this.z + dz,
+            offset: this.offset
+          };
+        }
+      };
+      const bot = {
+        entity: { position, yaw },
+        blockAt(point) {
+          if (
+            Math.abs(point.x - expectedX) < 0.01 &&
+            Math.abs(point.z - expectedZ) < 0.01 &&
+            Math.floor(point.y) === 63
+          ) {
+            return { name: "magma_block", boundingBox: "block" };
+          }
+          return { name: "air", boundingBox: "empty" };
+        }
+      };
+
+      const scan = scanNavigation(bot);
+      assert.equal(
+        scan.paths[expectedDirection].status,
+        "lava",
+        `yaw ${yaw}: expected hazard in ${expectedDirection}`
+      );
+      for (const direction of directionNames) {
+        if (direction !== expectedDirection) {
+          assert.notEqual(
+            scan.paths[direction].status,
+            "lava",
+            `yaw ${yaw}: hazard incorrectly reported in ${direction}`
+          );
+        }
+      }
+    }
+  }
 });
 
 test("classifies damaging terrain as a hazard instead of a clear path", () => {
@@ -60,7 +150,7 @@ test("classifies damaging terrain as a hazard instead of a clear path", () => {
       blockAt(point) {
         if (
           Math.floor(point.x) === 0 &&
-          Math.floor(point.z) === 1 &&
+          Math.floor(point.z) === -2 &&
           Math.floor(point.y) === 63
         ) {
           return { name: hazardName, boundingBox: "block" };

@@ -71,10 +71,12 @@ function scanNavigation(bot) {
     };
   }
   const yaw = Number(bot.entity.yaw) || 0;
-  const forward = { x: -Math.sin(yaw), z: Math.cos(yaw) };
-  const left = { x: Math.cos(yaw), z: Math.sin(yaw) };
-  const right = { x: -Math.cos(yaw), z: -Math.sin(yaw) };
-  const back = { x: Math.sin(yaw), z: -Math.cos(yaw) };
+  // Mineflayer's entity yaw uses 0 for north (-Z), increasing toward west.
+  // Keep these vectors aligned with the controls applied by the body adapter.
+  const forward = { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+  const left = { x: -Math.cos(yaw), z: Math.sin(yaw) };
+  const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
+  const back = { x: Math.sin(yaw), z: Math.cos(yaw) };
   return {
     paths: {
       forward: probeDirection(bot, bot.entity.position, forward),

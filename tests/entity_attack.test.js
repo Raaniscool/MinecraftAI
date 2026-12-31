@@ -12,13 +12,13 @@ function makeBot() {
     position: new Vec3(1, 64, 0)
   };
   const sheep = {
-    id: 6, name: "sheep", type: "mob", position: new Vec3(1, 64, 1)
+    id: 6, name: "sheep", type: "animal", position: new Vec3(1, 64, 1)
   };
   const zombie = {
-    id: 3, name: "zombie", type: "mob", position: new Vec3(2, 64, 0)
+    id: 3, name: "zombie", type: "hostile", position: new Vec3(2, 64, 0)
   };
   const enderman = {
-    id: 7, name: "enderman", type: "mob", position: new Vec3(1, 64, 0)
+    id: 7, name: "enderman", type: "hostile", position: new Vec3(1, 64, 0)
   };
   return {
     entity: { position: new Vec3(0, 64, 0) },
@@ -34,9 +34,14 @@ function makeBot() {
 }
 
 test("attack capability accepts non-player entities without a mob-danger classification", () => {
-  assert.equal(isAttackableEntity({ id: 1, name: "sheep", type: "mob" }), true);
-  assert.equal(isAttackableEntity({ id: 2, name: "zombie", type: "mob" }), true);
-  assert.equal(isAttackableEntity({ id: 3, name: "enderman", type: "mob" }), true);
+  assert.equal(isAttackableEntity({ id: 1, name: "sheep", type: "animal" }), true);
+  assert.equal(isAttackableEntity({ id: 2, name: "zombie", type: "hostile" }), true);
+  assert.equal(isAttackableEntity({ id: 3, name: "enderman", type: "hostile" }), true);
+  assert.equal(isAttackableEntity({ id: 4, name: "allay", type: "mob" }), true);
+  assert.equal(isAttackableEntity({ id: 5, name: "bat", type: "ambient" }), true);
+  assert.equal(isAttackableEntity({ id: 6, name: "dolphin", type: "passive" }), true);
+  assert.equal(isAttackableEntity({ id: 7, name: "cod", type: "mob" }), true);
+  assert.equal(isAttackableEntity({ id: 8, name: "cod", type: "water_creature" }), true);
   assert.equal(isAttackableEntity({
     id: 4, name: "player", username: "someone", type: "player"
   }), false);
@@ -48,6 +53,12 @@ test("attack capability accepts non-player entities without a mob-danger classif
   }), false);
   assert.equal(isAttackableEntity({
     id: 10, name: "boat", type: "object"
+  }), false);
+  assert.equal(isAttackableEntity({
+    id: 11, name: "armor_stand", type: "living"
+  }), false);
+  assert.equal(isAttackableEntity({
+    id: 12, name: "arrow", type: "projectile"
   }), false);
 });
 

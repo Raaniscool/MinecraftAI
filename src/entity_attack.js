@@ -2,12 +2,25 @@
 
 const MAX_ATTACK_DISTANCE = 4.5;
 const ATTACK_COOLDOWN_MS = 900;
+const ATTACKABLE_ENTITY_TYPES = new Set([
+  "ambient",
+  "animal",
+  "hostile",
+  "mob",
+  "passive",
+  "water_creature"
+]);
 
 function isAttackableEntity(entity) {
-  // Combat is restricted to living mob entities. Dropped items, projectiles,
-  // vehicles, and other non-mob entities can appear in nearby_entities but
-  // must never be valid attack targets.
-  return Boolean(entity && !entity.username && entity.type === "mob");
+  // minecraft-data uses several living-mob categories across versions.
+  // Exclude players, armor-stand-like "living" entities, projectiles and objects.
+  return Boolean(
+    entity &&
+    !entity.username &&
+    entity.type !== "player" &&
+    typeof entity.type === "string" &&
+    ATTACKABLE_ENTITY_TYPES.has(entity.type)
+  );
 }
 
 function entityDistance(bot, entity) {
