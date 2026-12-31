@@ -120,14 +120,19 @@ function createGoalNavigator(bot, options = {}) {
     if (listenersBound) return;
     listenersBound = true;
 
-    bot.on("goal_reached", () => {
-      if (!enabled || !activeGoal) return;
+    bot.on("goal_reached", reachedGoal => {
+      // mineflayer-pathfinder 2.4.5 emits this event before clearing its
+      // internal goal. Handle it synchronously: deferring with setImmediate
+      // observes goal === null and leaves our movement lease active forever.
+      if (
+        !enabled ||
+        !activeGoal ||
+        (reachedGoal && reachedGoal !== activeGoal) ||
+        bot.pathfinder.goal !== activeGoal
+      ) return;
       const reachedTarget = targetDetails();
-      setImmediate(() => {
-        if (!enabled || !activeGoal || bot.pathfinder.goal !== activeGoal) return;
-        stop("explicit_destination_reached");
-        recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
-      });
+      stop("explicit_destination_reached");
+      recordEvent("navigation_manual_goal_reached", { target: reachedTarget });
     });
 
     bot.on("path_update", result => {
