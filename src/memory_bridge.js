@@ -26,6 +26,22 @@ function createMemoryBridge(options = {}) {
   let droppedMessages = 0;
   let droppedObservations = 0;
   let droppedEvents = 0;
+  // A successful socket.write() only means Node accepted bytes into its
+  // buffer. Keep records pending until the brain acknowledges persistence.
+  const unacknowledged = new Map();
+
+  function countDropped(messageType) {
+    droppedMessages += 1;
+    if (messageType === "observation") droppedObservations += 1;
+    else droppedEvents += 1;
+  }
+
+  function markUnacknowledgedAsDropped() {
+    for (const message of unacknowledged.values()) {
+      countDropped(message.messageType);
+    }
+    unacknowledged.clear();
+  }
   let actionHandler =
     typeof options.onAction === "function" ? options.onAction : null;
 
@@ -49,6 +65,14 @@ function createMemoryBridge(options = {}) {
         const response = JSON.parse(line);
 
         if (!response.ok) {
+          const rejectedSequence = Number.isInteger(response.sequence)
+            ? response.sequence
+            : unacknowledged.keys().next().value;
+          const rejected = unacknowledged.get(rejectedSequence);
+          if (rejected) {
+            unacknowledged.delete(rejectedSequence);
+            countDropped(rejected.messageType);
+          }
           console.error(
             "[BRAIN] Python rejected message sequence",
             response.sequence,
@@ -56,6 +80,10 @@ function createMemoryBridge(options = {}) {
             response.error || "Unknown error"
           );
           continue;
+        }
+
+        if (Number.isInteger(response.sequence)) {
+          unacknowledged.delete(response.sequence);
         }
 
         if (response.action && actionHandler) {
@@ -81,9 +109,7 @@ function createMemoryBridge(options = {}) {
     }
     if (closed) return false;
     if (!connected || !socket || socket.destroyed || !socket.writable) {
-      droppedMessages += 1;
-      if (messageType === "observation") droppedObservations += 1;
-      else droppedEvents += 1;
+      countDropped(messageType);
       return false;
     }
 
@@ -98,11 +124,12 @@ function createMemoryBridge(options = {}) {
     };
 
     try {
-      return socket.write(JSON.stringify(message) + "\n");
+      const line = JSON.stringify(message) + "\n";
+      unacknowledged.set(message.sequence, { messageType });
+      return socket.write(line);
     } catch (error) {
-      droppedMessages += 1;
-      if (messageType === "observation") droppedObservations += 1;
-      else droppedEvents += 1;
+      unacknowledged.delete(message.sequence);
+      countDropped(messageType);
       console.error("[BRAIN] Could not send record:", error.message);
       return false;
     }
@@ -152,6 +179,10 @@ function createMemoryBridge(options = {}) {
         connectPromise = null;
         responseBuffer = "";
         if (wasConnected && !closed) {
+          // Anything accepted by TCP but not acknowledged by the brain may
+          // not have reached SQLite. Report it with the next run's reconnect
+          // event rather than silently treating socket.write() as a commit.
+          markUnacknowledgedAsDropped();
           console.error("[BRAIN] Python brain disconnected unexpectedly.");
         }
         scheduleReconnect();
