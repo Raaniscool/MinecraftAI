@@ -41,20 +41,88 @@ function makePickupHarness() {
   let gotoCalls = 0;
   bot.pathfinder = {
     goal: null,
-    async goto(goal) {
+    setGoal(goal) {
+      if (!goal) {
+        this.goal = null;
+        return;
+      }
       gotoCalls += 1;
       assert.equal(authority.owns("pathfinder"), true);
       this.goal = goal;
-      inventory.push({ name: "sweet_berries", count: 2 });
-      delete bot.entities[drop.id];
-      bot.emit("playerCollect", player, drop);
-    },
-    setGoal(goal) {
-      this.goal = goal;
+      bot.emit("goal_updated", goal, false);
+      queueMicrotask(() => {
+        if (this.goal !== goal) return;
+        inventory.push({ name: "sweet_berries", count: 2 });
+        delete bot.entities[drop.id];
+        bot.emit("playerCollect", player, drop);
+        bot.emit("goal_reached", goal);
+        this.goal = null;
+      });
     }
   };
   return { bot, drop, authority, events, get gotoCalls() { return gotoCalls; } };
 }
+
+test("item-drop pickup rejects a noPath result instead of treating it as arrival", async () => {
+  const harness = makePickupHarness();
+  harness.bot.pathfinder.setGoal = function setGoal(goal) {
+    this.goal = goal;
+    harness.bot.emit("goal_updated", goal, false);
+    harness.bot.emit("path_update", {
+      status: "noPath",
+      path: [],
+      visitedNodes: 1
+    });
+  };
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    { movementAuthority: harness.authority, initialWaitMs: 0 }
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "pickup_navigation_failed");
+  assert.equal(result.message, "No path to the item drop.");
+  assert.equal(harness.authority.snapshot(), null);
+  assert.equal(harness.bot.pathfinder.goal, null);
+  assert.equal(harness.bot.listenerCount("goal_reached"), 0);
+  assert.equal(harness.bot.listenerCount("path_update"), 0);
+});
+
+test("item-drop pickup waits through partial path updates until goal_reached", async () => {
+  const harness = makePickupHarness();
+  harness.bot.pathfinder.setGoal = function setGoal(goal) {
+    this.goal = goal;
+    harness.bot.emit("goal_updated", goal, false);
+    queueMicrotask(() => {
+      harness.bot.emit("path_update", {
+        status: "partial",
+        path: [],
+        visitedNodes: 10
+      });
+      assert.equal(harness.bot.pathfinder.goal, goal);
+      assert.equal(harness.authority.owns("pathfinder"), true);
+      harness.bot.inventory.items().push({ name: "sweet_berries", count: 2 });
+      delete harness.bot.entities[harness.drop.id];
+      harness.bot.emit("playerCollect", harness.bot.entity, harness.drop);
+      harness.bot.emit("goal_reached", goal);
+      this.goal = null;
+    });
+  };
+
+  const result = await collectNearestItemDrop(
+    harness.bot,
+    makePosition(0, 64, 0),
+    (name, details) => harness.events.push({ name, details }),
+    { movementAuthority: harness.authority, initialWaitMs: 0 }
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.reason, "pickup_verified");
+  assert.equal(harness.authority.snapshot(), null);
+});
 
 test("item-drop pickup acquires and releases the shared pathfinder lease", async () => {
   const harness = makePickupHarness();
@@ -190,10 +258,10 @@ test("item-drop pickup remains cancellable during post-navigation verification",
 
 test("item-drop pickup releases the lease and clears its goal after a navigation failure", async () => {
   const harness = makePickupHarness();
-  harness.bot.pathfinder.goto = async function goto() {
+  harness.bot.pathfinder.setGoal = function setGoal(goal) {
     assert.equal(harness.authority.owns("pathfinder"), true);
-    this.goal = { type: "pickup" };
-    throw new Error("no_path");
+    this.goal = goal;
+    if (goal) harness.bot.emit("goal_updated", goal, false);
   };
 
   const result = await collectNearestItemDrop(
@@ -216,10 +284,10 @@ test("item-drop pickup releases the lease and clears its goal after a navigation
 test("item-drop pickup cancels pathfinding when a manual command is paused", async () => {
   const harness = makePickupHarness();
   let cancelled = false;
-  harness.bot.pathfinder.goto = function goto() {
+  harness.bot.pathfinder.setGoal = function setGoal(goal) {
     assert.equal(harness.authority.owns("pathfinder"), true);
-    this.goal = { type: "pickup" };
-    return new Promise(() => {});
+    this.goal = goal;
+    if (goal) harness.bot.emit("goal_updated", goal, false);
   };
 
   const operation = collectNearestItemDrop(
