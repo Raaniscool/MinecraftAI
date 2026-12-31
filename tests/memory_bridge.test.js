@@ -371,3 +371,72 @@ test("treats a false socket.write result as accepted backpressure, not a dropped
     bridge.close();
   }
 });
+
+test("keeps delivery counters until the reconnect report is acknowledged and retries after backpressure", async () => {
+  const sessions = [];
+  const server = net.createServer(client => {
+    const session = { socket: client, messages: [] };
+    sessions.push(session);
+    client.setEncoding("utf8");
+    let pending = "";
+    client.on("data", chunk => {
+      pending += chunk;
+      let boundary;
+      while ((boundary = pending.indexOf("\n")) >= 0) {
+        const line = pending.slice(0, boundary);
+        pending = pending.slice(boundary + 1);
+        if (!line) continue;
+        const message = JSON.parse(line);
+        session.messages.push(message);
+        if (message.payload?.event_type === "run_started") {
+          client.write(JSON.stringify({
+            ok: true, sequence: message.sequence, record_id: 1
+          }) + "\n");
+        } else if (message.payload?.event_type === "memory_bridge_reconnected") {
+          client.write(JSON.stringify({
+            ok: true, sequence: message.sequence, record_id: 2
+          }) + "\n");
+        }
+      }
+    });
+  });
+
+  const port = await listen(server);
+  const bridge = createMemoryBridge({
+    port,
+    agentId: "memory-bridge-report-ack-test",
+    maxUnacknowledged: 1
+  });
+
+  try {
+    assert.equal(
+      bridge.send("observation", { observation_id: "offline_before_first_connect" }),
+      false
+    );
+    assert.equal(bridge.droppedMessages, 1);
+
+    await bridge.connect();
+    await waitFor(
+      () => sessions.length === 1 && sessions[0].messages.some(message =>
+        message.payload?.event_type === "memory_bridge_reconnected"
+      ) && bridge.pendingAcknowledgements === 0,
+      "The bridge did not retry and acknowledge its delivery report."
+    );
+
+    const report = sessions[0].messages.find(message =>
+      message.payload?.event_type === "memory_bridge_reconnected"
+    );
+    assert.deepEqual(report.payload.dropped_while_disconnected, {
+      messages: 2,
+      observations: 1,
+      events: 1
+    });
+    assert.equal(bridge.droppedMessages, 0);
+  } finally {
+    bridge.close();
+    for (const session of sessions) {
+      if (!session.socket.destroyed) session.socket.destroy();
+    }
+    await new Promise(resolve => server.close(resolve));
+  }
+});
