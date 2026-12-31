@@ -215,4 +215,5 @@ class ExplorationReward:
                 "death": penalty,
                 "movement_stall": movement_stall,
             }
+        self.discard_movement_stall(observation_sequence)
         return 0.0, {"terminal": 0.0, "movement_stall": 0.0}
