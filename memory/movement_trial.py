@@ -150,9 +150,14 @@ def export_run(
         if "policy_context_json" in decision_columns
         else "'{}' AS policy_context_json"
     )
+    decision_parameters_select = (
+        "action_parameters_json"
+        if "action_parameters_json" in decision_columns
+        else "'{}' AS action_parameters_json"
+    )
     decisions = connection.execute(
         f"""
-        SELECT observation_sequence, action_name, action_parameters_json,
+        SELECT observation_sequence, action_name, {decision_parameters_select},
                duration_ticks, value_estimate, probabilities_json,
                {policy_context_select}
         FROM decisions
@@ -161,10 +166,18 @@ def export_run(
         """,
         (agent_id, run_id),
     ).fetchall()
+    transition_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(transitions)")
+    }
+    transition_parameters_select = (
+        "action_parameters_json"
+        if "action_parameters_json" in transition_columns
+        else "'{}' AS action_parameters_json"
+    )
     transitions = connection.execute(
-        """
+        f"""
         SELECT observation_sequence, next_observation_sequence, action_name,
-               action_parameters_json, reward, reward_components_json, done
+               {transition_parameters_select}, reward, reward_components_json, done
         FROM transitions
         WHERE agent_id = ? AND run_id = ?
         ORDER BY observation_sequence
