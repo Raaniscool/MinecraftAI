@@ -50,7 +50,7 @@ The current reward function grants +1.0 for entering a new 4x4 horizontal X/Z ce
 
 ## Evidence already persisted
 
-The SQLite database stores the original observation and event payloads in records, policy distributions in decisions, and reward components in transitions. The original observation is recorded before the server adds memory context for the policy. This branch therefore also persists the exact memory feature arrays and encoder schema version alongside each decision, so the policy input can be reconstructed without guessing from later memory state.
+The SQLite database stores the original observation and event payloads in records, policy distributions in decisions, and reward components in transitions. The original observation is recorded before the server adds memory context for the policy. This branch therefore also persists the exact memory feature arrays and encoder schema version alongside each decision, so the policy input can be reconstructed without guessing from later memory state. Each decision also records whether PPO training was enabled, checkpoint load status, sampling seed, and temperature. For a frozen evaluation, check that training_enabled is false and checkpoint_status reports the trained checkpoint loaded in frozen mode.
 
 The read-only exporter added in this branch writes:
 
