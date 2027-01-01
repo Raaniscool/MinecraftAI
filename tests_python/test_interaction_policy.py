@@ -21,6 +21,11 @@ from brain.encoder import (
     MEMORY_FEATURE_COUNT,
     NAVIGATION_FEATURE_COUNT,
     NEARBY_ENTITY_COUNT,
+    PERCEPTION_FEATURE_COUNT,
+    FLUID_FEATURE_COUNT,
+    STATUS_EFFECT_FEATURE_COUNT,
+    DAMAGE_SOURCE_FEATURE_COUNT,
+    LEGACY_V12_OBSERVATION_SIZE,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
     WINDOW_META_FEATURES,
@@ -134,7 +139,19 @@ def make_observation(*, window_open: bool = True) -> dict:
                 "interactable": False,
             }
         ],
-        "environment": {"block_below": "grass_block", "block_below_type_id": 2},
+        "environment": {
+            "block_below": "grass_block",
+            "block_below_type_id": 2,
+            "is_in_water": False,
+            "is_underwater": False,
+            "nearby_water_fraction": 0.0,
+            "is_in_lava": False,
+            "eyes_in_lava": False,
+            "nearby_lava_fraction": 0.0,
+            "fluid_sample_coverage": 1.0,
+        },
+        "status_effects": [],
+        "recent_damage_sources": [],
         "crafting": {
             "available": True,
             "candidates": [{
@@ -225,11 +242,11 @@ class InteractionPolicyTests(unittest.TestCase):
         observation = make_observation()
         encoded = encode_observation(observation)
 
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 9)
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 10)
         self.assertEqual(len(encoded), OBSERVATION_SIZE)
         inventory_start = 12 + NEARBY_ENTITY_COUNT * ENTITY_FEATURES_PER_TARGET
         window_metadata_start = (
-            len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - RESERVED_LEGACY_ENTITY_FEATURE_COUNT - WINDOW_META_FEATURES
+            len(encoded) - PERCEPTION_FEATURE_COUNT - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT - CURIOSITY_FEATURE_COUNT - RESERVED_LEGACY_ENTITY_FEATURE_COUNT - WINDOW_META_FEATURES
         )
         reserved_entity_features_start = window_metadata_start + WINDOW_META_FEATURES
         reserved_entity_features_end = (
@@ -241,7 +258,7 @@ class InteractionPolicyTests(unittest.TestCase):
             encoded[reserved_entity_features_start:reserved_entity_features_end],
             [0.0] * RESERVED_LEGACY_ENTITY_FEATURE_COUNT,
         )
-        candidate_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
+        candidate_start = len(encoded) - PERCEPTION_FEATURE_COUNT - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT - CANDIDATE_FEATURE_COUNT
         candidate_end = candidate_start + CANDIDATE_FEATURE_COUNT
         self.assertTrue(any(value != 0.0 for value in encoded[candidate_start:candidate_end]))
         legacy_candidate_end = candidate_start + LEGACY_CANDIDATE_FEATURE_COUNT
@@ -252,7 +269,7 @@ class InteractionPolicyTests(unittest.TestCase):
             PLACEMENT_TARGET_COUNT * PLACEMENT_FEATURES_PER_TARGET,
         )
         self.assertTrue(any(value != 0.0 for value in encoded[placement_start:placement_end]))
-        navigation_start = len(encoded) - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
+        navigation_start = len(encoded) - PERCEPTION_FEATURE_COUNT - MEMORY_FEATURE_COUNT - NAVIGATION_FEATURE_COUNT
         self.assertEqual(encoded[navigation_start + 3], 1.0)
         self.assertEqual(encoded[navigation_start + 3 + 7 + 1], 1.0)
         self.assertEqual(encoded[navigation_start + 3 + 2 * 7 + 2], 1.0)
@@ -261,6 +278,79 @@ class InteractionPolicyTests(unittest.TestCase):
         self.assertNotEqual(encoded[navigation_start + 1], 0.0)
         self.assertNotEqual(encoded[navigation_start + 2], 0.0)
         self.assertTrue(all(math.isfinite(value) for value in encoded))
+        self.assertEqual(PERCEPTION_FEATURE_COUNT,
+                         FLUID_FEATURE_COUNT + STATUS_EFFECT_FEATURE_COUNT + DAMAGE_SOURCE_FEATURE_COUNT)
+
+    def test_fluid_status_effect_and_damage_evidence_are_encoded_without_action_rules(self) -> None:
+        observation = make_observation(window_open=False)
+        observation["environment"].update({
+            "is_in_water": True,
+            "is_underwater": True,
+            "nearby_water_fraction": 0.75,
+            "is_in_lava": False,
+            "eyes_in_lava": False,
+            "nearby_lava_fraction": 0.0,
+            "fluid_sample_coverage": 1.0,
+        })
+        observation["status_effects"] = [
+            {"id": 19, "name": "poison", "amplifier": 1, "duration": 600}
+        ]
+        observation["recent_damage_sources"] = [
+            {"name": "zombie", "entity_type_id": 54, "type": "mob",
+             "username": None, "age_ms": 1200}
+        ]
+
+        encoded = encode_observation(observation)
+        perception_start = len(encoded) - PERCEPTION_FEATURE_COUNT
+        fluid_start = perception_start
+        status_start = fluid_start + FLUID_FEATURE_COUNT
+        damage_start = status_start + STATUS_EFFECT_FEATURE_COUNT
+
+        self.assertEqual(encoded[fluid_start:fluid_start + FLUID_FEATURE_COUNT],
+                         [1.0, 1.0, 0.75, 0.0, 0.0, 0.0, 1.0])
+        self.assertAlmostEqual(encoded[status_start], 19 / 256)
+        self.assertAlmostEqual(encoded[status_start + 1], 1 / 5)
+        self.assertAlmostEqual(encoded[status_start + 2], 600 / 12000)
+        self.assertAlmostEqual(encoded[damage_start], 54 / 2048)
+        self.assertAlmostEqual(encoded[damage_start + 1], 1200 / 6000)
+        self.assertEqual(encoded[damage_start + 2], 0.0)
+
+        dry_observation = make_observation(window_open=False)
+        dry_encoded = encode_observation(dry_observation)
+        self.assertNotEqual(encoded[fluid_start:fluid_start + FLUID_FEATURE_COUNT],
+                            dry_encoded[fluid_start:fluid_start + FLUID_FEATURE_COUNT])
+
+        # Perception adds evidence only. It must not change which actions are available.
+        self.assertEqual(
+            build_action_masks(observation)["action"],
+            build_action_masks(dry_observation)["action"],
+        )
+
+    def test_v12_checkpoint_migration_appends_zero_initialized_perception_inputs(self) -> None:
+        from brain.agent import BrainAgent, MODEL_VERSION
+        from brain.model import ActorCritic
+
+        old_model = ActorCritic(observation_size=LEGACY_V12_OBSERVATION_SIZE)
+        checkpoint = {
+            "model_version": 12,
+            "observation_size": LEGACY_V12_OBSERVATION_SIZE,
+            "observation_schema_version": 9,
+            "action_names": ACTION_NAMES,
+            "model_state_dict": old_model.state_dict(),
+        }
+        migrated = object.__new__(BrainAgent)._validate_checkpoint(
+            checkpoint, "v12 test checkpoint"
+        )
+        old_weight = checkpoint["model_state_dict"]["trunk.0.weight"]
+        new_weight = migrated["model_state_dict"]["trunk.0.weight"]
+
+        self.assertEqual(migrated["model_version"], MODEL_VERSION)
+        self.assertEqual(migrated["observation_size"], OBSERVATION_SIZE)
+        self.assertTrue(torch.equal(new_weight[:, :LEGACY_V12_OBSERVATION_SIZE], old_weight))
+        self.assertTrue(torch.equal(
+            new_weight[:, LEGACY_V12_OBSERVATION_SIZE:],
+            torch.zeros_like(new_weight[:, LEGACY_V12_OBSERVATION_SIZE:])
+        ))
 
     def test_action_masks_follow_only_current_observed_affordances(self) -> None:
         masks = build_action_masks(make_observation(window_open=True))
