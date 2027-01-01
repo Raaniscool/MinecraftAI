@@ -16,6 +16,7 @@ from .encoder import (
     LEGACY_CANDIDATE_FEATURE_COUNT,
     MEMORY_FEATURE_COUNT,
     NAVIGATION_FEATURE_COUNT,
+    LEGACY_V12_OBSERVATION_SIZE,
     PLACEMENT_CANDIDATE_FEATURE_COUNT,
     OBSERVATION_SCHEMA_VERSION,
     OBSERVATION_SIZE,
@@ -24,7 +25,8 @@ from .encoder import (
 from .model import ActorCritic
 from .ppo import PPOTrainer
 
-MODEL_VERSION = 12
+MODEL_VERSION = 13
+LEGACY_V12_MODEL_VERSION = 12
 LEGACY_V11_MODEL_VERSION = 11
 LEGACY_V11_ACTION_NAMES = tuple(
     name for name in ACTION_NAMES if name not in {
@@ -55,8 +57,8 @@ LEGACY_V6_OBSERVATION_SCHEMA_VERSION = 6
 LEGACY_V7_OBSERVATION_SCHEMA_VERSION = 7
 LEGACY_V8_OBSERVATION_SCHEMA_VERSION = 8
 LEGACY_V9_OBSERVATION_SCHEMA_VERSION = 8
-LEGACY_V8_OBSERVATION_SIZE = OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT
-LEGACY_V9_OBSERVATION_SIZE = OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT
+LEGACY_V8_OBSERVATION_SIZE = LEGACY_V12_OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT
+LEGACY_V9_OBSERVATION_SIZE = LEGACY_V12_OBSERVATION_SIZE - PLACEMENT_CANDIDATE_FEATURE_COUNT
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_actor_critic_v12.pt"
 DEFAULT_TRAINED_CHECKPOINT_PATH = PROJECT_ROOT / "checkpoints" / "minebrain_ppo_v12.pt"
@@ -249,7 +251,7 @@ class BrainAgent:
             raise RuntimeError(f"{label} is missing model weights.")
 
         old_base_size = (
-            OBSERVATION_SIZE
+            LEGACY_V12_OBSERVATION_SIZE
             - MEMORY_FEATURE_COUNT
             - CANDIDATE_FEATURE_COUNT
             - NAVIGATION_FEATURE_COUNT
@@ -286,20 +288,26 @@ class BrainAgent:
             and legacy_schema == LEGACY_V9_OBSERVATION_SCHEMA_VERSION
             and action_names == LEGACY_V9_ACTION_NAMES
         )
+        is_v12 = (
+            legacy_version == LEGACY_V12_MODEL_VERSION
+            and legacy_observation_size == LEGACY_V12_OBSERVATION_SIZE
+            and legacy_schema == 9
+            and action_names == ACTION_NAMES
+        )
         is_v11 = (
             legacy_version == LEGACY_V11_MODEL_VERSION
-            and legacy_observation_size == OBSERVATION_SIZE
-            and legacy_schema == OBSERVATION_SCHEMA_VERSION
+            and legacy_observation_size == LEGACY_V12_OBSERVATION_SIZE
+            and legacy_schema == 9
             and action_names == LEGACY_V11_ACTION_NAMES
         )
         is_v10 = (
             legacy_version == LEGACY_V10_MODEL_VERSION
-            and legacy_observation_size == OBSERVATION_SIZE
-            and legacy_schema == OBSERVATION_SCHEMA_VERSION
+            and legacy_observation_size == LEGACY_V12_OBSERVATION_SIZE
+            and legacy_schema == 9
             and action_names == LEGACY_V10_ACTION_NAMES
         )
 
-        if is_v5 or is_v6 or is_v7 or is_v8 or is_v9 or is_v10 or is_v11:
+        if is_v5 or is_v6 or is_v7 or is_v8 or is_v9 or is_v10 or is_v11 or is_v12:
             state = dict(checkpoint["model_state_dict"])
             first_layer = state.get("trunk.0.weight")
             if (
@@ -309,7 +317,15 @@ class BrainAgent:
             ):
                 raise RuntimeError(f"{label} has incompatible legacy input weights.")
 
-            if not is_v10 and not is_v11:
+            if is_v10 or is_v11 or is_v12:
+                widened = torch.zeros(
+                    (first_layer.shape[0], OBSERVATION_SIZE),
+                    dtype=first_layer.dtype,
+                    device=first_layer.device,
+                )
+                widened[:, :legacy_observation_size] = first_layer
+                state["trunk.0.weight"] = widened
+            else:
                 widened = torch.zeros(
                     (first_layer.shape[0], OBSERVATION_SIZE),
                     dtype=first_layer.dtype,
@@ -342,7 +358,7 @@ class BrainAgent:
                 self._expand_v11_action_head(state, label)
             elif is_v10:
                 self._expand_v10_action_head(state, label)
-            else:
+            elif not is_v12:
                 self._expand_legacy_action_head(state, label)
 
             legacy_entity_semantics = action_names == LEGACY_V8_ACTION_NAMES
@@ -357,7 +373,7 @@ class BrainAgent:
             migrated["model_state_dict"] = state
             migrated["_migrated_model_version"] = True
             migrated["_migrated_action_space"] = True
-            if is_v5 or is_v6 or is_v7:
+            if is_v5 or is_v6 or is_v7 or is_v12:
                 migrated["_migrated_observation_schema"] = True
             if legacy_entity_semantics:
                 migrated["_migrated_policy_semantics"] = True
@@ -390,9 +406,9 @@ class BrainAgent:
     def _load_or_create_baseline(self) -> str:
         legacy_paths = [
             self.checkpoint_path.with_name(
-                self.checkpoint_path.name.replace("_v12.pt", f"_v{version}.pt")
+                self.checkpoint_path.name.replace("_v13.pt", f"_v{version}.pt")
             )
-            for version in (11, 10, 9, 8, 7, 6, 5)
+            for version in (12, 11, 10, 9, 8, 7, 6, 5)
         ]
         source_path = next((
             candidate for candidate in [self.checkpoint_path, *legacy_paths]
@@ -414,7 +430,7 @@ class BrainAgent:
                 self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
                 torch.save(self._checkpoint_payload(trained=False), self.checkpoint_path)
                 logging.info(
-                    "Imported legacy baseline weights into v12; new action logits start at zero and legacy entity-action weights were reset when needed."
+                    "Imported legacy baseline weights into v13; new perception inputs start at zero and legacy entity-action weights were reset when needed."
                 )
                 return "migrated_legacy_baseline"
             return "loaded_untrained_baseline"
@@ -448,9 +464,9 @@ class BrainAgent:
     def _load_trained_checkpoint(self) -> str:
         legacy_paths = [
             self.trained_checkpoint_path.with_name(
-                self.trained_checkpoint_path.name.replace("_v12.pt", f"_v{version}.pt")
+                self.trained_checkpoint_path.name.replace("_v13.pt", f"_v{version}.pt")
             )
-            for version in (11, 10, 9, 8, 7, 6, 5)
+            for version in (12, 11, 10, 9, 8, 7, 6, 5)
         ]
         source_path = next((
             candidate for candidate in [self.trained_checkpoint_path, *legacy_paths]
