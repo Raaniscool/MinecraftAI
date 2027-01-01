@@ -48,6 +48,8 @@ class MovementTrialExportTests(unittest.TestCase):
             "health": 20.0,
             "hunger": 18.0,
             "on_ground": True,
+            "recent_damage_sources": [],
+            "status_effects": [],
             "nearby_entities": [{
                 "entity_id": 77,
                 "name": "zombie",
@@ -58,6 +60,7 @@ class MovementTrialExportTests(unittest.TestCase):
             }],
             "navigation": {
                 "paths": {"forward": {"status": "clear"}},
+                "entity_count": 1,
                 "pathfinder_active": False,
                 "movement_controller": {"owner": "neural_policy"},
             },
@@ -74,7 +77,18 @@ class MovementTrialExportTests(unittest.TestCase):
         }
         connection.execute(
             "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)",
-            ("agent-test", "run-test", 2, "event", 2000, json.dumps(event)),
+            ("agent-test", "run-test", 2, "event", 1500, json.dumps(event)),
+        )
+        second_observation = dict(observation)
+        second_observation["timestamp"] = "2026-12-31T20:00:01.000Z"
+        second_observation["position"] = {"x": 10.3, "y": 64.0, "z": -3.4}
+        second_observation["nearby_entities"] = [{
+            **observation["nearby_entities"][0],
+            "distance": 5.41,
+        }]
+        connection.execute(
+            "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)",
+            ("agent-test", "run-test", 3, "observation", 2000, json.dumps(second_observation)),
         )
         probabilities = [0.0] * len(ACTION_NAMES)
         probabilities[ACTION_NAMES.index("idle")] = 0.3
@@ -105,10 +119,17 @@ class MovementTrialExportTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(row["nearest_entity_name"], "zombie")
         self.assertEqual(row["nearest_entity_distance"], "5.0")
+        self.assertEqual(row["nearest_entity_total_count"], "1")
         self.assertEqual(row["selected_action"], "sprint_jump")
+        self.assertAlmostEqual(float(row["nearest_entity_bearing_degrees"]), 180.0)
         self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
         self.assertAlmostEqual(float(row["p_idle"]), 0.3)
         self.assertEqual(row["movement_controller_json"], '{"owner":"neural_policy"}')
+        self.assertEqual(len(rows), 2)
+        self.assertAlmostEqual(float(rows[1]["horizontal_displacement"]), 0.5)
+        self.assertAlmostEqual(float(rows[1]["horizontal_speed_blocks_per_second"]), 0.5)
+        self.assertAlmostEqual(float(rows[1]["delta_x"]), 0.3)
+        self.assertAlmostEqual(float(rows[1]["delta_z"]), -0.4)
 
         with (output / "events.csv").open(encoding="utf-8", newline="") as handle:
             events = list(csv.DictReader(handle))
