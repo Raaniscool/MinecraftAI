@@ -1,0 +1,144 @@
+# Controlled Movement and Threat Experiment
+
+## Question
+
+When MINEBRAIN repeatedly sprint-jumps and travels in one direction, is that movement:
+
+1. a policy response to a nearby hostile entity;
+2. movement encouraged by the exploration objective;
+3. an explicit pathfinder/manual route;
+4. or not distinguishable from the available evidence?
+
+A single visual observation cannot establish the cause.
+
+## What the current code actually does
+
+### Observation path
+
+The body adapter builds an observation approximately once per second. It includes:
+
+- player position, yaw/pitch, velocity, on-ground state, health, and hunger;
+- nearby entities within 8 blocks, sorted by distance, with up to the nearest 8 included in the policy observation;
+- each entity's registry type ID, relative position, distance, and Mineflayer category;
+- four short-range terrain affordance scans;
+- recent explicit damage-source events and status effects;
+- current pathfinder/controller state.
+
+The policy encoder receives numeric entity registry IDs, relative positions, distances, and learned entity-memory features. It does not receive a hand-written hostile boolean or a flee instruction. The entity category string is used by action-mask logic for attack affordances, not to select movement.
+
+### Action path
+
+The Python policy samples from its masked categorical action distribution. The decision table stores the selected action and the full probability distribution over the 37 action names. The body records the action attempt, applies its mapped Mineflayer controls, and records the applied action or rejection/override.
+
+A normal movement action lasts 8 ticks (400 ms) before the body clears the controls. The next policy observation is normally sent on the approximately 1-second observation interval. The recorded position and velocity therefore matter: an action name alone is not proof of successful in-world movement.
+
+### Navigation and safety
+
+The pathfinder is an execution tool for a concrete destination supplied by a user command. It is not an autonomous exploration or threat-response planner. With no manual command and no active pathfinder, normal movement comes from the neural policy.
+
+The current movement authority has neural-policy and pathfinder owners. There is no automatic zombie-distance flee selector in the normal policy path. Control overrides, action rejections, and controller handoffs are recorded separately.
+
+### Threat-related memory
+
+Nearby entities receive exposure counts. They are not automatically labelled dangerous because they are nearby. When Mineflayer reports an explicit damage source, the memory system can associate that entity registry ID with observed harm. The encoder can then expose the learned association features to the policy on later observations.
+
+This is a learned statistical association, not a causal guarantee. It may be absent or uncertain for an entity the agent has never experienced.
+
+### Exploration reward
+
+The current reward function grants +1.0 for entering a new 4x4 horizontal X/Z cell, with a -0.01 step cost and separate health/hunger costs. A measured movement stall can add a -0.20 component. This makes exploration a plausible explanation for sustained travel, but does not prove the policy selected an action because of novelty.
+
+## Evidence already persisted
+
+The SQLite database stores the original observation and event payloads in records, policy distributions in decisions, and reward components in transitions.
+
+The read-only exporter added in this branch writes:
+
+- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, damage-source context, terrain scans, controller state, chosen action, and named action probabilities;
+- events.csv: entity range changes, action attempts/outcomes, stalls/recovery, damage, overrides, and controller handoffs;
+- transitions.csv: action, next-observation sequence, total reward, individual reward components, and terminal flag;
+- summary.json: run counts and reward/event summaries.
+
+No entity is labelled hostile by the exporter. The entity type IDs remain raw evidence.
+
+## Experiment design
+
+### Freeze the policy and memory state
+
+Do not use the default PPO-training mode for the comparison. Training during the experiment would change the policy between trials.
+
+Use one of these modes consistently:
+
+- --eval-trained if the intended trained checkpoint exists;
+- --baseline if no trained checkpoint is available and the untrained baseline is the subject.
+
+The source code currently defaults to v12 checkpoint filenames, with a legacy v5 trained-checkpoint fallback. Whether those files exist on the user's machine must be checked locally. Record the startup log's checkpoint status, policy mode, seed, and checkpoint path. Also record a SHA-256 hash of the checkpoint file.
+
+Use the same --seed for each fresh brain process. The seed controls Torch sampling; it does not set the Minecraft world seed.
+
+The memory database can change during evaluation because cognitive associations and exposure counts are persisted even when PPO updates are disabled. Therefore, make a separate SQLite backup of the same starting database for each trial. Do not copy a live database file while SQLite may still have uncheckpointed WAL data. Use SQLite's backup API with the brain stopped, or another verified consistent backup method.
+
+### Matched conditions
+
+Use the same world snapshot, terrain, starting coordinates, yaw, health, hunger, inventory, time/weather, checkpoint, and database snapshot for each pair.
+
+Keep the bot away from contact and prevent the zombie from reaching it. Confirm the zombie appears in the recorded nearby_entities observation. The policy's entity sensor range is 8 blocks, so an entity outside that range is not a valid threat-condition observation.
+
+Run these conditions:
+
+| Condition | Setup | Main comparison |
+|---|---|---|
+| A: no threat | No other entity within 8 blocks | Baseline movement and action distribution |
+| B: zombie present | One zombie at a fixed, safe distance within 8 blocks | Does the policy distribution shift toward movement away from it? |
+| C: threat removed | Start from a matched fresh snapshot, then remove the zombie during a separate run | Does the movement distribution return toward the no-threat pattern? |
+
+For condition B, keep the zombie at the same relative bearing and distance for the first pass. A later pass can vary the bearing. Do not let terrain or a manual command become the actual movement cause.
+
+Run at least 5 repetitions per condition, with 30 seconds of autonomous observations per repetition. If a trial contains fewer than 20 valid policy decisions, mark it incomplete rather than stretching the result.
+
+### Keep the experiment clean
+
+- Do not issue gather, find food, go to, or other manual commands during a trial.
+- Confirm pathfinder_active is false and the movement controller is neural_policy for the analyzed decisions.
+- Exclude decisions that were rejected, overridden, or followed by a controller handoff before the measured outcome.
+- Keep the same checkpoint and same starting database snapshot across conditions.
+- Stop the body cleanly so run_ended and pending records are handled.
+- Save the run ID printed at startup and the brain startup log for every trial.
+
+## Analysis
+
+For every valid policy decision, inspect:
+
+1. the entity's distance and bearing relative to MINEBRAIN;
+2. the full probability distribution, not just the sampled action;
+3. the sampled action and whether it was actually applied;
+4. displacement and horizontal speed before the next observation;
+5. terrain affordances and controller ownership;
+6. reward components, especially discovery and movement_stall;
+7. damage-source events and learned entity-memory context available in the starting database.
+
+The key threat-response measure is not simply "did it move?" Compare the probability assigned to movement actions whose world-space direction would increase distance from the zombie against actions that would move toward it. Compute the direction from the recorded yaw and the action's actual control mapping. Do not infer direction from action names alone.
+
+### Interpretation rules
+
+- Evidence consistent with threat-conditioned movement: across repeated matched trials, the policy distribution shifts toward actions that increase separation when the zombie is present, the movement owner is the neural policy, and the shift is not explained by terrain, a manual route, or an override.
+- Evidence consistent with exploration-driven movement: similar movement distributions occur with and without the zombie, and travel is associated with new-cell discovery rewards.
+- Evidence of explicit navigation: a manual command and active pathfinder target/handoff are recorded. Without those, do not call repeated policy-selected forward actions A* navigation.
+- Inconclusive: the zombie is not in the policy observation, action/observation records are missing, starting states differ materially, or too few valid decisions remain.
+
+Do not claim learned fleeing from one successful escape. Report the number of trials, the number of valid decisions, the action-probability differences, movement outcomes, and uncertainty.
+
+## Export command
+
+After a run has ended, use the run ID printed by the body:
+
+    python -m memory.movement_trial --db data/movement-trials/trial-a.sqlite3 --run-id RUN_ID --output-dir data/movement-analysis/trial-a
+
+Replace RUN_ID with the literal run ID. Repeat with the matching database and output folder for each trial.
+
+## Current limitations
+
+- The body records the selected/applied action and observed movement, but it does not currently record a high-frequency server-confirmed sprint-state signal. An action_applied event means the body successfully issued its mapped controls, not that the server accepted every movement effect.
+- The policy input uses numeric registry IDs rather than a semantic hostile/passive feature. Threat association depends on training and prior observed damage evidence.
+- The exporter reports evidence; it does not itself prove causation or classify entities as threats.
+- No live Minecraft threat trial has yet been run as part of this branch.
