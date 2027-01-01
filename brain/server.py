@@ -14,7 +14,7 @@ from typing import Any
 from .actions import ACTION_NAMES
 from .agent import BrainAgent, DEFAULT_TRAINED_CHECKPOINT_PATH
 from .cognitive_runtime import CognitiveRuntime
-from .encoder import OBSERVATION_SIZE
+from .encoder import OBSERVATION_SCHEMA_VERSION, OBSERVATION_SIZE
 from .rewards import ExplorationReward
 from memory.cognitive import CognitiveMemory
 from memory.store import (
@@ -690,6 +690,9 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         selected_prediction = cognitive_runtime.predict(
             observation, decision["action_name"]
         )
+        memory_context = observation.get("memory_context", {})
+        if not isinstance(memory_context, dict):
+            memory_context = {}
         decision_id = record_decision(
             connection,
             agent_id,
@@ -701,6 +704,12 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 "duration_ticks": decision["duration_ticks"],
                 "value_estimate": decision["value_estimate"],
                 "probabilities": decision["probabilities"],
+                "policy_context": {
+                    "encoder_schema_version": OBSERVATION_SCHEMA_VERSION,
+                    "observation_size": OBSERVATION_SIZE,
+                    "memory_features": memory_context.get("features", []),
+                    "entity_features": memory_context.get("entity_features", []),
+                },
             },
         )
 
@@ -719,7 +728,6 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
         pending_holder[0] = pending
 
         response["decision_id"] = decision_id
-        memory_context = observation.get("memory_context", {})
         response["cognition"] = _build_cognition_payload(
             observation, memory_context, selected_prediction
         )
