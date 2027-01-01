@@ -8,7 +8,11 @@ import unittest
 from pathlib import Path
 
 from brain.actions import ACTION_NAMES
-from memory.movement_trial import export_run, open_readonly_database
+from memory.movement_trial import (
+    _directional_probability_mass,
+    export_run,
+    open_readonly_database,
+)
 
 
 class MovementTrialExportTests(unittest.TestCase):
@@ -147,6 +151,9 @@ class MovementTrialExportTests(unittest.TestCase):
         self.assertEqual(row["nearby_entity_total_count"], "1")
         self.assertEqual(row["selected_action"], "sprint_jump")
         self.assertAlmostEqual(float(row["nearest_entity_bearing_degrees"]), 180.0)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_movement"]), 0.7)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_nearest_entity"]), 0.7)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_toward_nearest_entity"]), 0.0)
         self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
         self.assertAlmostEqual(float(row["p_idle"]), 0.3)
         policy_context = json.loads(row["policy_context_json"])
@@ -191,6 +198,29 @@ class MovementTrialExportTests(unittest.TestCase):
         with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual(rows[0]["policy_context_json"], "{}")
+
+    def test_directional_probability_mass_uses_body_control_mapping(self) -> None:
+        probabilities = [0.0] * len(ACTION_NAMES)
+        probabilities[ACTION_NAMES.index("idle")] = 0.25
+        probabilities[ACTION_NAMES.index("forward")] = 0.25
+        probabilities[ACTION_NAMES.index("backward")] = 0.25
+        probabilities[ACTION_NAMES.index("sprint_left")] = 0.25
+
+        total, away, toward, lateral = _directional_probability_mass(
+            probabilities, 0.0, 0.0, -5.0
+        )
+        self.assertAlmostEqual(total, 0.75)
+        self.assertAlmostEqual(away, 0.25)
+        self.assertAlmostEqual(toward, 0.5)
+        self.assertAlmostEqual(lateral, 0.0)
+
+        total, away, toward, lateral = _directional_probability_mass(
+            probabilities, 0.0, 0.0, 5.0
+        )
+        self.assertAlmostEqual(total, 0.75)
+        self.assertAlmostEqual(away, 0.5)
+        self.assertAlmostEqual(toward, 0.25)
+        self.assertAlmostEqual(lateral, 0.0)
 
     def test_requires_agent_id_when_run_id_is_ambiguous(self) -> None:
         connection = sqlite3.connect(self.database_path)
