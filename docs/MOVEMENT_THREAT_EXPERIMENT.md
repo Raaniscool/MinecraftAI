@@ -24,7 +24,7 @@ The body adapter builds an observation approximately once per second. It include
 - recent explicit damage-source events and status effects;
 - current pathfinder/controller state.
 
-The policy encoder receives numeric entity registry IDs, relative positions, distances, and learned entity-memory features. It does not receive a hand-written hostile boolean or a flee instruction. The entity category string is used by action-mask logic for attack affordances, not to select movement.
+The policy encoder receives numeric entity registry IDs, relative positions, distances, and persisted statistical entity-association features. It does not receive a hand-written hostile boolean or a flee instruction. The entity category string is used by action-mask logic for attack affordances, not to select movement.
 
 ### Action path
 
@@ -42,7 +42,7 @@ The current movement authority has neural-policy and pathfinder owners. There is
 
 Nearby entities receive exposure counts. They are not automatically labelled dangerous because they are nearby. When Mineflayer reports an explicit damage source, the memory system can associate that entity registry ID with observed harm. The encoder can then expose the learned association features to the policy on later observations.
 
-This is a learned statistical association, not a causal guarantee. It may be absent or uncertain for an entity the agent has never experienced.
+This is a persisted statistical memory association, not proof that PPO changed its weights or that the association is causal. The association may be absent or uncertain for an entity the agent has never experienced. In frozen evaluation, the model weights remain fixed even though the memory database can still update.
 
 ### Exploration reward
 
@@ -50,11 +50,11 @@ The current reward function grants +1.0 for entering a new 4x4 horizontal X/Z ce
 
 ## Evidence already persisted
 
-The SQLite database stores the original observation and event payloads in records, policy distributions in decisions, and reward components in transitions.
+The SQLite database stores the original observation and event payloads in records, policy distributions in decisions, and reward components in transitions. The original observation is recorded before the server adds memory context for the policy. This branch therefore also persists the exact memory feature arrays and encoder schema version alongside each decision, so the policy input can be reconstructed without guessing from later memory state.
 
 The read-only exporter added in this branch writes:
 
-- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, damage-source context, terrain scans, controller state, chosen action, and named action probabilities;
+- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, damage-source context, terrain scans, controller state, chosen action, named action probabilities, and per-decision policy memory context;
 - events.csv: entity range changes, action attempts/outcomes, stalls/recovery, damage, overrides, and controller handoffs;
 - transitions.csv: action, next-observation sequence, total reward, individual reward components, and terminal flag;
 - summary.json: run counts and reward/event summaries.
@@ -139,6 +139,6 @@ Replace RUN_ID with the literal run ID. Repeat with the matching database and ou
 ## Current limitations
 
 - The body records the selected/applied action and observed movement, but it does not currently record a high-frequency server-confirmed sprint-state signal. An action_applied event means the body successfully issued its mapped controls, not that the server accepted every movement effect.
-- The policy input uses numeric registry IDs rather than a semantic hostile/passive feature. Threat association depends on training and prior observed damage evidence.
+- The policy input uses numeric registry IDs rather than a semantic hostile/passive feature. Persisted memory associations are additional policy inputs, but they are not themselves proof of neural weight learning.
 - The exporter reports evidence; it does not itself prove causation or classify entities as threats.
 - No live Minecraft threat trial has yet been run as part of this branch.
