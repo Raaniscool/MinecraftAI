@@ -127,7 +127,7 @@ For an isolated test database, pass -DatabasePath "data\movement-trials\percepti
 To analyze an exported run, use:
 
 ~~~powershell
-.\\tools\\analyze-problem-solving.ps1 -DiagnosticsZip "diagnostics\\minebrain-diagnostics-....zip"
+.\tools\analyze-problem-solving.ps1 -DiagnosticsZip "diagnostics\minebrain-diagnostics-....zip"
 ~~~
 
 The analyzer writes a report, decision timeline, and evaluator-annotation template. Escape labels are supplied after a trial and never enter MINEBRAIN's policy observations or rewards. See [problem-solving benchmark usage](docs/PROBLEM_SOLVING_BENCHMARK_USAGE.md).
