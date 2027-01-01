@@ -10,7 +10,7 @@ function lookTarget(entity, actionName) {
     throw new TypeError("Unsupported neural look action: " + String(actionName));
   }
   const yawDirection = actionName === "look_left" ? -1 : actionName === "look_right" ? 1 : 0;
-  const pitchDirection = actionName === "look_up" ? -1 : actionName === "look_down" ? 1 : 0;
+  const pitchDirection = actionName === "look_up" ? 1 : actionName === "look_down" ? -1 : 0;
   return {
     yaw: Number(entity.yaw) + yawDirection * 0.35,
     pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, Number(entity.pitch) + pitchDirection * 0.25))
