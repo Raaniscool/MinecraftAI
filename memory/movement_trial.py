@@ -77,6 +77,7 @@ def _probability_map(raw: Any) -> tuple[list[float] | None, bool]:
 
 OBSERVATION_COLUMNS = [
     "run_id", "agent_id", "sequence", "sent_at_ms", "observation_timestamp",
+    "observation_payload_json",
     "x", "y", "z", "delta_x", "delta_z", "horizontal_displacement",
     "horizontal_speed_blocks_per_second", "yaw", "pitch",
     "velocity_x", "velocity_y", "velocity_z", "health", "hunger", "on_ground",
@@ -384,6 +385,7 @@ def export_run(
                 "sequence": sequence,
                 "sent_at_ms": sent_at_ms,
                 "observation_timestamp": payload.get("timestamp"),
+                "observation_payload_json": _json(payload),
                 "x": current_x,
                 "y": position.get("y"),
                 "z": current_z,
