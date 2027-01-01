@@ -84,8 +84,11 @@ OBSERVATION_COLUMNS = [
     "nearest_entity_id", "nearest_entity_name", "nearest_entity_type",
     "nearest_entity_type_id", "nearest_entity_distance",
     "nearest_entity_dx", "nearest_entity_dy", "nearest_entity_dz",
-    "nearest_entity_bearing_degrees", "nearby_entities_json",
-    "recent_damage_sources_json", "status_effects_json",
+    "nearest_entity_bearing_degrees", "p_direct_horizontal_movement",
+    "p_direct_horizontal_away_from_nearest_entity",
+    "p_direct_horizontal_toward_nearest_entity",
+    "p_direct_horizontal_lateral_to_nearest_entity",
+    "nearby_entities_json", "recent_damage_sources_json", "status_effects_json",
     "navigation_paths_json", "movement_controller_json",
     "pathfinder_active", "selected_action", "duration_ticks", "value_estimate",
     "action_parameters_json", "probabilities_valid", "probabilities_json",
@@ -101,6 +104,66 @@ TRANSITION_COLUMNS = [
     "run_id", "agent_id", "observation_sequence", "next_observation_sequence",
     "action_name", "action_parameters_json", "reward", "reward_components_json", "done",
 ]
+
+# Relative movement vectors are kept in sync with src/body_agent.js ACTION_CONTROLS.
+# Each tuple is (forward, right); diagonal vectors are normalized during analysis.
+HORIZONTAL_ACTION_VECTORS = {
+    "forward": (1.0, 0.0),
+    "backward": (-1.0, 0.0),
+    "strafe_left": (0.0, -1.0),
+    "strafe_right": (0.0, 1.0),
+    "forward_jump": (1.0, 0.0),
+    "sneak_forward": (1.0, 0.0),
+    "sprint_forward": (1.0, 0.0),
+    "backward_jump": (-1.0, 0.0),
+    "sneak_backward": (-1.0, 0.0),
+    "sneak_left": (0.0, -1.0),
+    "sneak_right": (0.0, 1.0),
+    "sprint_left": (1.0, -1.0),
+    "sprint_right": (1.0, 1.0),
+    "sprint_jump": (1.0, 0.0),
+}
+
+
+def _directional_probability_mass(
+    probabilities: list[float] | None,
+    yaw: float | None,
+    entity_dx: float | None,
+    entity_dz: float | None,
+) -> tuple[float | None, float | None, float | None, float | None]:
+    """Estimate policy probability mass for direct movement relative to an entity."""
+    if probabilities is None:
+        return None, None, None, None
+    horizontal_total = sum(
+        probabilities[ACTION_NAMES.index(name)]
+        for name in HORIZONTAL_ACTION_VECTORS
+    )
+    if yaw is None or entity_dx is None or entity_dz is None:
+        return horizontal_total, None, None, None
+    entity_length = math.hypot(entity_dx, entity_dz)
+    if entity_length <= 1e-9:
+        return horizontal_total, None, None, None
+
+    forward_x, forward_z = -math.sin(yaw), -math.cos(yaw)
+    right_x, right_z = math.cos(yaw), -math.sin(yaw)
+    away = toward = lateral = 0.0
+    for name, (forward, right) in HORIZONTAL_ACTION_VECTORS.items():
+        action_x = forward * forward_x + right * right_x
+        action_z = forward * forward_z + right * right_z
+        action_length = math.hypot(action_x, action_z)
+        if action_length <= 1e-9:
+            continue
+        alignment = (
+            action_x * entity_dx + action_z * entity_dz
+        ) / (action_length * entity_length)
+        probability = probabilities[ACTION_NAMES.index(name)]
+        if alignment < -1e-6:
+            away += probability
+        elif alignment > 1e-6:
+            toward += probability
+        else:
+            lateral += probability
+    return horizontal_total, away, toward, lateral
 
 
 def export_run(
@@ -282,6 +345,9 @@ def export_run(
                 forward_dot = entity_dx * -math.sin(yaw) + entity_dz * -math.cos(yaw)
                 right_dot = entity_dx * math.cos(yaw) - entity_dz * math.sin(yaw)
                 relative_bearing = math.degrees(math.atan2(right_dot, forward_dot))
+            horizontal_total, probability_away, probability_toward, probability_lateral = (
+                _directional_probability_mass(probabilities, yaw, entity_dx, entity_dz)
+            )
 
             row: dict[str, Any] = {
                 "run_id": run_id,
@@ -315,6 +381,10 @@ def export_run(
                 "nearest_entity_dy": entity_dy,
                 "nearest_entity_dz": entity_dz,
                 "nearest_entity_bearing_degrees": relative_bearing,
+                "p_direct_horizontal_movement": horizontal_total,
+                "p_direct_horizontal_away_from_nearest_entity": probability_away,
+                "p_direct_horizontal_toward_nearest_entity": probability_toward,
+                "p_direct_horizontal_lateral_to_nearest_entity": probability_lateral,
                 "nearby_entities_json": _json(entity_list),
                 "recent_damage_sources_json": _json(payload.get("recent_damage_sources", [])),
                 "status_effects_json": _json(payload.get("status_effects", [])),
@@ -416,6 +486,7 @@ def export_run(
             "A nearby entity is not proof that it caused movement.",
             "Decision probabilities describe the policy distribution; the sampled action is recorded separately.",
             "Policy context stores the encoder's memory feature arrays when the database schema supports it.",
+            "Directional probability columns use the direct horizontal action map from the body adapter; they are policy intent estimates, not measured movement.",
             "Movement direction relative to an entity must be computed from yaw, action controls, and successive positions.",
         ],
     }
