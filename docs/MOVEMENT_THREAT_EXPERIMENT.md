@@ -96,6 +96,14 @@ For condition B, keep the zombie at the same relative bearing and distance for t
 
 Run at least 5 repetitions per condition, with 30 seconds of autonomous observations per repetition. If a trial contains fewer than 20 valid policy decisions, mark it incomplete rather than stretching the result.
 
+### Control for curiosity novelty
+
+The policy actually receives curiosity novelty fields, so a first-ever zombie appearance can change the policy input for reasons other than perceived danger. Before treating a zombie-present versus no-zombie comparison as a threat test, inspect the exported curiosity JSON and the first entity-memory feature quadruple.
+
+If the zombie type appears in new_entity_types during the threat condition, do a harmless familiarization pass first: let the agent observe a safely separated zombie without taking damage, then remove it and make fresh identical database backups for all comparison trials. This makes the entity type familiar to the curiosity/memory systems without adding a harm event. If the starting database already has zombie exposure or harm history, preserve that exact same snapshot for every condition and report the stored harm probability and confidence.
+
+Do not erase or edit the user's existing associations to manufacture a result. The point is to measure the current memory state, not to force a flee response.
+
 ### Keep the experiment clean
 
 - Do not issue gather, find food, go to, or other manual commands during a trial.
