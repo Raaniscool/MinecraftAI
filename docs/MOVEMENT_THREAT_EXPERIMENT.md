@@ -40,7 +40,7 @@ The current movement authority has neural-policy and pathfinder owners. There is
 
 ### Threat-related memory
 
-Nearby entities receive exposure counts. They are not automatically labelled dangerous because they are nearby. When Mineflayer reports an explicit damage source, the memory system can associate that entity registry ID with observed harm. The encoder can then expose the learned association features to the policy on later observations.
+Nearby entities receive exposure counts. They are not automatically labelled dangerous because they are nearby. When Mineflayer reports an explicit damage source, the memory system can associate that entity registry ID with observed harm. The encoder can then expose the persisted statistical association features to the policy on later observations.
 
 This is a persisted statistical memory association, not proof that PPO changed its weights or that the association is causal. The association may be absent or uncertain for an entity the agent has never experienced. In frozen evaluation, the model weights remain fixed even though the memory database can still update.
 
