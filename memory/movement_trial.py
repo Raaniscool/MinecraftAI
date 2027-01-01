@@ -521,7 +521,7 @@ def export_run(
             "Decision probabilities describe the policy distribution; the sampled action is recorded separately.",
             "Policy context stores the encoder's memory feature arrays when the database schema supports it.",
             "Directional probability columns use the direct horizontal action map from the body adapter; they are policy intent estimates, not measured movement.",
-            "Movement direction relative to an entity must be computed from yaw, action controls, and successive positions.",
+            "Directional probability mass estimates policy intent only; compare it with successive observed displacement and action outcome events.",
         ],
     }
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
