@@ -89,6 +89,7 @@ OBSERVATION_COLUMNS = [
     "navigation_paths_json", "movement_controller_json",
     "pathfinder_active", "selected_action", "duration_ticks", "value_estimate",
     "action_parameters_json", "probabilities_valid", "probabilities_json",
+    "policy_context_json",
 ] + [f"p_{name}" for name in ACTION_NAMES]
 
 EVENT_COLUMNS = [
@@ -141,10 +142,19 @@ def export_run(
         """,
         (agent_id, run_id),
     ).fetchall()
+    decision_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(decisions)")
+    }
+    policy_context_select = (
+        "policy_context_json"
+        if "policy_context_json" in decision_columns
+        else "'{}' AS policy_context_json"
+    )
     decisions = connection.execute(
-        """
+        f"""
         SELECT observation_sequence, action_name, action_parameters_json,
-               duration_ticks, value_estimate, probabilities_json
+               duration_ticks, value_estimate, probabilities_json,
+               {policy_context_select}
         FROM decisions
         WHERE agent_id = ? AND run_id = ?
         ORDER BY observation_sequence
@@ -304,6 +314,7 @@ def export_run(
                 "action_parameters_json": decision["action_parameters_json"] if decision is not None else None,
                 "probabilities_valid": probabilities_valid,
                 "probabilities_json": decision["probabilities_json"] if decision is not None else None,
+                "policy_context_json": decision["policy_context_json"] if decision is not None else None,
             }
             for index, name in enumerate(ACTION_NAMES):
                 row[f"p_{name}"] = probabilities[index] if probabilities is not None else None
@@ -391,6 +402,7 @@ def export_run(
             "Entity type IDs are exported without a hostile/passive label.",
             "A nearby entity is not proof that it caused movement.",
             "Decision probabilities describe the policy distribution; the sampled action is recorded separately.",
+            "Policy context stores the encoder's memory feature arrays when the database schema supports it.",
             "Movement direction relative to an entity must be computed from yaw, action controls, and successive positions.",
         ],
     }
