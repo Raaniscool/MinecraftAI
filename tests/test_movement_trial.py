@@ -64,6 +64,8 @@ class MovementTrialExportTests(unittest.TestCase):
             "health": 20.0,
             "hunger": 18.0,
             "on_ground": True,
+            "environment": {"dimension": "overworld", "time_of_day": 6000, "weather": "clear"},
+            "curiosity": {"novelty_score": 2.5, "new_entity_types": ["zombie"], "open_question_count": 1},
             "recent_damage_sources": [],
             "status_effects": [],
             "nearby_entities": [{
@@ -148,6 +150,8 @@ class MovementTrialExportTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(row["nearest_entity_name"], "zombie")
         self.assertEqual(row["nearest_entity_distance"], "5.0")
+        self.assertEqual(json.loads(row["environment_json"])["dimension"], "overworld")
+        self.assertEqual(json.loads(row["curiosity_json"])["new_entity_types"], ["zombie"])
         self.assertEqual(row["nearby_entity_total_count"], "1")
         self.assertEqual(row["selected_action"], "sprint_jump")
         self.assertAlmostEqual(float(row["nearest_entity_bearing_degrees"]), 180.0)
