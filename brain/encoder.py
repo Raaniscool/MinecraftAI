@@ -61,6 +61,16 @@ NAVIGATION_FEATURE_COUNT = (
     VERTICAL_FEATURE_COUNT
     + len(NAVIGATION_DIRECTION_NAMES) * NAVIGATION_FEATURES_PER_DIRECTION
 )
+FLUID_FEATURE_COUNT = 7
+STATUS_EFFECT_TARGET_COUNT = 8
+STATUS_EFFECT_FEATURES_PER_TARGET = 3
+STATUS_EFFECT_FEATURE_COUNT = STATUS_EFFECT_TARGET_COUNT * STATUS_EFFECT_FEATURES_PER_TARGET
+RECENT_DAMAGE_SOURCE_COUNT = 8
+DAMAGE_SOURCE_FEATURES_PER_TARGET = 3
+DAMAGE_SOURCE_FEATURE_COUNT = RECENT_DAMAGE_SOURCE_COUNT * DAMAGE_SOURCE_FEATURES_PER_TARGET
+PERCEPTION_FEATURE_COUNT = (
+    FLUID_FEATURE_COUNT + STATUS_EFFECT_FEATURE_COUNT + DAMAGE_SOURCE_FEATURE_COUNT
+)
 
 OBSERVATION_SIZE = (
     BASE_OBSERVATION_SIZE
@@ -74,8 +84,10 @@ OBSERVATION_SIZE = (
     + CANDIDATE_FEATURE_COUNT
     + NAVIGATION_FEATURE_COUNT
     + MEMORY_FEATURE_COUNT
+    + PERCEPTION_FEATURE_COUNT
 )
-OBSERVATION_SCHEMA_VERSION = 9
+LEGACY_V12_OBSERVATION_SIZE = OBSERVATION_SIZE - PERCEPTION_FEATURE_COUNT
+OBSERVATION_SCHEMA_VERSION = 10
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -417,6 +429,47 @@ def encode_observation(observation: dict[str, Any]) -> list[float]:
             if index < len(entity_memory_features) else 0.0
         )
         features.append(_clamp(_number(value), 0.0, 1.0))
+
+    # Environmental perception is evidence only. These features do not mask
+    # actions or impose a survival priority.
+    features.extend([
+        1.0 if environment.get("is_in_water") is True else 0.0,
+        1.0 if environment.get("is_underwater") is True else 0.0,
+        _clamp(_number(environment.get("nearby_water_fraction")), 0.0, 1.0),
+        1.0 if environment.get("is_in_lava") is True else 0.0,
+        1.0 if environment.get("eyes_in_lava") is True else 0.0,
+        _clamp(_number(environment.get("nearby_lava_fraction")), 0.0, 1.0),
+        _clamp(_number(environment.get("fluid_sample_coverage")), 0.0, 1.0),
+    ])
+
+    status_effects = observation.get("status_effects")
+    if not isinstance(status_effects, list):
+        status_effects = []
+    for index in range(STATUS_EFFECT_TARGET_COUNT):
+        effect = status_effects[index] if index < len(status_effects) else None
+        if not isinstance(effect, dict):
+            features.extend([0.0] * STATUS_EFFECT_FEATURES_PER_TARGET)
+            continue
+        features.extend([
+            _clamp(_number(effect.get("id")) / 256.0, 0.0, 1.0),
+            _clamp(_number(effect.get("amplifier")) / 5.0, 0.0, 1.0),
+            _clamp(_number(effect.get("duration")) / 12000.0, 0.0, 1.0),
+        ])
+
+    damage_sources = observation.get("recent_damage_sources")
+    if not isinstance(damage_sources, list):
+        damage_sources = []
+    # The body reports oldest-to-newest; expose the most recent evidence first.
+    for index in range(RECENT_DAMAGE_SOURCE_COUNT):
+        source = damage_sources[-1 - index] if index < len(damage_sources) else None
+        if not isinstance(source, dict):
+            features.extend([0.0] * DAMAGE_SOURCE_FEATURES_PER_TARGET)
+            continue
+        features.extend([
+            _clamp(_number(source.get("entity_type_id")) / 2048.0, 0.0, 1.0),
+            _clamp(_number(source.get("age_ms")) / 6000.0, 0.0, 1.0),
+            1.0 if source.get("username") or source.get("type") == "player" else 0.0,
+        ])
 
     if len(features) != OBSERVATION_SIZE:
         raise RuntimeError(
