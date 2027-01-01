@@ -12,7 +12,7 @@ from brain.actions import ACTION_NAMES, ACTION_PARAMETER_HEADS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 ALLOWED_ACTIONS = set(ACTION_NAMES)
 
@@ -106,6 +106,7 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 duration_ticks INTEGER NOT NULL,
                 value_estimate REAL NOT NULL,
                 probabilities_json TEXT NOT NULL,
+                policy_context_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL,
                 UNIQUE (agent_id, run_id, observation_sequence),
                 FOREIGN KEY (agent_id, run_id)
@@ -226,6 +227,11 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 connection.execute(
                     f"ALTER TABLE {table_name} "
                     "ADD COLUMN action_parameters_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            if table_name == "decisions" and "policy_context_json" not in columns:
+                connection.execute(
+                    "ALTER TABLE decisions "
+                    "ADD COLUMN policy_context_json TEXT NOT NULL DEFAULT '{}'"
                 )
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -510,6 +516,12 @@ def record_decision(
     action_parameters_json = json.dumps(
         action_parameters, separators=(",", ":"), sort_keys=True, allow_nan=False
     )
+    policy_context = decision.get("policy_context", {})
+    if not isinstance(policy_context, dict):
+        raise ValueError("policy_context must be an object.")
+    policy_context_json = json.dumps(
+        policy_context, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
     probabilities_json = json.dumps(
         normalized_probabilities, separators=(",", ":"), allow_nan=False
     )
@@ -521,8 +533,8 @@ def record_decision(
             INSERT INTO decisions(
                 agent_id, run_id, observation_sequence, action_name,
                 action_parameters_json, duration_ticks, value_estimate,
-                probabilities_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                probabilities_json, policy_context_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 agent_id,
@@ -533,6 +545,7 @@ def record_decision(
                 duration_ticks,
                 value_estimate,
                 probabilities_json,
+                policy_context_json,
                 created_at,
             ),
         )
