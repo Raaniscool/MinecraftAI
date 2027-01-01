@@ -105,6 +105,8 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/CURIOSITY_AND_CRAFTING.md` — curiosity, crafting, entity interaction, policy authority, and current limitations.
 - `docs/INTERACTABILITY.md` — neural inventory/container actions, observation schema, support matrix, validation, and next steps.
 - `docs/NEURAL_POLICY_AUTHORITY.md` — decision boundaries, capabilities, removed scripted selectors, and validation standards.
+- `docs/COGNITIVE_ARCHITECTURE_RESEARCH.md` — audit of the current policy, memory, world model, and a staged recurrent/model-based planning research plan.
+- `docs/PROBLEM_SOLVING_BENCHMARK.md` — reproducible obstacle-solving, transfer, and learning evaluation protocol.
 - `src/interactability.js` and `src/interaction_action_adapter.js` — bounded block/window observations and verified Mineflayer interaction calls.
 - `brain/actions.py`, `brain/encoder.py`, `brain/model.py`, and `brain/agent.py` — neural action vocabulary, affordance masks, structured observation encoder, and conditional action-parameter heads.
 - `brain/ppo.py` and `brain/rewards.py` — PPO trainer and the current spatial exploration objective.
