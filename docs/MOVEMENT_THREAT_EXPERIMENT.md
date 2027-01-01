@@ -24,7 +24,7 @@ The body adapter builds an observation approximately once per second. It include
 - recent explicit damage-source events and status effects;
 - current pathfinder/controller state.
 
-The policy encoder receives numeric entity registry IDs, relative positions, distances, and persisted statistical entity-association features. It does not receive a hand-written hostile boolean or a flee instruction. The entity category string is used by action-mask logic for attack affordances, not to select movement.
+The policy encoder receives numeric entity registry IDs, relative positions, distances, and persisted statistical entity-association features. It also encodes the body curiosity fields, including novelty score, open-question count, and new block/entity/item type counts. It does not receive a hand-written hostile boolean or a flee instruction. The entity category string is used by action-mask logic for attack affordances, not to select movement. The separate cognitive_signals drive telemetry is produced by the cognitive runtime but is not consumed by the observation encoder.
 
 ### Action path
 
@@ -34,9 +34,9 @@ A normal movement action lasts 8 ticks (400 ms) before the body clears the contr
 
 ### Navigation and safety
 
-The pathfinder is an execution tool for a concrete destination supplied by a user command. It is not an autonomous exploration or threat-response planner. With no manual command and no active pathfinder, normal movement comes from the neural policy.
+The pathfinder is not a high-level autonomous exploration or threat-response planner. It executes concrete user-command destinations, and it can also perform a local item-drop pickup after a policy-triggered resource break. That pickup is bounded to a nearby dropped item (default maximum distance 8 blocks), not a long-range island destination. With no manual command and no active pathfinder/pickup task, normal movement comes from the neural policy.
 
-The current movement authority has neural-policy and pathfinder owners. There is no automatic zombie-distance flee selector in the normal policy path. Control overrides, action rejections, and controller handoffs are recorded separately.
+The current movement authority has neural-policy and pathfinder owners. There is no automatic zombie-distance flee selector in the normal policy path. Control overrides, action rejections, item-pickup starts, and controller handoffs are recorded separately.
 
 ### Threat-related memory
 
@@ -54,7 +54,7 @@ The SQLite database stores the original observation and event payloads in record
 
 The read-only exporter added in this branch writes:
 
-- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, policy probability mass for direct horizontal movement away/toward/lateral to the direction reference, damage-source context, terrain scans, controller state, chosen action, named action probabilities, and per-decision policy memory context;
+- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, policy probability mass for direct horizontal movement away/toward/lateral to the direction reference, damage-source context, environment, curiosity inputs, terrain scans, controller state, chosen action, named action probabilities, and per-decision policy memory context;
 - events.csv: entity range changes, action attempts/outcomes, stalls/recovery, damage, overrides, and controller handoffs;
 - transitions.csv: action, next-observation sequence, total reward, individual reward components, and terminal flag;
 - summary.json: run counts and reward/event summaries.
@@ -99,7 +99,7 @@ Run at least 5 repetitions per condition, with 30 seconds of autonomous observat
 ### Keep the experiment clean
 
 - Do not issue gather, find food, go to, or other manual commands during a trial.
-- Confirm pathfinder_active is false and the movement controller is neural_policy for the analyzed decisions.
+- Confirm pathfinder_active is false and the movement controller is neural_policy for the analyzed decisions. If item_pickup_started or another pathfinder event appears, classify that interval separately rather than calling it direct policy movement.
 - Exclude decisions that were rejected, overridden, or followed by a controller handoff before the measured outcome.
 - Keep the same checkpoint and same starting database snapshot across conditions.
 - Stop the body cleanly so run_ended and pending records are handled.
