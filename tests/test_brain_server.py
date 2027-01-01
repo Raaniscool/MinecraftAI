@@ -147,6 +147,20 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(transitions[0][2], 0)
                 self.assertEqual(transitions[1][0], 4)
                 self.assertEqual(transitions[1][2], 1)
+
+                decisions = connection.execute(
+                    """
+                    SELECT observation_sequence, policy_context_json
+                    FROM decisions
+                    ORDER BY observation_sequence
+                    """
+                ).fetchall()
+                self.assertEqual(len(decisions), 2)
+                policy_context = json.loads(decisions[0][1])
+                self.assertEqual(policy_context["encoder_schema_version"], 9)
+                self.assertEqual(policy_context["observation_size"], 12 + 8 * 6 + 46 * 3 + 8 * 5 + 90 * 3 + 5 + 6 + 5 + 8 * 7 + 8 * 6 + 8 * 5 + 8 * 8 + 3 + 4 * 7 + 10 + 8 * 4)
+                self.assertEqual(len(policy_context["memory_features"]), 10)
+                self.assertEqual(len(policy_context["entity_features"]), 32)
             finally:
                 connection.close()
 
