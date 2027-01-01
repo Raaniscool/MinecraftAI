@@ -84,6 +84,12 @@ For a Windows PowerShell session, after stopping the brain, one verified backup 
 
 Repeat from the same untouched source database for every trial. Do not use the database from the previous trial as the source for the next one.
 
+Start the brain against that trial copy with the same seed and frozen checkpoint:
+
+    python -m brain.server --eval-trained --seed 20261231 --db data\movement-trials\trial-a.sqlite3
+
+If no trained checkpoint is available, use --baseline consistently for every trial and label the result as an untrained baseline experiment. Start the body adapter with the existing local launcher.
+
 ### Matched conditions
 
 Use the same world snapshot, terrain, starting coordinates, yaw, health, hunger, inventory, time/weather, checkpoint, and database snapshot for each pair.
