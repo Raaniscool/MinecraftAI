@@ -707,6 +707,10 @@ class BrainRequestHandler(socketserver.StreamRequestHandler):
                 "policy_context": {
                     "encoder_schema_version": OBSERVATION_SCHEMA_VERSION,
                     "observation_size": OBSERVATION_SIZE,
+                    "training_enabled": bool(self.server.agent.training_enabled),
+                    "checkpoint_status": self.server.agent.checkpoint_status,
+                    "seed": self.server.agent.seed,
+                    "temperature": self.server.agent.temperature,
                     "memory_features": memory_context.get("features", []),
                     "entity_features": memory_context.get("entity_features", []),
                 },
