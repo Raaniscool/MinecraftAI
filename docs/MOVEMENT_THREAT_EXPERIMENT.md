@@ -134,7 +134,7 @@ After a run has ended, use the run ID printed by the body:
 
     python -m memory.movement_trial --db data/movement-trials/trial-a.sqlite3 --run-id RUN_ID --output-dir data/movement-analysis/trial-a
 
-Replace RUN_ID with the literal run ID. Repeat with the matching database and output folder for each trial.
+Replace RUN_ID with the literal run ID. Repeat with the matching database and output folder for each trial. For a no-threat control, also pass --reference-target-x X --reference-target-z Z using the world coordinates where the zombie would have stood. The exporter uses this virtual target only for offline direction analysis; it is not added to the policy observation. When a real nearby entity exists, its measured position takes priority.
 
 ## Current limitations
 
