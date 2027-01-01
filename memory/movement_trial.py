@@ -77,12 +77,16 @@ def _probability_map(raw: Any) -> tuple[list[float] | None, bool]:
 
 OBSERVATION_COLUMNS = [
     "run_id", "agent_id", "sequence", "sent_at_ms", "observation_timestamp",
-    "x", "y", "z", "yaw", "pitch", "velocity_x", "velocity_y", "velocity_z",
-    "health", "hunger", "on_ground", "nearby_entity_count",
+    "x", "y", "z", "delta_x", "delta_z", "horizontal_displacement",
+    "horizontal_speed_blocks_per_second", "yaw", "pitch",
+    "velocity_x", "velocity_y", "velocity_z", "health", "hunger", "on_ground",
+    "nearby_entity_count", "nearby_entity_total_count",
     "nearest_entity_id", "nearest_entity_name", "nearest_entity_type",
     "nearest_entity_type_id", "nearest_entity_distance",
     "nearest_entity_dx", "nearest_entity_dy", "nearest_entity_dz",
-    "nearby_entities_json", "navigation_paths_json", "movement_controller_json",
+    "nearest_entity_bearing_degrees", "nearby_entities_json",
+    "recent_damage_sources_json", "status_effects_json",
+    "navigation_paths_json", "movement_controller_json",
     "pathfinder_active", "selected_action", "duration_ticks", "value_estimate",
     "action_parameters_json", "probabilities_valid", "probabilities_json",
 ] + [f"p_{name}" for name in ACTION_NAMES]
@@ -162,6 +166,7 @@ def export_run(
     handoff_count = 0
     first_sent_at_ms: int | None = None
     last_sent_at_ms: int | None = None
+    previous_position: tuple[float, float, int] | None = None
 
     with observation_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=OBSERVATION_COLUMNS)
@@ -202,16 +207,54 @@ def export_run(
             first_sent_at_ms = sent_at_ms if first_sent_at_ms is None else min(first_sent_at_ms, sent_at_ms)
             last_sent_at_ms = sent_at_ms if last_sent_at_ms is None else max(last_sent_at_ms, sent_at_ms)
 
+            current_x = _finite(position.get("x"))
+            current_z = _finite(position.get("z"))
+            delta_x = delta_z = horizontal_displacement = horizontal_speed = None
+            if current_x is not None and current_z is not None:
+                if previous_position is not None:
+                    old_x, old_z, old_time = previous_position
+                    elapsed_seconds = (sent_at_ms - old_time) / 1000.0
+                    delta_x = current_x - old_x
+                    delta_z = current_z - old_z
+                    horizontal_displacement = math.hypot(delta_x, delta_z)
+                    if elapsed_seconds > 0.0:
+                        horizontal_speed = horizontal_displacement / elapsed_seconds
+                previous_position = (current_x, current_z, sent_at_ms)
+
+            entity_dx = (
+                _finite(nearest_position.get("x")) - current_x
+                if _finite(nearest_position.get("x")) is not None and current_x is not None else None
+            )
+            entity_dy = (
+                _finite(nearest_position.get("y")) - _finite(position.get("y"))
+                if _finite(nearest_position.get("y")) is not None
+                and _finite(position.get("y")) is not None else None
+            )
+            entity_dz = (
+                _finite(nearest_position.get("z")) - current_z
+                if _finite(nearest_position.get("z")) is not None and current_z is not None else None
+            )
+            yaw = _finite(orientation.get("yaw"))
+            relative_bearing = None
+            if entity_dx is not None and entity_dz is not None and yaw is not None:
+                forward_dot = entity_dx * -math.sin(yaw) + entity_dz * -math.cos(yaw)
+                right_dot = entity_dx * math.cos(yaw) - entity_dz * math.sin(yaw)
+                relative_bearing = math.degrees(math.atan2(right_dot, forward_dot))
+
             row: dict[str, Any] = {
                 "run_id": run_id,
                 "agent_id": agent_id,
                 "sequence": sequence,
                 "sent_at_ms": sent_at_ms,
                 "observation_timestamp": payload.get("timestamp"),
-                "x": position.get("x"),
+                "x": current_x,
                 "y": position.get("y"),
-                "z": position.get("z"),
-                "yaw": orientation.get("yaw"),
+                "z": current_z,
+                "delta_x": delta_x,
+                "delta_z": delta_z,
+                "horizontal_displacement": horizontal_displacement,
+                "horizontal_speed_blocks_per_second": horizontal_speed,
+                "yaw": yaw,
                 "pitch": orientation.get("pitch"),
                 "velocity_x": velocity.get("x"),
                 "velocity_y": velocity.get("y"),
@@ -220,27 +263,19 @@ def export_run(
                 "hunger": payload.get("hunger"),
                 "on_ground": payload.get("on_ground"),
                 "nearby_entity_count": len(entity_list),
+                "nearby_entity_total_count": navigation.get("entity_count"),
                 "nearest_entity_id": nearest.get("entity_id"),
                 "nearest_entity_name": nearest.get("name"),
                 "nearest_entity_type": nearest.get("type"),
                 "nearest_entity_type_id": nearest.get("entity_type_id"),
                 "nearest_entity_distance": nearest.get("distance"),
-                "nearest_entity_dx": (
-                    _finite(nearest_position.get("x")) - _finite(position.get("x"))
-                    if _finite(nearest_position.get("x")) is not None
-                    and _finite(position.get("x")) is not None else None
-                ),
-                "nearest_entity_dy": (
-                    _finite(nearest_position.get("y")) - _finite(position.get("y"))
-                    if _finite(nearest_position.get("y")) is not None
-                    and _finite(position.get("y")) is not None else None
-                ),
-                "nearest_entity_dz": (
-                    _finite(nearest_position.get("z")) - _finite(position.get("z"))
-                    if _finite(nearest_position.get("z")) is not None
-                    and _finite(position.get("z")) is not None else None
-                ),
+                "nearest_entity_dx": entity_dx,
+                "nearest_entity_dy": entity_dy,
+                "nearest_entity_dz": entity_dz,
+                "nearest_entity_bearing_degrees": relative_bearing,
                 "nearby_entities_json": _json(entity_list),
+                "recent_damage_sources_json": _json(payload.get("recent_damage_sources", [])),
+                "status_effects_json": _json(payload.get("status_effects", [])),
                 "navigation_paths_json": _json(navigation.get("paths", {})),
                 "movement_controller_json": _json(navigation.get("movement_controller")),
                 "pathfinder_active": navigation.get("pathfinder_active"),
