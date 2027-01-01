@@ -1,6 +1,6 @@
 # MINEBRAIN Problem-Solving Benchmark
 
-**Status:** Test specification only. No obstacle evaluator or policy behavior is implemented by this document.
+**Status:** Benchmark specification plus a read-only diagnostic ZIP analyzer (`memory/problem_solving_benchmark.py`). In-world layout creation and evaluator labels remain external; no obstacle evaluator or policy behavior is implemented.
 **Companion design:** [Cognitive Architecture Research](COGNITIVE_ARCHITECTURE_RESEARCH.md).
 
 ## Purpose
