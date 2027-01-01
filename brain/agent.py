@@ -257,6 +257,7 @@ class BrainAgent:
             - NAVIGATION_FEATURE_COUNT
         )
         old_candidate_end = old_base_size + LEGACY_CANDIDATE_FEATURE_COUNT
+        legacy_memory_start = LEGACY_V12_OBSERVATION_SIZE - MEMORY_FEATURE_COUNT
         legacy_version = checkpoint.get("model_version")
         legacy_observation_size = checkpoint.get("observation_size")
         legacy_schema = checkpoint.get("observation_schema_version")
@@ -335,10 +336,10 @@ class BrainAgent:
                     widened[:, :old_base_size] = first_layer[:, :old_base_size]
                 elif is_v6:
                     widened[:, :old_base_size] = first_layer[:, :old_base_size]
-                    widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_base_size:]
+                    widened[:, legacy_memory_start:LEGACY_V12_OBSERVATION_SIZE] = first_layer[:, old_base_size:]
                 elif is_v7:
                     widened[:, :old_candidate_end] = first_layer[:, :old_candidate_end]
-                    widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, old_candidate_end:]
+                    widened[:, legacy_memory_start:LEGACY_V12_OBSERVATION_SIZE] = first_layer[:, old_candidate_end:]
                 else:
                     # v8/v9 already contain the current base, resource/recipe/question
                     # candidate features, navigation inputs, and memory tail. Insert the
@@ -351,7 +352,7 @@ class BrainAgent:
                     widened[:, new_navigation_start:new_navigation_end] = (
                         first_layer[:, old_navigation_start:old_navigation_end]
                     )
-                    widened[:, -MEMORY_FEATURE_COUNT:] = first_layer[:, -MEMORY_FEATURE_COUNT:]
+                    widened[:, legacy_memory_start:LEGACY_V12_OBSERVATION_SIZE] = first_layer[:, -MEMORY_FEATURE_COUNT:]
                 state["trunk.0.weight"] = widened
 
             if is_v11:
