@@ -45,9 +45,10 @@ function readFluidEnvironment(bot) {
     };
   }
 
-  const verticalSamples = BODY_SAMPLE_HEIGHTS.map(height =>
-    fluidKind(safeBlockAt(bot, position.offset(0, height, 0)))
+  const verticalBlocks = BODY_SAMPLE_HEIGHTS.map(height =>
+    safeBlockAt(bot, position.offset(0, height, 0))
   );
+  const verticalSamples = verticalBlocks.map(fluidKind);
   const engineInWater = typeof bot.entity.isInWater === "boolean"
     ? bot.entity.isInWater
     : null;
@@ -71,23 +72,27 @@ function readFluidEnvironment(bot) {
     }
   }
 
-  const knownVertical = verticalSamples.filter(kind => kind !== null);
+  const knownVertical = verticalBlocks.filter(block => block !== null);
   const bodyHasWater = verticalSamples.some(kind => kind === "water");
   const bodyHasLava = verticalSamples.some(kind => kind === "lava");
+  const eyeSampleAvailable = verticalBlocks[2] !== null;
 
   return {
-    is_in_water: engineInWater === null ? bodyHasWater : engineInWater,
-    is_underwater: verticalSamples[2] === "water",
+    is_in_water: engineInWater === null
+      ? (knownVertical.length > 0 ? bodyHasWater : null)
+      : engineInWater,
+    is_underwater: eyeSampleAvailable ? verticalSamples[2] === "water" : null,
     nearby_water_fraction: knownSamples > 0 ? waterSamples / knownSamples : 0,
-    is_in_lava: engineInLava === null ? bodyHasLava : engineInLava,
-    eyes_in_lava: verticalSamples[2] === "lava",
+    is_in_lava: engineInLava === null
+      ? (knownVertical.length > 0 ? bodyHasLava : null)
+      : engineInLava,
+    eyes_in_lava: eyeSampleAvailable ? verticalSamples[2] === "lava" : null,
     nearby_lava_fraction: knownSamples > 0 ? lavaSamples / knownSamples : 0,
     fluid_sample_coverage: knownSamples / (
       NEARBY_HORIZONTAL_OFFSETS.length *
       NEARBY_HORIZONTAL_OFFSETS.length *
       BODY_SAMPLE_HEIGHTS.length
-    ),
-    fluid_vertical_sample_coverage: knownVertical.length / BODY_SAMPLE_HEIGHTS.length
+    )
   };
 }
 
