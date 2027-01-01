@@ -232,14 +232,14 @@ class BrainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             baseline = root / "minebrain_actor_critic_v13.pt"
-            legacy_baseline = root / "minebrain_actor_critic_v13.pt"
+            legacy_baseline = root / "minebrain_actor_critic_v12.pt"
             trained = root / "minebrain_ppo_v13.pt"
             old_model = ActorCritic(observation_size=LEGACY_V12_OBSERVATION_SIZE)
             state = {name: value.detach().clone() for name, value in old_model.state_dict().items()}
             old_count = len(LEGACY_V11_ACTION_NAMES)
             state["policy_head.weight"] = state["policy_head.weight"][:old_count].clone()
             state["policy_head.bias"] = state["policy_head.bias"][:old_count].clone()
-            torch.save({"model_version": 11, "observation_size": OBSERVATION_SIZE, "observation_schema_version": OBSERVATION_SCHEMA_VERSION, "action_names": LEGACY_V11_ACTION_NAMES, "trained": False, "model_state_dict": state}, legacy_baseline)
+            torch.save({"model_version": 11, "observation_size": LEGACY_V12_OBSERVATION_SIZE, "observation_schema_version": 9, "action_names": LEGACY_V11_ACTION_NAMES, "trained": False, "model_state_dict": state}, legacy_baseline)
             agent = BrainAgent(seed=8, checkpoint_path=baseline, trained_checkpoint_path=trained)
             migrated = torch.load(baseline, map_location="cpu", weights_only=True)
             self.assertEqual(migrated["model_version"], MODEL_VERSION)
@@ -512,7 +512,7 @@ class BrainTests(unittest.TestCase):
             self.assertEqual(migrated.checkpoint_status, "migrated_legacy_baseline")
             self.assertTrue(new_path.exists())
             payload = torch.load(new_path, map_location="cpu", weights_only=True)
-            self.assertEqual(payload["model_version"], 12)
+            self.assertEqual(payload["model_version"], 13)
             self.assertEqual(tuple(payload["action_names"]), ACTION_NAMES)
 
             for name in ("interact_entity", "attack_entity"):
