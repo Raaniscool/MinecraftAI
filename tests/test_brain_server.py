@@ -11,6 +11,7 @@ from pathlib import Path
 
 from brain.actions import ACTION_NAMES
 from brain.agent import BrainAgent
+from brain.encoder import OBSERVATION_SCHEMA_VERSION, OBSERVATION_SIZE
 from brain.server import BrainServer
 
 
@@ -124,6 +125,15 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             "payload": {"event_type": "death"},
                         })
                         self.assertTrue(reply["ok"])
+
+                        reply = send_message({
+                            **base,
+                            "message_type": "event",
+                            "sequence": 7,
+                            "sent_at_ms": 1_798_000_002_050,
+                            "payload": {"event_type": "run_ended"},
+                        })
+                        self.assertTrue(reply["ok"])
             finally:
                 server.shutdown()
                 server.server_close()
@@ -147,6 +157,24 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(transitions[0][2], 0)
                 self.assertEqual(transitions[1][0], 4)
                 self.assertEqual(transitions[1][2], 1)
+
+                decisions = connection.execute(
+                    """
+                    SELECT observation_sequence, policy_context_json
+                    FROM decisions
+                    ORDER BY observation_sequence
+                    """
+                ).fetchall()
+                self.assertEqual(len(decisions), 2)
+                policy_context = json.loads(decisions[0][1])
+                self.assertEqual(policy_context["encoder_schema_version"], OBSERVATION_SCHEMA_VERSION)
+                self.assertEqual(policy_context["observation_size"], OBSERVATION_SIZE)
+                self.assertTrue(policy_context["training_enabled"])
+                self.assertEqual(policy_context["seed"], 42)
+                self.assertEqual(policy_context["temperature"], 1.0)
+                self.assertIsInstance(policy_context["checkpoint_status"], str)
+                self.assertEqual(len(policy_context["memory_features"]), 10)
+                self.assertEqual(len(policy_context["entity_features"]), 32)
             finally:
                 connection.close()
 
