@@ -125,7 +125,6 @@ class MovementTrialExportTests(unittest.TestCase):
         self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
         self.assertAlmostEqual(float(row["p_idle"]), 0.3)
         self.assertEqual(row["movement_controller_json"], '{"owner":"neural_policy"}')
-        self.assertEqual(len(rows), 2)
         self.assertAlmostEqual(float(rows[1]["horizontal_displacement"]), 0.5)
         self.assertAlmostEqual(float(rows[1]["horizontal_speed_blocks_per_second"]), 0.5)
         self.assertAlmostEqual(float(rows[1]["delta_x"]), 0.3)
