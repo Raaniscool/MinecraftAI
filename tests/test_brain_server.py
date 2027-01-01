@@ -169,6 +169,10 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 policy_context = json.loads(decisions[0][1])
                 self.assertEqual(policy_context["encoder_schema_version"], OBSERVATION_SCHEMA_VERSION)
                 self.assertEqual(policy_context["observation_size"], OBSERVATION_SIZE)
+                self.assertTrue(policy_context["training_enabled"])
+                self.assertEqual(policy_context["seed"], 42)
+                self.assertEqual(policy_context["temperature"], 1.0)
+                self.assertIsInstance(policy_context["checkpoint_status"], str)
                 self.assertEqual(len(policy_context["memory_features"]), 10)
                 self.assertEqual(len(policy_context["entity_features"]), 32)
             finally:
