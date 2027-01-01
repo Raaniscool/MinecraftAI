@@ -154,8 +154,8 @@ class MovementTrialExportTests(unittest.TestCase):
         self.assertEqual(row["direction_reference"], "nearest_entity")
         self.assertAlmostEqual(float(row["direction_reference_bearing_degrees"]), 180.0)
         self.assertAlmostEqual(float(row["p_direct_horizontal_movement"]), 0.7)
-        self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_nearest_entity"]), 0.7)
-        self.assertAlmostEqual(float(row["p_direct_horizontal_toward_nearest_entity"]), 0.0)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_direction_reference"]), 0.7)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_toward_direction_reference"]), 0.0)
         self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
         self.assertAlmostEqual(float(row["p_idle"]), 0.3)
         policy_context = json.loads(row["policy_context_json"])
@@ -233,8 +233,8 @@ class MovementTrialExportTests(unittest.TestCase):
             row = next(csv.DictReader(handle))
         self.assertEqual(row["direction_reference"], "virtual_target")
         self.assertAlmostEqual(float(row["direction_reference_bearing_degrees"]), 180.0)
-        self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_nearest_entity"]), 0.7)
-        self.assertAlmostEqual(float(row["p_direct_horizontal_toward_nearest_entity"]), 0.0)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_direction_reference"]), 0.7)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_toward_direction_reference"]), 0.0)
 
     def test_directional_probability_mass_uses_body_control_mapping(self) -> None:
         probabilities = [0.0] * len(ACTION_NAMES)
