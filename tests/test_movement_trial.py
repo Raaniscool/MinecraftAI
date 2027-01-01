@@ -36,7 +36,8 @@ class MovementTrialExportTests(unittest.TestCase):
                 action_parameters_json TEXT NOT NULL,
                 duration_ticks INTEGER NOT NULL,
                 value_estimate REAL NOT NULL,
-                probabilities_json TEXT NOT NULL
+                probabilities_json TEXT NOT NULL,
+                policy_context_json TEXT NOT NULL DEFAULT '{}'
             );
             CREATE TABLE transitions (
                 agent_id TEXT NOT NULL,
@@ -105,10 +106,16 @@ class MovementTrialExportTests(unittest.TestCase):
         probabilities[ACTION_NAMES.index("idle")] = 0.3
         probabilities[ACTION_NAMES.index("sprint_jump")] = 0.7
         connection.execute(
-            "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 "agent-test", "run-test", 1, "sprint_jump", "{}",
                 8, 0.25, json.dumps(probabilities),
+                json.dumps({
+                    "encoder_schema_version": 9,
+                    "observation_size": 1000,
+                    "memory_features": [0.5] * 10,
+                    "entity_features": [0.25] * 32,
+                }),
             ),
         )
         connection.execute(
@@ -142,6 +149,10 @@ class MovementTrialExportTests(unittest.TestCase):
         self.assertAlmostEqual(float(row["nearest_entity_bearing_degrees"]), 180.0)
         self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
         self.assertAlmostEqual(float(row["p_idle"]), 0.3)
+        policy_context = json.loads(row["policy_context_json"])
+        self.assertEqual(policy_context["encoder_schema_version"], 9)
+        self.assertEqual(len(policy_context["memory_features"]), 10)
+        self.assertEqual(len(policy_context["entity_features"]), 32)
         self.assertEqual(row["movement_controller_json"], '{"owner":"neural_policy"}')
         self.assertAlmostEqual(float(rows[1]["horizontal_displacement"]), 0.5)
         self.assertAlmostEqual(float(rows[1]["horizontal_speed_blocks_per_second"]), 0.5)
@@ -168,6 +179,18 @@ class MovementTrialExportTests(unittest.TestCase):
         saved = json.loads((output / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["run_id"], "run-test")
         self.assertIn("Entity type IDs are exported", saved["notes"][0])
+
+    def test_exports_legacy_decisions_without_policy_context_column(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        connection.execute("ALTER TABLE decisions DROP COLUMN policy_context_json")
+        connection.commit()
+        output = self.root / "legacy-export"
+        export_run(connection, "run-test", output)
+        connection.close()
+
+        with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["policy_context_json"], "{}")
 
     def test_requires_agent_id_when_run_id_is_ambiguous(self) -> None:
         connection = sqlite3.connect(self.database_path)
