@@ -139,7 +139,7 @@ class MovementTrialExportTests(unittest.TestCase):
         connection = sqlite3.connect(self.database_path)
         connection.row_factory = sqlite3.Row
         output = self.root / "export"
-        summary = export_run(connection, "run-test", output)
+        summary = export_run(connection, "run-test", output, reference_target=(10.0, 2.0))
         connection.close()
 
         with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
@@ -151,6 +151,8 @@ class MovementTrialExportTests(unittest.TestCase):
         self.assertEqual(row["nearby_entity_total_count"], "1")
         self.assertEqual(row["selected_action"], "sprint_jump")
         self.assertAlmostEqual(float(row["nearest_entity_bearing_degrees"]), 180.0)
+        self.assertEqual(row["direction_reference"], "nearest_entity")
+        self.assertAlmostEqual(float(row["direction_reference_bearing_degrees"]), 180.0)
         self.assertAlmostEqual(float(row["p_direct_horizontal_movement"]), 0.7)
         self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_nearest_entity"]), 0.7)
         self.assertAlmostEqual(float(row["p_direct_horizontal_toward_nearest_entity"]), 0.0)
@@ -198,6 +200,41 @@ class MovementTrialExportTests(unittest.TestCase):
         with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual(rows[0]["policy_context_json"], "{}")
+
+    def test_virtual_reference_target_supports_no_entity_control_trial(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        observation = {
+            "position": {"x": 10.0, "y": 64.0, "z": -3.0},
+            "orientation": {"yaw": 0.0, "pitch": 0.0},
+            "velocity": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "nearby_entities": [],
+            "navigation": {"entity_count": 0, "pathfinder_active": False},
+        }
+        connection.execute(
+            "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)",
+            ("agent-test", "run-control", 1, "observation", 1000, json.dumps(observation)),
+        )
+        probabilities = [0.0] * len(ACTION_NAMES)
+        probabilities[ACTION_NAMES.index("idle")] = 0.3
+        probabilities[ACTION_NAMES.index("sprint_jump")] = 0.7
+        connection.execute(
+            "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "agent-test", "run-control", 1, "sprint_jump", "{}",
+                8, 0.25, json.dumps(probabilities), "{}",
+            ),
+        )
+        connection.commit()
+        output = self.root / "control-export"
+        export_run(connection, "run-control", output, reference_target=(10.0, 2.0))
+        connection.close()
+
+        with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
+            row = next(csv.DictReader(handle))
+        self.assertEqual(row["direction_reference"], "virtual_target")
+        self.assertAlmostEqual(float(row["direction_reference_bearing_degrees"]), 180.0)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_away_from_nearest_entity"]), 0.7)
+        self.assertAlmostEqual(float(row["p_direct_horizontal_toward_nearest_entity"]), 0.0)
 
     def test_directional_probability_mass_uses_body_control_mapping(self) -> None:
         probabilities = [0.0] * len(ACTION_NAMES)
