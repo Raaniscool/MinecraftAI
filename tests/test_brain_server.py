@@ -125,6 +125,15 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             "payload": {"event_type": "death"},
                         })
                         self.assertTrue(reply["ok"])
+
+                        reply = send_message({
+                            **base,
+                            "message_type": "event",
+                            "sequence": 7,
+                            "sent_at_ms": 1_798_000_002_050,
+                            "payload": {"event_type": "run_ended"},
+                        })
+                        self.assertTrue(reply["ok"])
             finally:
                 server.shutdown()
                 server.server_close()
