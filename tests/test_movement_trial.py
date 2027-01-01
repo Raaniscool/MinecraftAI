@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import csv
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from brain.actions import ACTION_NAMES
+from memory.movement_trial import export_run, open_readonly_database
+
+
+class MovementTrialExportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.database_path = self.root / "movement.sqlite3"
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        connection.executescript(
+            """
+            CREATE TABLE records (
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                message_type TEXT NOT NULL,
+                sent_at_ms INTEGER NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE decisions (
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL,
+                duration_ticks INTEGER NOT NULL,
+                value_estimate REAL NOT NULL,
+                probabilities_json TEXT NOT NULL
+            );
+            """
+        )
+        observation = {
+            "timestamp": "2026-12-31T20:00:00.000Z",
+            "position": {"x": 10.0, "y": 64.0, "z": -3.0},
+            "orientation": {"yaw": 0.0, "pitch": 0.0},
+            "velocity": {"x": 0.0, "y": 0.0, "z": -0.2},
+            "health": 20.0,
+            "hunger": 18.0,
+            "on_ground": True,
+            "nearby_entities": [{
+                "entity_id": 77,
+                "name": "zombie",
+                "type": "hostile",
+                "entity_type_id": 32,
+                "position": {"x": 10.0, "y": 64.0, "z": 2.0},
+                "distance": 5.0,
+            }],
+            "navigation": {
+                "paths": {"forward": {"status": "clear"}},
+                "pathfinder_active": False,
+                "movement_controller": {"owner": "neural_policy"},
+            },
+        }
+        connection.execute(
+            "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)",
+            ("agent-test", "run-test", 1, "observation", 1000, json.dumps(observation)),
+        )
+        event = {
+            "event_type": "policy_movement_stalled",
+            "action_name": "sprint_jump",
+            "observation_sequence": 1,
+            "timestamp": "2026-12-31T20:00:01.000Z",
+        }
+        connection.execute(
+            "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)",
+            ("agent-test", "run-test", 2, "event", 2000, json.dumps(event)),
+        )
+        probabilities = [0.0] * len(ACTION_NAMES)
+        probabilities[ACTION_NAMES.index("idle")] = 0.3
+        probabilities[ACTION_NAMES.index("sprint_jump")] = 0.7
+        connection.execute(
+            "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "agent-test", "run-test", 1, "sprint_jump", "{}",
+                8, 0.25, json.dumps(probabilities),
+            ),
+        )
+        connection.commit()
+        connection.close()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_exports_observation_entity_policy_probabilities_and_events(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        output = self.root / "export"
+        summary = export_run(connection, "run-test", output)
+        connection.close()
+
+        with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["nearest_entity_name"], "zombie")
+        self.assertEqual(row["nearest_entity_distance"], "5.0")
+        self.assertEqual(row["selected_action"], "sprint_jump")
+        self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
+        self.assertAlmostEqual(float(row["p_idle"]), 0.3)
+        self.assertEqual(row["movement_controller_json"], '{"owner":"neural_policy"}')
+
+        with (output / "events.csv").open(encoding="utf-8", newline="") as handle:
+            events = list(csv.DictReader(handle))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "policy_movement_stalled")
+        self.assertEqual(events[0]["observation_sequence"], "1")
+        self.assertEqual(summary["policy_movement_stall_events"], 1)
+        self.assertEqual(summary["decision_count"], 1)
+
+        saved = json.loads((output / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["run_id"], "run-test")
+        self.assertIn("Entity type IDs are exported", saved["notes"][0])
+
+    def test_requires_agent_id_when_run_id_is_ambiguous(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        connection.execute(
+            "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?)",
+            ("second-agent", "run-test", 1, "event", 1000, '{"event_type":"run_started"}'),
+        )
+        connection.commit()
+        with self.assertRaisesRegex(ValueError, "multiple agents"):
+            export_run(connection, "run-test", self.root / "ambiguous")
+        connection.close()
+
+    def test_readonly_connection_rejects_writes(self) -> None:
+        connection = open_readonly_database(self.database_path)
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                connection.execute("DELETE FROM records")
+        finally:
+            connection.close()
+
+    def test_unknown_run_is_reported_without_creating_output(self) -> None:
+        connection = sqlite3.connect(self.database_path)
+        output = self.root / "missing"
+        with self.assertRaisesRegex(ValueError, "No recorded messages"):
+            export_run(connection, "missing-run", output)
+        self.assertFalse(output.exists())
+        connection.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
