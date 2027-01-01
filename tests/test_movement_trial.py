@@ -38,6 +38,17 @@ class MovementTrialExportTests(unittest.TestCase):
                 value_estimate REAL NOT NULL,
                 probabilities_json TEXT NOT NULL
             );
+            CREATE TABLE transitions (
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                next_observation_sequence INTEGER,
+                action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL,
+                reward REAL NOT NULL,
+                reward_components_json TEXT NOT NULL,
+                done INTEGER NOT NULL
+            );
             """
         )
         observation = {
@@ -100,6 +111,13 @@ class MovementTrialExportTests(unittest.TestCase):
                 8, 0.25, json.dumps(probabilities),
             ),
         )
+        connection.execute(
+            "INSERT INTO transitions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "agent-test", "run-test", 1, 3, "sprint_jump", "{}",
+                0.79, json.dumps({"discovery": 1.0, "movement_stall": -0.2, "step_cost": -0.01}), 0,
+            ),
+        )
         connection.commit()
         connection.close()
 
@@ -137,6 +155,15 @@ class MovementTrialExportTests(unittest.TestCase):
         self.assertEqual(events[0]["observation_sequence"], "1")
         self.assertEqual(summary["policy_movement_stall_events"], 1)
         self.assertEqual(summary["decision_count"], 1)
+        self.assertEqual(summary["transition_count"], 1)
+        self.assertAlmostEqual(summary["total_transition_reward"], 0.79)
+        self.assertAlmostEqual(summary["reward_component_sums"]["discovery"], 1.0)
+        self.assertAlmostEqual(summary["reward_component_sums"]["movement_stall"], -0.2)
+        with (output / "transitions.csv").open(encoding="utf-8", newline="") as handle:
+            transitions = list(csv.DictReader(handle))
+        self.assertEqual(len(transitions), 1)
+        self.assertEqual(transitions[0]["action_name"], "sprint_jump")
+        self.assertEqual(transitions[0]["next_observation_sequence"], "3")
 
         saved = json.loads((output / "summary.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["run_id"], "run-test")
