@@ -96,6 +96,11 @@ EVENT_COLUMNS = [
     "event_type", "observation_sequence", "action_name", "controller", "details_json",
 ]
 
+TRANSITION_COLUMNS = [
+    "run_id", "agent_id", "observation_sequence", "next_observation_sequence",
+    "action_name", "action_parameters_json", "reward", "reward_components_json", "done",
+]
+
 
 def export_run(
     connection: sqlite3.Connection,
@@ -146,6 +151,16 @@ def export_run(
         """,
         (agent_id, run_id),
     ).fetchall()
+    transitions = connection.execute(
+        """
+        SELECT observation_sequence, next_observation_sequence, action_name,
+               action_parameters_json, reward, reward_components_json, done
+        FROM transitions
+        WHERE agent_id = ? AND run_id = ?
+        ORDER BY observation_sequence
+        """,
+        (agent_id, run_id),
+    ).fetchall()
     decisions_by_sequence = {
         int(row["observation_sequence"]): row for row in decisions
     }
@@ -154,11 +169,14 @@ def export_run(
     destination.mkdir(parents=True, exist_ok=True)
     observation_path = destination / "observations.csv"
     event_path = destination / "events.csv"
+    transition_path = destination / "transitions.csv"
     summary_path = destination / "summary.json"
 
     event_counts: Counter[str] = Counter()
     action_counts: Counter[str] = Counter()
     entity_type_counts: Counter[str] = Counter()
+    reward_component_sums: Counter[str] = Counter()
+    total_reward = 0.0
     observation_count = 0
     observations_with_entities = 0
     stall_count = 0
@@ -317,6 +335,30 @@ def export_run(
                 "details_json": _json(payload),
             })
 
+    with transition_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=TRANSITION_COLUMNS)
+        writer.writeheader()
+        for transition in transitions:
+            components = _object(_decode_json(transition["reward_components_json"], {}))
+            reward = _finite(transition["reward"])
+            if reward is not None:
+                total_reward += reward
+            for name, value in components.items():
+                numeric = _finite(value)
+                if numeric is not None:
+                    reward_component_sums[str(name)] += numeric
+            writer.writerow({
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "observation_sequence": transition["observation_sequence"],
+                "next_observation_sequence": transition["next_observation_sequence"],
+                "action_name": transition["action_name"],
+                "action_parameters_json": transition["action_parameters_json"],
+                "reward": transition["reward"],
+                "reward_components_json": transition["reward_components_json"],
+                "done": transition["done"],
+            })
+
     summary = {
         "run_id": run_id,
         "agent_id": agent_id,
@@ -324,6 +366,12 @@ def export_run(
         "observation_count": observation_count,
         "observations_with_nearby_entities": observations_with_entities,
         "decision_count": len(decisions),
+        "transition_count": len(transitions),
+        "total_transition_reward": round(total_reward, 6),
+        "reward_component_sums": {
+            name: round(value, 6)
+            for name, value in sorted(reward_component_sums.items())
+        },
         "action_counts": dict(sorted(action_counts.items())),
         "event_counts": dict(sorted(event_counts.items())),
         "entity_type_observation_counts": dict(sorted(entity_type_counts.items())),
@@ -336,6 +384,7 @@ def export_run(
         "outputs": {
             "observations_csv": str(observation_path),
             "events_csv": str(event_path),
+            "transitions_csv": str(transition_path),
             "summary_json": str(summary_path),
         },
         "notes": [
