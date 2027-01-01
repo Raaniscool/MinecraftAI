@@ -269,7 +269,7 @@ def export_diagnostics(
         label = re.sub(r"[^A-Za-z0-9_.-]+", "-", run_ids[0])
         if len(run_ids) > 1:
             label += f"-plus-{len(run_ids) - 1}-runs"
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         output_path = destination / f"minebrain-diagnostics-{label}-{stamp}.zip"
 
         event_types: Counter[str] = Counter()
@@ -321,6 +321,11 @@ def export_diagnostics(
             _write_jsonl(archive, "transitions.jsonl", transition_rows)
             _write_jsonl(archive, "training_updates.jsonl", training_rows)
             _write_jsonl(archive, "runs.jsonl", selected_runs)
+            if "agents" in tables:
+                _write_jsonl(
+                    archive, "agents.jsonl",
+                    _scoped_table_rows(connection, "agents", agent_id, run_ids),
+                )
 
             for table in tables:
                 if table in CORE_TABLES:

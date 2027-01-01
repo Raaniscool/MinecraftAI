@@ -94,14 +94,12 @@ class DiagnosticExportTests(unittest.TestCase):
             })),
         )
         self.connection.execute(
-            "INSERT INTO decisions VALUES (NULL, ?, ?, 1, 'investigate', '{}', 1, 0.25, '[1.0]', "
-            "'{\\"encoder_schema_version\\":10}', ?)",
-            (agent_id, run_id, started_at),
+            "INSERT INTO decisions VALUES (NULL, ?, ?, 1, 'investigate', '{}', 1, 0.25, '[1.0]', ?, ?)",
+            (agent_id, run_id, '{"encoder_schema_version":10}', started_at),
         )
         self.connection.execute(
-            "INSERT INTO transitions VALUES (NULL, ?, ?, 1, NULL, 0, 'investigate', '{}', "
-            "-0.2, 0.25, 0.5, '{\\"exploration\\":0.5}', 1, ?)",
-            (agent_id, run_id, started_at),
+            "INSERT INTO transitions VALUES (NULL, ?, ?, 1, NULL, 0, 'investigate', '{}', -0.2, 0.25, 0.5, ?, 1, ?)",
+            (agent_id, run_id, '{"exploration":0.5}', started_at),
         )
         self.connection.execute(
             "INSERT INTO training_updates VALUES (NULL, ?, ?, 1, 32, 32, 0.1, 0.2, 0.3, "

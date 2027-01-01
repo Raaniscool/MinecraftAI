@@ -49,6 +49,7 @@ Checkpoint inclusion is optional and capped at 128 MiB total. Hashes and file me
 - decisions.jsonl: selected policy actions, parameters, action probabilities, and stored policy context.
 - transitions.jsonl: action/reward/next-observation links and reward components.
 - training_updates.jsonl: PPO training metrics.
+- agents.jsonl: exported agent identity metadata.
 - runs.jsonl: run start/end metadata.
 - tables/: every remaining agent/run-scoped memory table, including entity associations and important episodes where present.
 - schema.sql: table and index definitions.
