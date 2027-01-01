@@ -42,7 +42,7 @@ The current movement authority has neural-policy and pathfinder owners. There is
 
 Nearby entities receive exposure counts. They are not automatically labelled dangerous because they are nearby. When Mineflayer reports an explicit damage source, the memory system can associate that entity registry ID with observed harm. The encoder can then expose the persisted statistical association features to the policy on later observations.
 
-This is a persisted statistical memory association, not proof that PPO changed its weights or that the association is causal. The association may be absent or uncertain for an entity the agent has never experienced. In frozen evaluation, the model weights remain fixed even though the memory database can still update.
+The association is keyed by entity registry type ID, so instances of the same type share statistics. Each nearby-entity slot contributes four policy features: harm probability, confidence, recalled-episode salience, and recalled-episode frequency. The policy also receives ten aggregate memory summary features covering risk, confidence, unknown-entity fraction, damage, recent harm, recurrence, and episode statistics. These are persisted statistical memory inputs, not proof that PPO changed its weights or that the association is causal. An unseen type starts with a neutral 0.5 harm probability and zero confidence. In frozen evaluation, the model weights remain fixed even though the memory database can still update.
 
 ### Exploration reward
 
