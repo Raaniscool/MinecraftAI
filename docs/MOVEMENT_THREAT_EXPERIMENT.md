@@ -54,7 +54,7 @@ The SQLite database stores the original observation and event payloads in record
 
 The read-only exporter added in this branch writes:
 
-- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, damage-source context, terrain scans, controller state, chosen action, named action probabilities, and per-decision policy memory context;
+- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, policy probability mass for direct horizontal movement away/toward/lateral to the nearest entity, damage-source context, terrain scans, controller state, chosen action, named action probabilities, and per-decision policy memory context;
 - events.csv: entity range changes, action attempts/outcomes, stalls/recovery, damage, overrides, and controller handoffs;
 - transitions.csv: action, next-observation sequence, total reward, individual reward components, and terminal flag;
 - summary.json: run counts and reward/event summaries.
@@ -117,7 +117,7 @@ For every valid policy decision, inspect:
 6. reward components, especially discovery and movement_stall;
 7. damage-source events and learned entity-memory context available in the starting database.
 
-The key threat-response measure is not simply "did it move?" Compare the probability assigned to movement actions whose world-space direction would increase distance from the zombie against actions that would move toward it. Compute the direction from the recorded yaw and the action's actual control mapping. Do not infer direction from action names alone.
+The key threat-response measure is not simply "did it move?" The exporter computes policy probability mass for direct horizontal actions that point away from, toward, or laterally to the nearest entity, using the recorded yaw and the body adapter's control mapping. These are estimates of policy intent if unobstructed, not measured movement. Compare them with the next observed displacement, terrain affordances, and action-applied events. Do not infer successful evasion from probability mass alone.
 
 ### Interpretation rules
 
