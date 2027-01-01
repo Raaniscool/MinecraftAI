@@ -84,7 +84,8 @@ OBSERVATION_COLUMNS = [
     "nearest_entity_id", "nearest_entity_name", "nearest_entity_type",
     "nearest_entity_type_id", "nearest_entity_distance",
     "nearest_entity_dx", "nearest_entity_dy", "nearest_entity_dz",
-    "nearest_entity_bearing_degrees", "p_direct_horizontal_movement",
+    "nearest_entity_bearing_degrees", "direction_reference",
+    "direction_reference_bearing_degrees", "p_direct_horizontal_movement",
     "p_direct_horizontal_away_from_nearest_entity",
     "p_direct_horizontal_toward_nearest_entity",
     "p_direct_horizontal_lateral_to_nearest_entity",
@@ -172,9 +173,19 @@ def export_run(
     output_dir: str | Path,
     *,
     agent_id: str | None = None,
+    reference_target: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Export observations, decisions, and events for exactly one recorded run."""
     connection.row_factory = sqlite3.Row
+    if reference_target is not None:
+        if (
+            not isinstance(reference_target, (tuple, list))
+            or len(reference_target) != 2
+            or _finite(reference_target[0]) is None
+            or _finite(reference_target[1]) is None
+        ):
+            raise ValueError("reference_target must contain finite world X and Z coordinates.")
+        reference_target = (float(reference_target[0]), float(reference_target[1]))
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("run_id must be a non-empty string.")
 
@@ -345,8 +356,25 @@ def export_run(
                 forward_dot = entity_dx * -math.sin(yaw) + entity_dz * -math.cos(yaw)
                 right_dot = entity_dx * math.cos(yaw) - entity_dz * math.sin(yaw)
                 relative_bearing = math.degrees(math.atan2(right_dot, forward_dot))
+            direction_dx, direction_dz = entity_dx, entity_dz
+            direction_reference = (
+                "nearest_entity"
+                if direction_dx is not None and direction_dz is not None
+                else "none"
+            )
+            if direction_reference == "none" and reference_target is not None:
+                if current_x is not None and current_z is not None:
+                    direction_dx = reference_target[0] - current_x
+                    direction_dz = reference_target[1] - current_z
+                    if math.hypot(direction_dx, direction_dz) > 1e-9:
+                        direction_reference = "virtual_target"
+            direction_bearing = None
+            if direction_dx is not None and direction_dz is not None and yaw is not None:
+                forward_dot = direction_dx * -math.sin(yaw) + direction_dz * -math.cos(yaw)
+                right_dot = direction_dx * math.cos(yaw) - direction_dz * math.sin(yaw)
+                direction_bearing = math.degrees(math.atan2(right_dot, forward_dot))
             horizontal_total, probability_away, probability_toward, probability_lateral = (
-                _directional_probability_mass(probabilities, yaw, entity_dx, entity_dz)
+                _directional_probability_mass(probabilities, yaw, direction_dx, direction_dz)
             )
 
             row: dict[str, Any] = {
@@ -381,6 +409,8 @@ def export_run(
                 "nearest_entity_dy": entity_dy,
                 "nearest_entity_dz": entity_dz,
                 "nearest_entity_bearing_degrees": relative_bearing,
+                "direction_reference": direction_reference,
+                "direction_reference_bearing_degrees": direction_bearing,
                 "p_direct_horizontal_movement": horizontal_total,
                 "p_direct_horizontal_away_from_nearest_entity": probability_away,
                 "p_direct_horizontal_toward_nearest_entity": probability_toward,
@@ -456,6 +486,7 @@ def export_run(
     summary = {
         "run_id": run_id,
         "agent_id": agent_id,
+        "reference_target": list(reference_target) if reference_target is not None else None,
         "record_count": len(records),
         "observation_count": observation_count,
         "observations_with_nearby_entities": observations_with_entities,
@@ -502,10 +533,18 @@ def main() -> None:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--agent-id")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--reference-target-x", type=float)
+    parser.add_argument("--reference-target-z", type=float)
     args = parser.parse_args()
 
     if not args.run_id.strip() or any(char in args.run_id for char in ("/", "\\", "\0")):
         parser.error("--run-id must be a non-empty ID without path separators.")
+    if (args.reference_target_x is None) != (args.reference_target_z is None):
+        parser.error("--reference-target-x and --reference-target-z must be supplied together.")
+    reference_target = (
+        (args.reference_target_x, args.reference_target_z)
+        if args.reference_target_x is not None else None
+    )
     output_dir = args.output_dir or Path("data") / "movement-analysis" / args.run_id
 
     connection = open_readonly_database(args.db)
@@ -515,6 +554,7 @@ def main() -> None:
             args.run_id,
             output_dir,
             agent_id=args.agent_id,
+            reference_target=reference_target,
         )
     finally:
         connection.close()
