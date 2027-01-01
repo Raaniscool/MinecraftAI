@@ -80,7 +80,7 @@ The memory database can change during evaluation because cognitive associations 
 
 For a Windows PowerShell session, after stopping the brain, one verified backup command for a trial copy is:
 
-    python -c "import sqlite3; from pathlib import Path; source=sqlite3.connect(r'data\\minebrain_memory.sqlite3'); path=Path(r'data\\movement-trials\\trial-a.sqlite3'); path.parent.mkdir(parents=True, exist_ok=True); target=sqlite3.connect(path); source.backup(target); target.close(); source.close()"
+    python -c "import sqlite3; from pathlib import Path; source=sqlite3.connect(r'data\minebrain_memory.sqlite3'); path=Path(r'data\movement-trials\trial-a.sqlite3'); path.parent.mkdir(parents=True, exist_ok=True); target=sqlite3.connect(path); source.backup(target); target.close(); source.close()"
 
 Repeat from the same untouched source database for every trial. Do not use the database from the previous trial as the source for the next one.
 
