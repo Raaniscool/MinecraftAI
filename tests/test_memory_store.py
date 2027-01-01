@@ -104,15 +104,24 @@ class MemoryStoreTests(unittest.TestCase):
             "duration_ticks": 8,
             "value_estimate": 0.0,
             "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
+            "policy_context": {
+                "encoder_schema_version": 9,
+                "memory_features": [0.5] * 10,
+                "entity_features": [0.25] * 32,
+            },
         }
         record_decision(
             self.connection, "minebrain-test", "run-test-001", 1, decision
         )
         row = self.connection.execute(
-            "SELECT action_name, duration_ticks FROM decisions"
+            "SELECT action_name, duration_ticks, policy_context_json FROM decisions"
         ).fetchone()
         self.assertEqual(row["action_name"], "forward")
         self.assertEqual(row["duration_ticks"], 8)
+        policy_context = json.loads(row["policy_context_json"])
+        self.assertEqual(policy_context["encoder_schema_version"], 9)
+        self.assertEqual(len(policy_context["memory_features"]), 10)
+        self.assertEqual(len(policy_context["entity_features"]), 32)
 
     def test_rejects_non_allowlisted_decision(self) -> None:
         observation = self.make_message(
@@ -380,6 +389,40 @@ class MemoryStoreTests(unittest.TestCase):
             self.assertEqual(legacy.execute("PRAGMA foreign_key_check").fetchall(), [])
         finally:
             legacy.close()
+
+    def test_schema_v6_adds_policy_context_without_losing_decisions(self) -> None:
+        legacy_path = Path(self.temp_dir.name) / "legacy_v6.sqlite3"
+        legacy = open_database(legacy_path)
+        observation = self.make_message("observation", 1, {"health": 20, "hunger": 20})
+        record_message(legacy, observation)
+        decision = {
+            "action_name": "forward",
+            "duration_ticks": 8,
+            "value_estimate": 0.0,
+            "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
+        }
+        record_decision(legacy, "minebrain-test", "run-test-001", 1, decision)
+        legacy.execute("ALTER TABLE decisions DROP COLUMN policy_context_json")
+        legacy.execute("PRAGMA user_version = 6")
+        legacy.close()
+
+        upgraded = open_database(legacy_path)
+        try:
+            self.assertEqual(
+                upgraded.execute("PRAGMA user_version").fetchone()[0],
+                SCHEMA_VERSION,
+            )
+            columns = {
+                row["name"] for row in upgraded.execute("PRAGMA table_info(decisions)")
+            }
+            self.assertIn("policy_context_json", columns)
+            row = upgraded.execute(
+                "SELECT action_name, policy_context_json FROM decisions"
+            ).fetchone()
+            self.assertEqual(row["action_name"], "forward")
+            self.assertEqual(row["policy_context_json"], "{}")
+        finally:
+            upgraded.close()
 
     def test_rejects_unsupported_protocol(self) -> None:
         message = self.make_message("event", 1, {"event_type": "spawned"})
