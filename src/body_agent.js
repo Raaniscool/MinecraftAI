@@ -21,6 +21,7 @@ const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
 const { formatBodyLog } = require("./body_log");
 const { recordCommandFailure, clearCommandFailure } = require("./user_command_retry");
 const { normalizeStatusEffect, readStatusEffects } = require("./status_effects");
+const { readFluidEnvironment } = require("./environment_perception");
 const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
 const { toInteractabilityRequest } = require("./interaction_action_adapter");
 const { createCraftingAutonomy } = require("./crafting_autonomy");
@@ -171,7 +172,8 @@ function readDeathEnvironmentSnapshot() {
       is_day: bot.time && typeof bot.time.isDay === "boolean"
         ? bot.time.isDay
         : (fallback ? fallback.is_day : null),
-      weather: bot.isRaining ? "rain" : "clear"
+      weather: bot.isRaining ? "rain" : "clear",
+      ...readFluidEnvironment(bot)
     };
   } catch {
     return fallback;
@@ -1201,6 +1203,7 @@ function getObservation() {
   const position = bot.entity.position;
   const blockBelow = bot.blockAt(position.offset(0, -1, 0));
   const velocity = bot.entity.velocity || { x: 0, y: 0, z: 0 };
+  const fluidEnvironment = readFluidEnvironment(bot);
 
   const nearbyEntitiesAll = Object.values(bot.entities)
     .filter(entity => {
@@ -1284,7 +1287,8 @@ function getObservation() {
       is_day: bot.time && typeof bot.time.isDay === "boolean"
         ? bot.time.isDay
         : null,
-      weather: bot.isRaining ? "rain" : "clear"
+      weather: bot.isRaining ? "rain" : "clear",
+      ...fluidEnvironment
     },
 
     inventory: createInventorySnapshot(bot),
