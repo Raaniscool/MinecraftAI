@@ -107,6 +107,7 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/NEURAL_POLICY_AUTHORITY.md` — decision boundaries, capabilities, removed scripted selectors, and validation standards.
 - `docs/COGNITIVE_ARCHITECTURE_RESEARCH.md` — audit of the current policy, memory, world model, and a staged recurrent/model-based planning research plan.
 - `docs/PROBLEM_SOLVING_BENCHMARK.md` — reproducible obstacle-solving, transfer, and learning evaluation protocol.
+- `docs/PROBLEM_SOLVING_BENCHMARK_USAGE.md` — quickstart for analyzing diagnostic ZIPs and keeping evaluator labels separate.
 - `src/interactability.js` and `src/interaction_action_adapter.js` — bounded block/window observations and verified Mineflayer interaction calls.
 - `brain/actions.py`, `brain/encoder.py`, `brain/model.py`, and `brain/agent.py` — neural action vocabulary, affordance masks, structured observation encoder, and conditional action-parameter heads.
 - `brain/ppo.py` and `brain/rewards.py` — PPO trainer and the current spatial exploration objective.
@@ -122,6 +123,14 @@ The body and brain already persist complete observations, events, policy decisio
 ~~~
 
 For an isolated test database, pass -DatabasePath "data\movement-trials\perception-test.sqlite3". The exporter creates a timestamped ZIP in diagnostics; see [diagnostic export documentation](docs/DIAGNOSTIC_EXPORT.md) for run selection and archive contents. Export is read-only and does not alter agent behavior.
+
+To analyze an exported run, use:
+
+~~~powershell
+.\tools\analyze-problem-solving.ps1 -DiagnosticsZip "diagnostics\minebrain-diagnostics-....zip"
+~~~
+
+The analyzer writes a report, decision timeline, and evaluator-annotation template. Escape labels are supplied after a trial and never enter MINEBRAIN's policy observations or rewards. See [problem-solving benchmark usage](docs/PROBLEM_SOLVING_BENCHMARK_USAGE.md).
 
 ## Fast-track first prototype
 
