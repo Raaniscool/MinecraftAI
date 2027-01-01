@@ -106,9 +106,10 @@ class DiagnosticExportTests(unittest.TestCase):
             "0.01, 0.05, 0.4, 12.8, ?)",
             (agent_id, run_id, started_at),
         )
+        entity_type_id = 50 if timestamp == 2000 else 51 if timestamp == 1000 else 60
         self.connection.execute(
-            "INSERT INTO entity_associations VALUES (?, 50, 2, 1, 1.5, 0, ?)",
-            (agent_id, timestamp),
+            "INSERT INTO entity_associations VALUES (?, ?, 2, 1, 1.5, 0, ?)",
+            (agent_id, entity_type_id, timestamp),
         )
 
     def test_exports_full_run_records_and_agent_memory(self) -> None:
@@ -135,8 +136,13 @@ class DiagnosticExportTests(unittest.TestCase):
             self.assertFalse(observation["payload"]["environment"]["is_in_water"])
             decision = json.loads(archive.read("decisions.jsonl").decode().strip())
             self.assertEqual(decision["policy_context"]["encoder_schema_version"], 10)
-            association = json.loads(archive.read("tables/entity_associations.jsonl").decode().strip())
-            self.assertEqual(association["entity_type_id"], 50)
+            associations = [
+                json.loads(line)
+                for line in archive.read("tables/entity_associations.jsonl").decode().splitlines()
+            ]
+            # Entity associations are agent-wide memory, so both runs for this
+            # agent are included. The other agent's row must not leak into export.
+            self.assertEqual({row["entity_type_id"] for row in associations}, {50, 51})
 
     def test_defaults_to_latest_run_and_does_not_leak_other_agents(self) -> None:
         path = export_diagnostics(self.database, agent_id="minebrain-001", output_dir=self.output)
