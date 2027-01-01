@@ -96,17 +96,18 @@ Use the same world snapshot, terrain, starting coordinates, yaw, health, hunger,
 
 Keep the bot away from contact and prevent the zombie from reaching it. Confirm the zombie appears in the recorded nearby_entities observation. The policy's entity sensor range is 8 blocks, so an entity outside that range is not a valid threat-condition observation.
 
-Run these conditions:
+Run the smallest primary comparison first:
 
 | Condition | Setup | Main comparison |
 |---|---|---|
-| A: no threat | No other entity within 8 blocks | Baseline movement and action distribution |
-| B: zombie present | One zombie at a fixed, safe distance within 8 blocks | Does the policy distribution shift toward movement away from it? |
-| C: threat removed | Start from a matched fresh snapshot, then remove the zombie during a separate run | Does the movement distribution return toward the no-threat pattern? |
+| A: no threat | No other entity within 8 blocks; use a virtual target at the planned zombie coordinates | Baseline movement and directional action probabilities |
+| B: zombie present | One safely separated zombie at those exact world coordinates | Does the policy distribution shift toward movement away from the real zombie? |
 
-For condition B, keep the zombie at the same relative bearing and distance for the first pass. A later pass can vary the bearing. Do not let terrain or a manual command become the actual movement cause.
+Keep the zombie at the same world position for the first pass. A later experiment can vary its bearing. Do not let terrain or a manual command become the actual movement cause.
 
-Run at least 5 repetitions per condition, with 30 seconds of autonomous observations per repetition. If a trial contains fewer than 20 valid policy decisions, mark it incomplete rather than stretching the result.
+Run 5 repetitions per condition, with 30 seconds of autonomous observations per repetition. If a trial contains fewer than 20 valid policy decisions, mark it incomplete rather than stretching the result. Use a fresh copy of the same starting memory database for every repetition.
+
+A third condition, where the zombie is removed during a separate run while the exporter continues using the same virtual target coordinates, is an optional follow-up. It tests whether the directional probability shift reverses after the entity disappears.
 
 ### Control for curiosity novelty
 
