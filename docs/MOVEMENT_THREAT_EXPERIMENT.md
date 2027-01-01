@@ -54,7 +54,7 @@ The SQLite database stores the original observation and event payloads in record
 
 The read-only exporter added in this branch writes:
 
-- observations.csv: position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, policy probability mass for direct horizontal movement away/toward/lateral to the direction reference, damage-source context, environment, curiosity inputs, terrain scans, controller state, chosen action, named action probabilities, and per-decision policy memory context;
+- observations.csv: the full raw observation JSON plus extracted position, heading, velocity, horizontal displacement/speed, nearby entities, entity bearing relative to the bot, policy probability mass for direct horizontal movement away/toward/lateral to the direction reference, and per-decision policy memory/runtime context;
 - events.csv: entity range changes, action attempts/outcomes, stalls/recovery, damage, overrides, and controller handoffs;
 - transitions.csv: action, next-observation sequence, total reward, individual reward components, and terminal flag;
 - summary.json: run counts and reward/event summaries.
