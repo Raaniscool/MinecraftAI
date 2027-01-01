@@ -96,10 +96,13 @@ The evaluator should report escape success as a boolean plus the decision index 
 ### Baseline repeatability
 
 1. Freeze and hash the current v13 checkpoint and source commit.
-2. Create the exact PS-01 world layout.
-3. Run at least 20 independent trials, resetting the body and world to the same defined initial condition between trials.
-4. Use recorded random seeds. Preserve the complete diagnostic data from every trial, including failures.
-5. Repeat on at least one held-out layout before drawing a generalization conclusion.
+2. Snapshot the pre-test memory/database state and record the snapshot hash.
+3. Create the exact PS-01 world layout.
+4. Run at least 20 independent trials. Each strictly independent baseline trial must start from the same policy checkpoint and the same pre-test memory snapshot, using an isolated database copy so earlier test trials cannot teach later ones.
+5. Use recorded random seeds and unique run/trial IDs. Preserve the complete diagnostic data from every trial, including failures.
+6. Repeat on at least one held-out layout before drawing a generalization conclusion.
+
+Do not reuse a single evolving memory database for the independent baseline trials. That would turn a repeatability test into an uncontrolled learning experiment. The separate learning-over-repetition track below is where retained memory and ongoing learning should be allowed to change between attempts.
 
 The first 20 trials are a starting measurement, not a universal statistical guarantee. Increase the sample count if the results are noisy or if the decision is important.
 
