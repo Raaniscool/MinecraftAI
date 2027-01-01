@@ -67,15 +67,15 @@ class ProblemSolvingBenchmarkTests(unittest.TestCase):
              "duration_ticks": 2, "value_estimate": 0.2, "probabilities": []},
         ]
         events = [
-            {"run_id": "run-a", "sequence": 4,
+            {"run_id": "run-a", "sequence": 2,
              "payload": {"event_type": "neural_action_attempted", "action_name": "jump"}},
-            {"run_id": "run-a", "sequence": 5,
+            {"run_id": "run-a", "sequence": 3,
              "payload": {"event_type": "neural_action_outcome", "action_name": "jump", "success": True}},
             {"run_id": "run-a", "sequence": 6,
              "payload": {"event_type": "neural_action_outcome", "action_name": "jump", "success": False}},
         ]
         transitions = [
-            {"run_id": "run-a", "observation_sequence": 1, "next_observation_sequence": 2,
+            {"run_id": "run-a", "observation_sequence": 1, "next_observation_sequence": 4,
              "action_name": "jump", "reward": 0.25, "reward_components": {"discovery": 0.5}},
             {"run_id": "run-a", "observation_sequence": 4, "next_observation_sequence": 9,
              "action_name": "jump", "reward": -0.05, "reward_components": {"step_cost": -0.05}},
