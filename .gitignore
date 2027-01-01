@@ -52,3 +52,6 @@ replay_buffer/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Generated diagnostic archives
+diagnostics/
