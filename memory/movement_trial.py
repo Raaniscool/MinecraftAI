@@ -105,6 +105,7 @@ def export_run(
     agent_id: str | None = None,
 ) -> dict[str, Any]:
     """Export observations, decisions, and events for exactly one recorded run."""
+    connection.row_factory = sqlite3.Row
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("run_id must be a non-empty string.")
 
