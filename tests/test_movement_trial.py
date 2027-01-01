@@ -115,11 +115,11 @@ class MovementTrialExportTests(unittest.TestCase):
 
         with (output / "observations.csv").open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 2)
         row = rows[0]
         self.assertEqual(row["nearest_entity_name"], "zombie")
         self.assertEqual(row["nearest_entity_distance"], "5.0")
-        self.assertEqual(row["nearest_entity_total_count"], "1")
+        self.assertEqual(row["nearby_entity_total_count"], "1")
         self.assertEqual(row["selected_action"], "sprint_jump")
         self.assertAlmostEqual(float(row["nearest_entity_bearing_degrees"]), 180.0)
         self.assertAlmostEqual(float(row["p_sprint_jump"]), 0.7)
