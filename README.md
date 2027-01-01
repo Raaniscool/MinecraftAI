@@ -90,17 +90,25 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `docs/DECISIONS.md` — architecture decision records and alternatives.
 - `docs/LOCAL_SERVER_SETUP.md` — local Minecraft 1.21.11 server setup and verification.
 - `docs/FAST_TRACK_PROTOTYPE.md` — run and test the first neural-control prototype.
+- `docs/MOVEMENT_CONTROL_AND_RECOVERY.md` — neural movement authority, explicit-destination pathfinding, and terrain sensing.
+- `docs/HIERARCHICAL_MEMORY.md` — working, episodic, semantic, and procedural memory, compact consolidation, and v5-to-v6 migration.
 - `docs/LEARNING_EXPERIMENT.md` — reward design, PPO settings, checkpoint separation, and evaluation steps.
-- `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — common-block catalog, autonomous resource selection, marker placement, limits, and tests.
-- `brain/ppo.py` and `brain/rewards.py` — PPO trainer and spatial exploration objective.
-- `brain/` — observation encoder, ActorCritic network, policy sampler, and local decision server.
+- `docs/AUTONOMOUS_BLOCK_ACTIONS.md` — resource perception, neural-selected block actions, explicit manual commands, limits, and tests.
+- `docs/CURIOSITY_AND_CRAFTING.md` — curiosity, crafting, entity interaction, policy authority, and current limitations.
+- `docs/INTERACTABILITY.md` — neural inventory/container actions, observation schema, support matrix, validation, and next steps.
+- `docs/NEURAL_POLICY_AUTHORITY.md` — decision boundaries, capabilities, removed scripted selectors, and validation standards.
+- `src/interactability.js` and `src/interaction_action_adapter.js` — bounded block/window observations and verified Mineflayer interaction calls.
+- `brain/actions.py`, `brain/encoder.py`, `brain/model.py`, and `brain/agent.py` — neural action vocabulary, affordance masks, structured observation encoder, and conditional action-parameter heads.
+- `brain/ppo.py` and `brain/rewards.py` — PPO trainer and the current spatial exploration objective.
+- `memory/` — SQLite memory schema, recorder, and inspection utility.
+- `tests/` and `tests_python/` — JavaScript body-adapter tests and Python neural/memory tests.
 - `memory/` — SQLite memory schema, recorder, and inspection utility.
 
 ## Fast-track first prototype
 
 The first integrated prototype is being built as a vertical slice rather than waiting for every phase to finish in strict order. The current implementation adds a CPU ActorCritic policy, a local two-way Node/Python bridge, allowlisted primitive movement, SQLite decision recording, and a separate initial model checkpoint. See [Fast-track prototype instructions](docs/FAST_TRACK_PROTOTYPE.md) for setup and tests.
 
-The first version now includes a PPO learning path. The original v1 untrained checkpoint is preserved, a new schema-v2 baseline is stored separately, and PPO writes trained weights/optimizer state to its own checkpoint. The objective rewards new 4×4 horizontal world cells, with small step and damage costs. This tests a narrow exploration behavior; it does not establish general Minecraft competence.
+The first version now includes a PPO learning path. The original v1 untrained checkpoint is preserved, a new schema-v2 baseline is stored separately, and PPO writes trained weights/optimizer state to its own checkpoint. The objective rewards new 4×4 horizontal world cells and includes bounded costs for health loss, hunger loss, remaining in low-health/critical-hunger states, and death. These are learning signals rather than hard-coded action priorities. This tests early exploration and survival shaping; it does not establish general Minecraft competence.
 
 ## Current status
 
@@ -108,12 +116,16 @@ The first version now includes a PPO learning path. The original v1 untrained ch
 
 **Body and sensors:** The Mineflayer player successfully connected, spawned, died, respawned, and produced structured observations. Position, health, hunger, block-below, and nearby-entity detection were smoke-tested. Nearby player detection and disappearance were both observed.
 
-**Persistent memory:** The initial Python/SQLite recorder saved observations and events to a local database. Existing schema version 1 databases are extended to version 2 with a separate neural-decision table.
+**Persistent memory:** The Python/SQLite recorder saves observations, events, decisions, transitions, and training updates. The current branch uses database schema version 6, adding compact semantic entity associations and important-episode references while preserving existing detailed records.
 
-**Fast-track neural prototype:** A 12-feature encoder, shared-trunk ActorCritic, localhost Node/Python bridge, allowlisted Mineflayer movement, SQLite observations/events/decisions, and separate model checkpoints are implemented. The live untrained control loop was verified in Minecraft.
+**Neural interaction policy:** The current feature branch uses observation schema v9 (805 features) and a 23-action ActorCritic with conditional parameter heads, dynamic affordance masks, parameter-aware PPO transitions, and v10 checkpoints. It exposes inventory/container operations, block activation, generic non-player entity interaction and attacks, crafting, gathering, eating, curiosity-question selection, and primitive block placement. For placement, the policy chooses both a nearby empty target position and an inventory slot containing a registry-backed block item, including offhand items and some non-full blocks such as torches. Nearby entities are presented without hard-coded hostile labels; six retired hostile-summary input positions remain zero-filled so old checkpoints cannot reuse those labels. The policy receives up to eight visible resource, recipe, curiosity, and placement candidates and chooses target indices itself. The encoder also supplies generic nearby-entity type/position features, vertical position/velocity, block-below type, and per-direction terrain affordances (clear, step-up, blocked, drop, lava, or unknown). These are bounded capabilities, not skills the policy has already mastered. Live Minecraft 1.21.11 testing is still required.
 
-**Learning experiment:** Added spatial novelty rewards, completed transition persistence, PPO with GAE, a separate trained checkpoint with optimizer state, training metrics, a baseline-only mode, and tests for the learning pipeline. The PPO implementation must still pass the user's local tests and be observed in a live training run before learning performance is considered verified.
+**Learning experiment:** Added spatial novelty rewards, PPO/GAE, a preserved untrained baseline, a separate trained checkpoint with optimizer state, training metrics, frozen evaluation modes, and per-run metrics. Reward is based on measured exploration, health, hunger, and terminal outcomes, not fixed bonuses for action categories or successful API calls. Action outcomes remain available as evaluation telemetry. This is early reward shaping, not proof of learned survival or tool use; the trained policy still needs repeated comparison against the frozen baseline.
 
-**Autonomous block actions:** Added an opt-in Node-side block catalog and bounded controller. It can choose nearby common resource blocks based on low inventory categories, use a compatible tool for stone, and place a route marker when it has surplus building blocks and has traveled far enough. Inventory pickup, crafting, and learned target selection are not implemented yet. See [autonomous block actions](docs/AUTONOMOUS_BLOCK_ACTIONS.md). The feature still requires local tests and a live field test before its behavior is considered verified.
+**Hierarchical memory v0.4:** Added a bounded 16-observation working set, a compact index of salient episodic references, persistent per-entity semantic associations, and 42 additional policy inputs: ten summary signals, including episodic recall, plus four semantic/episodic signals aligned with each of the eight nearest visible entities. MINEBRAIN learns these associations from experience rather than using a hardcoded entity-danger list. Existing v5 checkpoints are preserved and migrated into v6 with the new input weights initialized to zero. See [hierarchical memory](docs/HIERARCHICAL_MEMORY.md).
+
+**Resource capabilities:** The block catalog now reports bounded visible resource candidates with block type, category, position, distance, and tool affordance. The neural policy selects which candidate to gather; the adapter validates and executes that exact selection. It no longer silently chooses a resource or picks up drops after a neural-selected break. Explicit user gather commands remain a separate manual control path. See [autonomous block actions](docs/AUTONOMOUS_BLOCK_ACTIONS.md).
+
+**General curiosity and world controls:** The curiosity system remembers newly seen blocks, entities, items, and environment patterns as questions. Up to eight open questions are supplied as observation candidates, and the neural policy selects which question to attend to. Attending to a question does not launch a scripted experiment; subsequent world actions are chosen by the policy. Background block, crafting, curiosity, and automatic-eating schedulers have been removed from the normal body loop. The command console remains available for explicit manual instructions and pause/resume. See [general curiosity, inventory, crafting, and controls](docs/CURIOSITY_AND_CRAFTING.md).
 
 No credentials, Microsoft authentication tokens, personal world saves, or private runtime data belong in this repository.

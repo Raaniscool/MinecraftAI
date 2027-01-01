@@ -8,21 +8,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from brain.actions import ACTION_NAMES, ACTION_PARAMETER_HEADS
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "minebrain_memory.sqlite3"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 6
 
-ACTION_NAMES = (
-    "idle",
-    "forward",
-    "backward",
-    "strafe_left",
-    "strafe_right",
-    "jump",
-    "forward_jump",
-    "look_left",
-    "look_right",
-)
 ALLOWED_ACTIONS = set(ACTION_NAMES)
 
 
@@ -48,6 +39,22 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
             f"Memory database schema {current_version} is newer than "
             f"this program supports ({SCHEMA_VERSION})."
         )
+
+    existing_transition = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'transitions'"
+    ).fetchone()
+    if existing_transition:
+        transition_columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(transitions)"
+            ).fetchall()
+        }
+        if {"observation_json", "next_observation_json"} & transition_columns:
+            raise RuntimeError(
+                "This experience database uses the older duplicated-observation "
+                "schema. Stop MINEBRAIN and run "
+                "'python -m memory.optimize' to create a backup and safely compact it."
+            )
 
     with connection:
         connection.executescript(
@@ -95,6 +102,7 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 run_id TEXT NOT NULL,
                 observation_sequence INTEGER NOT NULL,
                 action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL DEFAULT '{}',
                 duration_ticks INTEGER NOT NULL,
                 value_estimate REAL NOT NULL,
                 probabilities_json TEXT NOT NULL,
@@ -117,13 +125,12 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
                 next_observation_sequence INTEGER,
                 action_index INTEGER NOT NULL,
                 action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL DEFAULT '{}',
                 old_log_probability REAL NOT NULL,
                 value_estimate REAL NOT NULL,
                 reward REAL NOT NULL,
                 reward_components_json TEXT NOT NULL,
                 done INTEGER NOT NULL CHECK (done IN (0, 1)),
-                observation_json TEXT NOT NULL,
-                next_observation_json TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 UNIQUE (agent_id, run_id, observation_sequence),
                 FOREIGN KEY (agent_id, run_id)
@@ -156,9 +163,184 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_training_updates_run
                 ON training_updates(agent_id, run_id, update_count);
+
+            CREATE TABLE IF NOT EXISTS entity_associations (
+                agent_id TEXT NOT NULL,
+                entity_type_id INTEGER NOT NULL CHECK (entity_type_id > 0),
+                observations INTEGER NOT NULL DEFAULT 0 CHECK (observations >= 0),
+                harm_count INTEGER NOT NULL DEFAULT 0 CHECK (harm_count >= 0),
+                health_loss_total REAL NOT NULL DEFAULT 0.0
+                    CHECK (health_loss_total >= 0.0),
+                death_count INTEGER NOT NULL DEFAULT 0 CHECK (death_count >= 0),
+                last_seen_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (agent_id, entity_type_id),
+                FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_entity_associations_agent
+                ON entity_associations(agent_id, observations DESC);
+
+            CREATE TABLE IF NOT EXISTS important_episodes (
+                memory_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                salience REAL NOT NULL CHECK (salience >= 0.0 AND salience <= 1.0),
+                surprise REAL NOT NULL CHECK (surprise >= 0.0 AND surprise <= 1.0),
+                reason_code TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, sequence),
+                FOREIGN KEY (agent_id, run_id)
+                    REFERENCES runs(agent_id, run_id),
+                FOREIGN KEY (agent_id, run_id, sequence)
+                    REFERENCES records(agent_id, run_id, sequence)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_important_episodes_rank
+                ON important_episodes(agent_id, salience DESC, memory_id DESC);
+
+            CREATE TABLE IF NOT EXISTS episode_entity_links (
+                memory_id INTEGER NOT NULL,
+                agent_id TEXT NOT NULL,
+                entity_type_id INTEGER NOT NULL CHECK (entity_type_id > 0),
+                PRIMARY KEY (memory_id, entity_type_id),
+                FOREIGN KEY (memory_id) REFERENCES important_episodes(memory_id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY (agent_id, entity_type_id)
+                    REFERENCES entity_associations(agent_id, entity_type_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_episode_entity_links_lookup
+                ON episode_entity_links(agent_id, entity_type_id, memory_id);
             """
         )
+        # Migrate v3 databases in place without touching observations or weights.
+        for table_name in ("decisions", "transitions"):
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    f"PRAGMA table_info({table_name})"
+                ).fetchall()
+            }
+            if "action_parameters_json" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table_name} "
+                    "ADD COLUMN action_parameters_json TEXT NOT NULL DEFAULT '{}'"
+                )
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def migrate_compact_transitions(connection: sqlite3.Connection) -> None:
+    """Replace duplicated transition observations with references to records.
+
+    The caller must create a verified backup before invoking this migration.
+    """
+    current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if current_version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Memory database schema {current_version} is newer than "
+            f"this program supports ({SCHEMA_VERSION})."
+        )
+
+    tables = {
+        row["name"] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if "transitions" not in tables:
+        raise RuntimeError("The experience database has no transitions table.")
+
+    columns = {
+        row["name"] for row in connection.execute(
+            "PRAGMA table_info(transitions)"
+        ).fetchall()
+    }
+    duplicated_columns = {"observation_json", "next_observation_json"}
+    if not duplicated_columns.issubset(columns):
+        # Schema 5 already uses sequence references instead of duplicated
+        # observation JSON. The schema initializer adds new auxiliary tables.
+        if current_version >= 5:
+            return
+        raise RuntimeError(
+            "The transitions table does not match the expected legacy schema; "
+            "no migration was applied."
+        )
+
+    connection.execute("SAVEPOINT compact_transition_migration")
+    try:
+        if "action_parameters_json" not in columns:
+            connection.execute(
+                "ALTER TABLE transitions ADD COLUMN "
+                "action_parameters_json TEXT NOT NULL DEFAULT '{}'"
+            )
+
+        connection.execute(
+            """
+            CREATE TABLE transitions_compact (
+                transition_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                observation_sequence INTEGER NOT NULL,
+                next_observation_sequence INTEGER,
+                action_index INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                action_parameters_json TEXT NOT NULL DEFAULT '{}',
+                old_log_probability REAL NOT NULL,
+                value_estimate REAL NOT NULL,
+                reward REAL NOT NULL,
+                reward_components_json TEXT NOT NULL,
+                done INTEGER NOT NULL CHECK (done IN (0, 1)),
+                created_at TEXT NOT NULL,
+                UNIQUE (agent_id, run_id, observation_sequence),
+                FOREIGN KEY (agent_id, run_id)
+                    REFERENCES runs(agent_id, run_id),
+                FOREIGN KEY (agent_id, run_id, observation_sequence)
+                    REFERENCES records(agent_id, run_id, sequence)
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO transitions_compact(
+                transition_id, agent_id, run_id,
+                observation_sequence, next_observation_sequence,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            )
+            SELECT
+                transition_id, agent_id, run_id,
+                observation_sequence, next_observation_sequence,
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            FROM transitions
+            """
+        )
+        connection.execute("DROP TABLE transitions")
+        connection.execute(
+            "ALTER TABLE transitions_compact RENAME TO transitions"
+        )
+        connection.execute(
+            """
+            CREATE INDEX idx_transitions_run
+            ON transitions(agent_id, run_id, transition_id)
+            """
+        )
+        foreign_key_errors = connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall()
+        if foreign_key_errors:
+            raise RuntimeError(
+                "Foreign-key validation failed during compaction. "
+                f"First issue: {tuple(foreign_key_errors[0])}"
+            )
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        connection.execute("RELEASE SAVEPOINT compact_transition_migration")
+    except Exception:
+        connection.execute("ROLLBACK TO SAVEPOINT compact_transition_migration")
+        connection.execute("RELEASE SAVEPOINT compact_transition_migration")
+        raise
 
 
 def _required_text(value: Any, field: str, max_length: int = 128) -> str:
@@ -313,6 +495,21 @@ def record_decision(
     if not math.isclose(sum(normalized_probabilities), 1.0, abs_tol=1e-4):
         raise ValueError("probabilities must sum to 1.")
 
+    action_parameters = decision.get("action_parameters", {})
+    if not isinstance(action_parameters, dict):
+        raise ValueError("action_parameters must be an object.")
+    expected_parameters = ACTION_PARAMETER_HEADS.get(action_name, ())
+    if set(action_parameters) != set(expected_parameters):
+        raise ValueError(
+            f"{action_name} requires exactly these parameters: "
+            f"{list(expected_parameters)}."
+        )
+    for parameter_name, parameter_value in action_parameters.items():
+        if isinstance(parameter_value, bool) or not isinstance(parameter_value, int):
+            raise ValueError(f"{parameter_name} must be an integer.")
+    action_parameters_json = json.dumps(
+        action_parameters, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
     probabilities_json = json.dumps(
         normalized_probabilities, separators=(",", ":"), allow_nan=False
     )
@@ -323,14 +520,16 @@ def record_decision(
             """
             INSERT INTO decisions(
                 agent_id, run_id, observation_sequence, action_name,
-                duration_ticks, value_estimate, probabilities_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                action_parameters_json, duration_ticks, value_estimate,
+                probabilities_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 agent_id,
                 run_id,
                 observation_sequence,
                 action_name,
+                action_parameters_json,
                 duration_ticks,
                 value_estimate,
                 probabilities_json,
@@ -350,13 +549,12 @@ def record_transition(
     next_observation_sequence: int | None,
     action_index: int,
     action_name: str,
+    action_parameters: dict[str, Any],
     old_log_probability: float,
     value_estimate: float,
     reward: float,
     reward_components: dict[str, float],
     done: bool,
-    observation: dict[str, Any],
-    next_observation: dict[str, Any],
 ) -> int:
     """Persist one observation/action/reward/next-observation transition."""
     agent_id = _required_text(agent_id, "agent_id")
@@ -381,6 +579,20 @@ def record_transition(
         raise ValueError(f"Action is not allowlisted: {action_name!r}")
     if ACTION_NAMES[action_index] != action_name:
         raise ValueError("action_index and action_name do not match.")
+    if not isinstance(action_parameters, dict):
+        raise ValueError("action_parameters must be an object.")
+    expected_parameters = ACTION_PARAMETER_HEADS.get(action_name, ())
+    if set(action_parameters) != set(expected_parameters):
+        raise ValueError(
+            f"{action_name} requires exactly these parameters: "
+            f"{list(expected_parameters)}."
+        )
+    for parameter_name, parameter_value in action_parameters.items():
+        if isinstance(parameter_value, bool) or not isinstance(parameter_value, int):
+            raise ValueError(f"{parameter_name} must be an integer.")
+    action_parameters_json = json.dumps(
+        action_parameters, separators=(",", ":"), sort_keys=True, allow_nan=False
+    )
     old_log_probability = _finite_number(
         old_log_probability, "old_log_probability"
     )
@@ -390,15 +602,25 @@ def record_transition(
         raise ValueError("done must be a boolean.")
     if not isinstance(reward_components, dict):
         raise ValueError("reward_components must be an object.")
-    if not isinstance(observation, dict) or not isinstance(next_observation, dict):
-        raise ValueError("observation and next_observation must be objects.")
 
-    observation_json = json.dumps(
-        observation, separators=(",", ":"), sort_keys=True, allow_nan=False
-    )
-    next_observation_json = json.dumps(
-        next_observation, separators=(",", ":"), sort_keys=True, allow_nan=False
-    )
+    for sequence, field_name in (
+        (observation_sequence, "observation_sequence"),
+        (next_observation_sequence, "next_observation_sequence"),
+    ):
+        if sequence is None:
+            continue
+        record = connection.execute(
+            """
+            SELECT message_type FROM records
+            WHERE agent_id = ? AND run_id = ? AND sequence = ?
+            """,
+            (agent_id, run_id, sequence),
+        ).fetchone()
+        if record is None or record["message_type"] != "observation":
+            raise ValueError(
+                f"{field_name} must reference a stored observation record."
+            )
+
     components_json = json.dumps(
         reward_components, separators=(",", ":"), sort_keys=True, allow_nan=False
     )
@@ -409,10 +631,10 @@ def record_transition(
             """
             INSERT INTO transitions(
                 agent_id, run_id, observation_sequence, next_observation_sequence,
-                action_index, action_name, old_log_probability, value_estimate,
-                reward, reward_components_json, done, observation_json,
-                next_observation_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                action_index, action_name, action_parameters_json,
+                old_log_probability, value_estimate, reward,
+                reward_components_json, done, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 agent_id,
@@ -421,13 +643,12 @@ def record_transition(
                 next_observation_sequence,
                 action_index,
                 action_name,
+                action_parameters_json,
                 old_log_probability,
                 value_estimate,
                 reward,
                 components_json,
                 int(done),
-                observation_json,
-                next_observation_json,
                 created_at,
             ),
         )

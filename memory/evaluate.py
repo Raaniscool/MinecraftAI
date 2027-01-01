@@ -62,12 +62,33 @@ def summarize_run(
 
     observations: list[dict[str, Any]] = []
     death_count = 0
+    event_counts: dict[str, int] = {}
+    neural_action_outcomes: dict[str, dict[str, int]] = {}
     for record in records:
         payload = json.loads(record["payload_json"])
         if record["message_type"] == "observation":
             observations.append(payload)
-        elif payload.get("event_type") == "death":
+            continue
+
+        event_name = payload.get("event_type")
+        if isinstance(event_name, str):
+            event_counts[event_name] = event_counts.get(event_name, 0) + 1
+        if event_name == "death":
             death_count += 1
+        if (
+            event_name == "neural_action_outcome"
+            and payload.get("source") == "neural_policy"
+            and isinstance(payload.get("action_name"), str)
+        ):
+            action_name = payload["action_name"]
+            counts = neural_action_outcomes.setdefault(
+                action_name, {"attempts": 0, "successes": 0, "failures": 0}
+            )
+            counts["attempts"] += 1
+            if payload.get("success") is True:
+                counts["successes"] += 1
+            else:
+                counts["failures"] += 1
 
     valid_positions = [
         position for payload in observations
@@ -149,6 +170,8 @@ def summarize_run(
         "reward_sum": float(transition["reward_sum"]),
         "reward_mean": float(transition["reward_mean"]),
         "actions": [(row["action_name"], int(row["count"])) for row in actions],
+        "event_counts": event_counts,
+        "neural_action_outcomes": neural_action_outcomes,
     }
 
 
@@ -183,6 +206,29 @@ def print_summary(summary: dict[str, Any]) -> None:
     )
     actions = ", ".join(f"{name}={count}" for name, count in summary["actions"])
     print(f"  Actions: {actions or 'none'}")
+    outcomes = summary.get("neural_action_outcomes", {})
+    if outcomes:
+        formatted = ", ".join(
+            f"{name}={counts['successes']}/{counts['attempts']}"
+            for name, counts in sorted(outcomes.items())
+        )
+        print(f"  Neural action successes: {formatted}")
+    notable = {
+        name: count
+        for name, count in summary.get("event_counts", {}).items()
+        if name in {
+            "block_break_verified",
+            "block_placement_completed",
+            "item_pickup_verified",
+            "crafting_cycle_finished",
+            "eating_completed",
+            "curiosity_experiment_result",
+            "user_command_completed",
+            "survival_eating_completed",
+        }
+    }
+    if notable:
+        print(f"  World outcomes: {notable}")
 
 
 def main() -> None:

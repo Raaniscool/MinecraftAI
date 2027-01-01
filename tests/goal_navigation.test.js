@@ -22,9 +22,7 @@ class FakeGoalNearXZ {
 
 function makeBot() {
   const bot = new EventEmitter();
-  bot.entity = {
-    position: { x: 10, y: 64, z: -5 }
-  };
+  bot.entity = { position: { x: 10, y: 64, z: -5 } };
   bot.registry = {
     blocksByName: {
       lava: { id: 10 },
@@ -35,28 +33,21 @@ function makeBot() {
   };
   bot.pathfinder = {
     goals: [],
-    stopCount: 0,
     movements: null,
-    setMovements(movements) {
-      this.movements = movements;
-    },
+    setMovements(movements) { this.movements = movements; },
     setGoal(goal) {
       this.goals.push(goal);
       this.goal = goal;
     },
-    stop() {
-      this.stopCount += 1;
-    }
+    stop() { this.stopCount = (this.stopCount || 0) + 1; }
   };
   return bot;
 }
 
-function makeNavigator(bot, events = []) {
+function makeNavigator(bot, events = [], options = {}) {
   return createGoalNavigator(bot, {
-    recordEvent(name, details) {
-      events.push({ name, details });
-    },
-    hostileEntityNames: ["zombie", "skeleton"],
+    ...options,
+    recordEvent(name, details) { events.push({ name, details }); },
     pathfinderApi: {
       Movements: FakeMovements,
       goals: { GoalNearXZ: FakeGoalNearXZ }
@@ -64,23 +55,35 @@ function makeNavigator(bot, events = []) {
   });
 }
 
-test("starts with a nearby A* destination and conservative movement settings", () => {
+test("does not move or create a destination until an explicit target is supplied", () => {
+  const bot = makeBot();
+  const navigator = makeNavigator(bot);
+
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(bot.pathfinder.goals.length, 0);
+  assert.equal(typeof navigator.start, "undefined");
+  assert.equal(typeof navigator.restart, "undefined");
+  assert.equal(typeof navigator.suspendForThreat, "undefined");
+  assert.equal(typeof navigator.resumeAfterThreat, "undefined");
+});
+
+test("executes only an explicitly supplied destination with conservative movement settings", () => {
   const bot = makeBot();
   const events = [];
   const navigator = makeNavigator(bot, events);
 
-  assert.equal(navigator.start("test"), true);
+  assert.equal(navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination"), true);
   assert.equal(navigator.isControlling(), true);
   assert.deepEqual(navigator.target, {
-    x: 34,
-    z: -5,
-    direction: "east"
+    x: 42,
+    z: 18,
+    direction: "command"
   });
 
   const goal = bot.pathfinder.goal;
   assert.ok(goal instanceof FakeGoalNearXZ);
-  assert.equal(goal.x, 34);
-  assert.equal(goal.z, -5);
+  assert.equal(goal.x, 42);
+  assert.equal(goal.z, 18);
   assert.equal(goal.range, 2);
 
   const movements = bot.pathfinder.movements;
@@ -91,152 +94,101 @@ test("starts with a nearby A* destination and conservative movement settings", (
   assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.maxDropDown, 1);
   assert.deepEqual(movements.scafoldingBlocks, []);
-  assert.deepEqual([...movements.entitiesToAvoid].sort(), ["skeleton", "zombie"]);
+  assert.equal(Object.hasOwn(movements, "entitiesToAvoid"), false);
   assert.deepEqual([...movements.blocksToAvoid].sort((a, b) => a - b), [10, 11, 12, 13]);
   assert.equal(events[0].name, "navigation_goal_set");
 });
 
-test("assigns the next cardinal waypoint after pathfinder goal cleanup", async () => {
-  const bot = makeBot();
-  const navigator = makeNavigator(bot);
-
-  navigator.start("test");
-  bot.entity.position = { x: 34, y: 64, z: -5 };
-  bot.emit("goal_reached");
-
-  // The pathfinder clears the completed goal after emitting goal_reached.
-  bot.pathfinder.goal = null;
-  await new Promise(resolve => setImmediate(resolve));
-
-  assert.deepEqual(navigator.target, {
-    x: 34,
-    z: 19,
-    direction: "south"
-  });
-  assert.equal(bot.pathfinder.goals.length, 2);
-  assert.equal(bot.pathfinder.goal.x, 34);
-  assert.equal(bot.pathfinder.goal.z, 19);
-});
-
-test("retries the same waypoint direction after a stop before arrival", () => {
-  const bot = makeBot();
-  const navigator = makeNavigator(bot);
-
-  navigator.start("test");
-  assert.equal(navigator.target.direction, "east");
-
-  navigator.stop("test_death");
-  navigator.start("respawn");
-
-  assert.equal(navigator.target.direction, "east");
-  assert.equal(navigator.target.x, 34);
-  assert.equal(navigator.target.z, -5);
-});
-
-test("keeps hostile suspension if a threat appears during waypoint handoff", async () => {
-  const bot = makeBot();
-  const navigator = makeNavigator(bot);
-
-  navigator.start("test");
-  bot.emit("goal_reached");
-  assert.equal(navigator.suspendForThreat({ name: "zombie", distance: 4.5 }), true);
-
-  // The pathfinder clears the old completed goal after emitting goal_reached.
-  bot.pathfinder.goal = null;
-  await new Promise(resolve => setImmediate(resolve));
-
-  assert.equal(navigator.isSuspended(), true);
-  assert.equal(navigator.isControlling(), false);
-  assert.deepEqual(navigator.target, {
-    x: 10,
-    z: 19,
-    direction: "south"
-  });
-  assert.equal(bot.pathfinder.goal, null);
-
-  assert.equal(navigator.resumeAfterThreat(), true);
-  assert.equal(bot.pathfinder.goal.z, 19);
-});
-
-test("pauses A* for a nearby hostile and resumes the same goal afterward", () => {
+test("ends a one-shot route when its explicitly selected destination is reached", async () => {
   const bot = makeBot();
   const events = [];
   const navigator = makeNavigator(bot, events);
 
-  navigator.start("test");
-  const originalGoal = bot.pathfinder.goal;
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  bot.entity.position = { x: 42, y: 64, z: 18 };
+  bot.emit("goal_reached");
+  await new Promise(resolve => setImmediate(resolve));
 
-  assert.equal(
-    navigator.suspendForThreat({ name: "zombie", distance: 4.2 }),
-    true
-  );
   assert.equal(navigator.isControlling(), false);
-  assert.equal(navigator.isSuspended(), true);
+  assert.equal(navigator.target, null);
   assert.equal(bot.pathfinder.goal, null);
-  assert.equal(bot.pathfinder.goals.includes(null), true);
-
-  assert.equal(navigator.resumeAfterThreat(), true);
-  assert.equal(navigator.isControlling(), true);
-  assert.equal(navigator.isSuspended(), false);
-  assert.equal(bot.pathfinder.goal, originalGoal);
-  assert.equal(events.some(event => event.name === "navigation_suspended"), true);
-  assert.equal(events.some(event => event.name === "navigation_resumed"), true);
+  assert.equal(events.some(event =>
+    event.name === "navigation_manual_goal_reached"
+  ), true);
 });
 
-test("stops goal control when A* reports no path", async () => {
+test("retries a failed explicit route with bounded recovery, then releases control", async () => {
   const bot = makeBot();
   const events = [];
   const navigator = makeNavigator(bot, events);
 
-  navigator.start("test");
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  const target = navigator.target;
+
   bot.emit("path_update", { status: "noPath", path: [] });
-
-  assert.equal(navigator.isControlling(), false);
-  assert.equal(navigator.target, null);
-  assert.equal(bot.pathfinder.goal !== null, true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(bot.pathfinder.goal, null);
-  assert.equal(events.some(event => event.name === "navigation_goal_failed"), true);
-});
-
-test("stops goal control when A* search times out", async () => {
-  const bot = makeBot();
-  const events = [];
-  const navigator = makeNavigator(bot, events);
-
-  navigator.start("test");
-  bot.emit("path_update", { status: "timeout", path: [] });
-
-  assert.equal(navigator.isControlling(), false);
-  assert.equal(navigator.target, null);
-  assert.equal(bot.pathfinder.goal !== null, true);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(bot.pathfinder.goal, null);
-  assert.equal(
-    events.some(
-      event =>
-        event.name === "navigation_goal_failed" &&
-        event.details.reason === "timeout"
-    ),
-    true
-  );
-});
-
-test("records path resets so automatic replanning can be audited", () => {
-  const bot = makeBot();
-  const events = [];
-  const navigator = makeNavigator(bot, events);
-
-  navigator.start("test");
-  bot.emit("path_reset", "block_updated");
-
   assert.equal(navigator.isControlling(), true);
-  assert.equal(
-    events.some(
-      event =>
-        event.name === "navigation_path_reset" &&
-        event.details.reason === "block_updated"
-    ),
-    true
-  );
+  assert.deepEqual(navigator.target, target);
+  assert.equal(bot.pathfinder.movements.allowParkour, false);
+
+  bot.emit("path_update", { status: "noPath", path: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(navigator.isControlling(), true);
+  assert.equal(bot.pathfinder.movements.allowParkour, true);
+
+  bot.emit("path_update", { status: "noPath", path: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.target, null);
+  assert.equal(bot.pathfinder.goal, null);
+  assert.equal(events.some(event =>
+    event.name === "navigation_goal_failed" &&
+    event.details.reason === "no_path"
+  ), true);
+});
+
+test("releases control after a bounded stuck route is exhausted", async () => {
+  const bot = makeBot();
+  const events = [];
+  let now = 10000;
+  const navigator = makeNavigator(bot, events, {
+    clock: () => now,
+    stuckTimeoutMs: 2000,
+    maxStuckRecoveries: 1
+  });
+
+  navigator.goTo({ x: 42, z: 18 }, "explicit_test_destination");
+  now += 2000;
+  assert.equal(navigator.checkProgress(now).recovered, true);
+  await new Promise(resolve => setImmediate(resolve));
+  now += 2000;
+  const exhausted = navigator.checkProgress(now);
+
+  assert.equal(exhausted.exhausted, true);
+  assert.equal(navigator.isControlling(), false);
+  assert.equal(navigator.target, null);
+  assert.equal(bot.pathfinder.goal, null);
+  assert.equal(events.some(event =>
+    event.name === "navigation_goal_failed" &&
+    event.details.reason === "stuck_timeout"
+  ), true);
+});
+
+test("notifies movement ownership only while executing an explicit route", () => {
+  const bot = makeBot();
+  const changes = [];
+  const navigator = createGoalNavigator(bot, {
+    onControlChange(change) { changes.push(change); },
+    pathfinderApi: {
+      Movements: FakeMovements,
+      goals: { GoalNearXZ: FakeGoalNearXZ }
+    }
+  });
+
+  assert.equal(changes.length, 0);
+  navigator.goTo({ x: 42, z: 18 }, "explicit_destination");
+  assert.equal(changes.at(-1).active, true);
+  assert.equal(changes.at(-1).controller, "pathfinder");
+  navigator.stop("test_finish");
+  assert.equal(changes.at(-1).active, false);
 });

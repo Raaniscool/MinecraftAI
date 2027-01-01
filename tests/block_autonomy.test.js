@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const test = require("node:test");
 const { Vec3 } = require("vec3");
 
@@ -252,6 +253,26 @@ test("does not select the block directly supporting the player", () => {
   assert.equal(isSafeCommonBlock(bot, nearby, catalog), true);
 });
 
+test("policy must select a resource candidate before the block capability executes", async () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const { bot } = makeBot([log]);
+  const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
+
+  const noSelection = await autonomy.runCycle("neural_policy");
+  assert.equal(noSelection.reason, "neural_resource_target_required");
+  assert.equal(bot.blockAt(log.position).name, "oak_log");
+
+  const candidates = autonomy.candidates();
+  const selected = candidates.find(candidate => candidate.block_name === "oak_log");
+  assert.ok(selected);
+  const decision = autonomy.decisionForCandidate(selected);
+  assert.equal(decision.action, "break");
+  assert.equal(decision.target.name, "oak_log");
+  const result = await autonomy.runCycle("neural_policy", decision);
+  assert.equal(result.success, true);
+  assert.equal(result.block_name, "oak_log");
+});
+
 test("autonomous controller breaks and verifies one common resource block", async () => {
   const log = makeBlock("oak_log", 11, 63, -6);
   const { bot } = makeBot([log]);
@@ -263,7 +284,10 @@ test("autonomous controller breaks and verifies one common resource block", asyn
     }
   });
 
-  const result = await autonomy.runCycle("test");
+
+  const candidate = autonomy.candidates().find(entry => entry.block_name === "oak_log");
+  const decision = autonomy.decisionForCandidate(candidate);
+  const result = await autonomy.runCycle("neural_policy", decision);
 
   assert.equal(result.success, true);
   assert.equal(result.action, "break");
@@ -277,6 +301,32 @@ test("autonomous controller breaks and verifies one common resource block", asyn
 
   const limited = await autonomy.runCycle("limit_test");
   assert.equal(limited.reason, "action_limit_reached");
+});
+
+test("manual gather commands do not enable implicit background resource selection", async () => {
+  const first = makeBlock("oak_log", 11, 63, -6);
+  const second = makeBlock("oak_log", 12, 63, -6);
+  const third = makeBlock("oak_log", 13, 63, -6);
+  const { bot } = makeBot([first, second, third]);
+  const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
+
+  const firstDecision = autonomy.chooseDecisionForBlockName("oak_log");
+  const firstResult = await autonomy.runCycle("user_command", firstDecision);
+  assert.equal(firstResult.success, true);
+
+  const secondDecision = autonomy.chooseDecisionForBlockName("oak_log");
+  const secondResult = await autonomy.runCycle("user_command", secondDecision);
+  assert.equal(secondResult.success, true);
+  assert.equal(autonomy.manualActionsCompleted, 2);
+  assert.equal(autonomy.actionsCompleted, 0);
+
+  const automaticResult = await autonomy.runCycle("background");
+  assert.equal(automaticResult.reason, "neural_resource_target_required");
+  assert.equal(autonomy.actionsCompleted, 0);
+
+  autonomy.resetManualCommandBudget();
+  assert.equal(autonomy.manualActionsCompleted, 0);
+  assert.equal(autonomy.maxUserCommandActions, 64);
 });
 
 test("finds a safe marker placement beside the player, not inside its own feet column", () => {
@@ -322,7 +372,7 @@ test("places and verifies a route marker only after enough travel and surplus bl
   assert.equal(decision.action, "place");
   assert.equal(decision.item.name, "dirt");
 
-  const result = await autonomy.runCycle("marker_test");
+  const result = await autonomy.runCycle("neural_policy", decision);
 
   assert.equal(result.success, true);
   assert.equal(result.action, "place");
@@ -343,4 +393,51 @@ test("refuses to place a marker before enough travel or without a surplus stack"
 
   assert.equal(autonomy.chooseDecision().action, "idle");
   assert.equal(findMarkerItem(bot, 4), null);
+});
+
+
+test("leaves dropped items for the neural policy instead of pathfinding to them", async () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const { bot } = makeBot([log]);
+  const drop = {
+    id: 42,
+    name: "item",
+    type: "object",
+    position: new Vec3(13, 64, -6)
+  };
+  bot.entities[drop.id] = drop;
+  let pathfinderCalls = 0;
+  bot.pathfinder = {
+    async goto() {
+      pathfinderCalls += 1;
+    }
+  };
+
+  const autonomy = createBlockAutonomy(bot, { maxActions: 1 });
+  const candidate = autonomy.candidates().find(entry => entry.block_name === "oak_log");
+  const decision = autonomy.decisionForCandidate(candidate);
+  const result = await autonomy.runCycle("neural_policy", decision);
+
+  assert.equal(result.success, true);
+  assert.equal(result.block_name, "oak_log");
+  assert.equal(bot.entities[drop.id], drop);
+  assert.equal(pathfinderCalls, 0);
+});
+
+test("can select one specific safe block for a curiosity experiment", () => {
+  const log = makeBlock("oak_log", 11, 63, -6);
+  const { bot } = makeBot([log]);
+  const autonomy = createBlockAutonomy(bot, {
+    searchDistance: 6,
+    minimumResourceCount: 8
+  });
+
+  const decision = autonomy.chooseDecisionForBlockName("oak_log");
+  assert.equal(decision.action, "break");
+  assert.equal(decision.intent, "curiosity_investigate");
+  assert.equal(decision.target.name, "oak_log");
+  assert.equal(autonomy.availability().available, true);
+
+  const unsupported = autonomy.chooseDecisionForBlockName("chest");
+  assert.equal(unsupported.action, "idle");
 });

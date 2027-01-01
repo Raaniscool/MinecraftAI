@@ -1,18 +1,41 @@
 "use strict";
 
 const mineflayer = require("mineflayer");
+const readline = require("node:readline");
+const { parseUserInstruction, COMMAND_HELP } = require("./command_interface");
+const { findNearestRipeSweetBerryBush } = require("./food_foraging");
 const { createMemoryBridge } = require("./memory_bridge");
 const { createBlockInteraction } = require("./block_interaction");
-const { createBlockAutonomy } = require("./block_autonomy");
+const {
+  createBlockAutonomy,
+  countItems,
+  inventoryItems,
+  isWoodStockItem,
+  isStoneStockItem,
+  isTerrainStockItem,
+  collectNearestItemDrop
+} = require("./block_autonomy");
+const { createCuriosity } = require("./curiosity");
+const { createInventorySnapshot, inventorySignature } = require("./inventory_perception");
+const { createDashboardTelemetryClient } = require("./dashboard_telemetry");
+const { createInteractability, INTERACTION_ACTIONS } = require("./interactability");
+const { toInteractabilityRequest } = require("./interaction_action_adapter");
+const { createCraftingAutonomy } = require("./crafting_autonomy");
+const {
+  isInteractableEntity,
+  activateEntity
+} = require("./entity_interaction");
+const { createEntityAttack } = require("./entity_attack");
 const { pathfinder } = require("mineflayer-pathfinder");
 const { createGoalNavigator } = require("./goal_navigation");
+const { createMovementAuthority } = require("./movement_authority");
+const { canResumeNavigationAfterAction, isBotAlive, shouldSendPolicyObservation } = require("./navigation_lifecycle");
+const { scanNavigation } = require("./navigation_sensors");
 const {
-  HOSTILE_ENTITY_NAMES,
-  HOSTILE_EVADE_DISTANCE,
-  isHostileEntity,
-  scanNavigation,
-  selectSafetyOverride
-} = require("./navigation_safety");
+  findPlaceableInventoryCandidates,
+  findPlacementCandidates,
+  placeSelectedBlock
+} = require("./block_placement");
 
 const CONTROL_NAMES = [
   "forward",
@@ -39,13 +62,22 @@ const ACTION_CONTROLS = {
 };
 
 const ACTION_INTERVAL_MS = 1000;
-const BLOCK_TASK = String(process.env.MINEBRAIN_TASK || "").trim().toLowerCase();
-const BLOCK_AUTONOMY_MODE = String(process.env.MINEBRAIN_AUTONOMY || "").trim().toLowerCase();
-const BLOCK_AUTONOMY_INTERVAL_MS = 20000;
+const CURIOSITY_INTERVAL_MS = 5000;
+const FOOD_ITEM_NAMES = new Set([
+  "cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
+  "cooked_rabbit", "cooked_salmon", "cooked_cod", "baked_potato",
+  "bread", "pumpkin_pie", "golden_carrot", "carrot", "apple",
+  "melon_slice", "sweet_berries", "glow_berries", "dried_kelp",
+  "cookie", "beetroot", "chorus_fruit", "beetroot_soup",
+  "mushroom_stew", "rabbit_stew", "golden_apple"
+]);
 const memory = createMemoryBridge({
   host: "127.0.0.1",
   port: 8765,
   agentId: "minebrain-001"
+});
+const dashboardTelemetry = createDashboardTelemetryClient({
+  port: Number(process.env.MINEBRAIN_DASHBOARD_TELEMETRY_PORT) || 8766
 });
 
 let bot = null;
@@ -56,15 +88,29 @@ let previousNearbyEntityIds = new Set();
 let observationTimer = null;
 let actionTimer = null;
 let lastObservation = null;
+const policyObservationHistory = new Map();
 let navigator = null;
 let blockInteraction = null;
 let blockAutonomy = null;
-let blockTaskTimer = null;
-let blockTaskStarted = false;
-let blockAutonomyInitialTimer = null;
-let blockAutonomyTimer = null;
+let curiosity = null;
+let craftingAutonomy = null;
+let interactability = null;
+let entityAttack = null;
+let movementAuthority = null;
+let activeMovementLease = null;
+let pathfinderMovementLease = null;
+let lastMovementStateSignature = null;
+const INTERACTION_ACTION_SET = new Set(INTERACTION_ACTIONS);
+let lastInventorySignature = null;
+let curiosityExperimentBusy = false;
 let worldActionBusy = false;
 let shuttingDown = false;
+let lastCuriosityObservationAt = 0;
+let userPaused = false;
+let activeUserCommand = null;
+let commandInterface = null;
+let commandTimer = null;
+let lastFoodSearchEmptyEventAt = 0;
 
 function recordEvent(eventType, details = {}) {
   const event = {
@@ -75,66 +121,150 @@ function recordEvent(eventType, details = {}) {
 
   console.log("[MINEBRAIN EVENT]", eventType, details);
   memory.send("event", event);
+  dashboardTelemetry.send({
+    type: "event",
+    payload: {
+      event_type: eventType,
+      timestamp: event.timestamp,
+      data: details
+    }
+  });
+}
+
+function canResumeNavigation(windowOpen = false) {
+  return canResumeNavigationAfterAction({
+    userPaused,
+    shuttingDown,
+    botReady: Boolean(bot && bot.entity),
+    health: bot && bot.health,
+    windowOpen,
+    manualCommandActive: activeUserCommand !== null
+  }) && Boolean(navigator);
 }
 
 function clearControls() {
-  if (!bot) return;
+  if (bot) {
+    try {
+      if (typeof bot.clearControlStates === "function") {
+        bot.clearControlStates();
+      } else {
+        for (const control of CONTROL_NAMES) {
+          try {
+            bot.setControlState(control, false);
+          } catch {
+            // Keep clearing the remaining controls if one control is unavailable.
+          }
+        }
+      }
+    } catch (error) {
+      console.warn("[BODY] clearControlStates failed:", error.message);
+    }
+  }
 
+  if (activeMovementLease && movementAuthority) {
+    movementAuthority.release(activeMovementLease, "controls_cleared");
+    activeMovementLease = null;
+  }
+}
+
+function runCuriosityObservation(trigger = "scheduled") {
+  if (!curiosity || !bot || !bot.entity || shuttingDown || userPaused) return;
   try {
-    if (typeof bot.clearControlStates === "function") {
-      bot.clearControlStates();
-      return;
+    const result = curiosity.observe();
+    if (result) {
+      recordEvent("curiosity_observation", {
+        trigger,
+        region: result.region,
+        new_region: result.new_region,
+        novelty_score: result.novelty_score,
+        visible_block_types: result.visible_block_types,
+        nearby_entity_types: result.nearby_entity_types,
+        new_item_types: result.new_item_types,
+        open_question_count: result.open_question_count
+      });
+
     }
   } catch (error) {
-    console.warn("[BODY] clearControlStates failed:", error.message);
-  }
-
-  for (const control of CONTROL_NAMES) {
-    try {
-      bot.setControlState(control, false);
-    } catch {
-      // Keep clearing the remaining controls if one control is unavailable.
-    }
-  }
-}
-
-function clearBlockAutonomyTimers() {
-  if (blockAutonomyInitialTimer) clearTimeout(blockAutonomyInitialTimer);
-  if (blockAutonomyTimer) clearInterval(blockAutonomyTimer);
-  blockAutonomyInitialTimer = null;
-  blockAutonomyTimer = null;
-}
-
-async function runAutonomousBlockCycle(trigger = "scheduled") {
-  if (
-    !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown ||
-    (Number.isFinite(bot.health) && bot.health <= 0)
-  ) return;
-
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-    recordEvent("block_autonomy_paused", {
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      hostile_distance: Number(threat.distance)
+    recordEvent("curiosity_observation_failed", {
+      trigger,
+      message: error && error.message ? error.message : String(error)
     });
-    return;
+  }
+}
+
+async function runCraftingCycle(trigger = "neural_policy", plannedDecision = null) {
+  if (
+    !bot ||
+    !bot.entity ||
+    !craftingAutonomy ||
+    worldActionBusy ||
+    userPaused ||
+    shuttingDown ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) {
+    return { success: false, action: "craft", reason: "crafting_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, action: "craft", reason: "interaction_window_open" };
   }
 
-  const decision = blockAutonomy.chooseDecision();
+
+  const decision = plannedDecision || (trigger === "user_command" ? craftingAutonomy.chooseDecision() : null);
+  if (!decision) return { success: false, action: "idle", reason: "neural_recipe_target_required" };
+  if (decision.action === "idle") {
+    const result = await craftingAutonomy.runCycle(trigger, decision);
+    recordEvent("crafting_cycle_finished", result);
+    return result;
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("autonomous_crafting");
+  recordEvent("crafting_cycle_started", {
+    trigger,
+    planned_action: decision.action,
+    output: decision.output || "crafting_table",
+    reason: decision.reason
+  });
+
+  try {
+    const result = await craftingAutonomy.runCycle(trigger, decision);
+    recordEvent("crafting_cycle_finished", result);
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      action: decision.action,
+      reason: "crafting_cycle_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("crafting_cycle_failed", result);
+    return result;
+  } finally {
+    worldActionBusy = false;
+  }
+}
+async function runAutonomousBlockCycle(trigger = "neural_policy", plannedDecision = null) {
+  if (
+    !bot || !bot.entity || !blockAutonomy || worldActionBusy || shuttingDown || userPaused ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) return { success: false, action: "idle", reason: "gathering_unavailable" };
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, action: "idle", reason: "interaction_window_open" };
+  }
+
+  const decision = plannedDecision || (trigger === "user_command" ? blockAutonomy.chooseDecision() : null);
+  if (!decision) return { success: false, action: "idle", reason: "neural_resource_target_required" };
+  if (trigger === "neural_policy" && decision.action !== "break") {
+    return { success: false, action: "idle", reason: "no_gatherable_resource_available" };
+  }
   if (decision.action === "idle") {
     recordEvent("block_autonomy_cycle_started", { trigger, planned_action: "idle" });
-    try {
-      const result = await blockAutonomy.runCycle(trigger, decision);
-      recordEvent("block_autonomy_cycle_finished", result);
-    } catch (error) {
-      recordEvent("block_autonomy_cycle_failed", {
-        message: error && error.message ? error.message : String(error)
-      });
-    }
-    return;
+    const result = await blockAutonomy.runCycle(trigger, decision);
+    recordEvent("block_autonomy_cycle_finished", result);
+    return result;
   }
 
   worldActionBusy = true;
@@ -151,119 +281,651 @@ async function runAutonomousBlockCycle(trigger = "scheduled") {
   try {
     const result = await blockAutonomy.runCycle(trigger, decision);
     recordEvent("block_autonomy_cycle_finished", result);
+    return result;
   } catch (error) {
-    recordEvent("block_autonomy_cycle_failed", {
+    const result = {
+      success: false,
+      action: decision.action,
+      reason: "block_autonomy_cycle_failed",
       message: error && error.message ? error.message : String(error)
-    });
+    };
+    recordEvent("block_autonomy_cycle_failed", result);
+    return result;
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
-      try {
-        navigator.start("autonomous_block_action_finished");
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        if (currentThreat && Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE) {
-          navigator.suspendForThreat(currentThreat);
-        }
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after autonomous block action:", error.message);
-      }
-    }
   }
 }
-
-function startBlockAutonomyLoop(trigger = "spawn") {
-  if (
-    BLOCK_AUTONOMY_MODE !== "blocks" || !blockAutonomy || shuttingDown ||
-    blockAutonomyInitialTimer || blockAutonomyTimer
-  ) return;
-
-  recordEvent("block_autonomy_enabled", {
-    mode: BLOCK_AUTONOMY_MODE,
-    interval_ms: BLOCK_AUTONOMY_INTERVAL_MS,
-    max_actions_per_run: blockAutonomy.maxActions,
-    search_distance: 6,
-    marker_distance: 24
-  });
-  blockAutonomyInitialTimer = setTimeout(() => {
-    blockAutonomyInitialTimer = null;
-    void runAutonomousBlockCycle(trigger + "_initial");
-    blockAutonomyTimer = setInterval(() => {
-      void runAutonomousBlockCycle("scheduled");
-    }, BLOCK_AUTONOMY_INTERVAL_MS);
-  }, 6000);
+function matchesItemIdentity(expected, actual) {
+  if (expected === null || expected === undefined) return !actual;
+  return Boolean(
+    expected &&
+    actual &&
+    expected.name === actual.name &&
+    Number(expected.type) === Number(actual.type)
+  );
 }
 
-async function runBlockBreakTrial(trigger = "configured_task") {
-  if (!bot || !bot.entity || !blockInteraction || worldActionBusy || shuttingDown) return;
-
-  const threat = lastObservation && lastObservation.navigation
-    ? lastObservation.navigation.nearest_hostile
-    : null;
-  if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-    recordEvent("block_task_skipped", {
-      reason: "hostile_nearby",
-      hostile_name: threat.name || "unknown",
-      hostile_distance: Number(threat.distance)
+async function runInteractionAction(action, policy, observationSequence, observationSnapshot) {
+  if (!interactability || !bot || !bot.entity || shuttingDown) {
+    const rejected = { success: false, reason: "interactability_not_ready" };
+    recordEvent("interaction_action_rejected", {
+      action_name: action && action.name ? action.name : "unknown",
+      ...rejected
     });
-    return;
+    return rejected;
+  }
+  if (worldActionBusy || interactability.isBusy()) {
+    const rejected = { success: false, reason: "world_interaction_busy" };
+    recordEvent("interaction_action_rejected", {
+      action_name: action.name,
+      ...rejected
+    });
+    return rejected;
+  }
+
+
+  const executionAction = { ...action };
+  const inventoryObservation = observationSnapshot && observationSnapshot.inventory;
+  const inventorySlots = inventoryObservation && Array.isArray(inventoryObservation.slots)
+    ? inventoryObservation.slots
+    : [];
+  if (action.name === "inventory_equip") {
+    const observedSlot = inventorySlots.find(entry => entry && entry.slot === action.inventory_slot);
+    const currentItem = bot.inventory && Array.isArray(bot.inventory.slots)
+      ? bot.inventory.slots[action.inventory_slot]
+      : null;
+    if (!observedSlot || !matchesItemIdentity(observedSlot.item, currentItem)) {
+      return { success: false, reason: "inventory_slot_changed_since_policy_observation" };
+    }
+  } else if (action.name === "inventory_unequip") {
+    const equipmentKeys = ["main_hand", "helmet", "chestplate", "leggings", "boots", "offhand"];
+    const equipmentKey = equipmentKeys[action.equipment_destination];
+    const expectedItem = equipmentKey && inventoryObservation &&
+      inventoryObservation.equipment
+      ? inventoryObservation.equipment[equipmentKey]
+      : undefined;
+    const currentEquipment = createInventorySnapshot(bot).equipment;
+    if (!equipmentKey || !matchesItemIdentity(expectedItem, currentEquipment[equipmentKey])) {
+      return { success: false, reason: "equipment_slot_changed_since_policy_observation" };
+    }
+  } else if (action.name === "window_click") {
+    const windowObservation = observationSnapshot && observationSnapshot.interaction &&
+      observationSnapshot.interaction.window;
+    const sourceSlots = windowObservation && windowObservation.is_open
+      ? windowObservation.slots
+      : inventorySlots;
+    const observedSlot = Array.isArray(sourceSlots)
+      ? sourceSlots.find(entry => entry && entry.slot === action.window_slot)
+      : null;
+    const currentWindow = bot.currentWindow || bot.inventory;
+    const currentItem = currentWindow && Array.isArray(currentWindow.slots)
+      ? currentWindow.slots[action.window_slot]
+      : null;
+    if (!observedSlot || !matchesItemIdentity(observedSlot.item, currentItem)) {
+      return { success: false, reason: "window_slot_changed_since_policy_observation" };
+    }
+  }
+  if (action.name === "open_interactable") {
+    const candidate = observationSnapshot && observationSnapshot.interaction &&
+      Array.isArray(observationSnapshot.interaction.candidates)
+      ? observationSnapshot.interaction.candidates[action.target_index]
+      : null;
+    if (!candidate || !candidate.position) {
+      return { success: false, reason: "selected_interactable_not_in_policy_observation" };
+    }
+    executionAction.position = candidate.position;
+  } else if (action.name === "activate_block") {
+    const candidate = observationSnapshot && observationSnapshot.interaction &&
+      Array.isArray(observationSnapshot.interaction.candidates)
+      ? observationSnapshot.interaction.candidates[action.activate_target_index]
+      : null;
+    if (!candidate || !candidate.position) {
+      return { success: false, reason: "selected_block_not_in_policy_observation" };
+    }
+    executionAction.position = candidate.position;
   }
 
   worldActionBusy = true;
   if (actionTimer) clearTimeout(actionTimer);
   actionTimer = null;
   clearControls();
-  if (navigator) navigator.stop("block_interaction");
+  if (navigator) navigator.stop("neural_interaction");
 
-  recordEvent("block_task_started", {
-    task: "break_one_nearby_ground_block",
-    trigger,
-    max_distance: 4
+  recordEvent("interaction_action_started", {
+    action_name: action.name,
+    observation_sequence: observationSequence,
+    parameters: {
+      target_index: Number.isInteger(action.target_index) ? action.target_index : null,
+      window_slot: Number.isInteger(action.window_slot) ? action.window_slot : null,
+      mouse_button: Number.isInteger(action.mouse_button) ? action.mouse_button : null,
+      inventory_slot: Number.isInteger(action.inventory_slot) ? action.inventory_slot : null,
+      equipment_destination: Number.isInteger(action.equipment_destination)
+        ? action.equipment_destination
+        : null,
+      hotbar_slot: Number.isInteger(action.hotbar_slot) ? action.hotbar_slot : null,
+      activate_target_index: Number.isInteger(action.activate_target_index)
+        ? action.activate_target_index
+        : null
+    }
   });
 
   try {
-    const result = await blockInteraction.breakNearestSafeBlock({ maxDistance: 4 });
-    recordEvent("block_task_result", {
-      task: "break_one_nearby_ground_block",
-      ...result
+    const interactionRequest = toInteractabilityRequest(executionAction);
+    const result = await interactability.execute(interactionRequest);
+    recordEvent("interaction_action_finished", {
+      action_name: action.name,
+      success: Boolean(result && result.success),
+      reason: result && result.reason ? result.reason : null,
+      block_name: result && result.block_name ? result.block_name : null,
+      position: result && result.position ? result.position : action.position || null,
+      slot: result && Number.isInteger(result.slot) ? result.slot : null,
+      destination: result && result.destination ? result.destination : null,
+      window_open: Boolean(result && result.window && result.window.is_open)
     });
+    return result;
   } catch (error) {
-    recordEvent("block_task_failed", {
-      task: "break_one_nearby_ground_block",
+    const failure = {
+      success: false,
+      reason: "interaction_action_failed",
       message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("interaction_action_failed", {
+      action_name: action.name,
+      ...failure
     });
+    return failure;
   } finally {
     worldActionBusy = false;
-    if (!shuttingDown && bot && bot.entity && Number(bot.health) > 0 && navigator) {
-      try {
-        navigator.start("block_task_finished");
-        const currentThreat = lastObservation && lastObservation.navigation
-          ? lastObservation.navigation.nearest_hostile
-          : null;
-        if (
-          currentThreat &&
-          Number(currentThreat.distance) <= HOSTILE_EVADE_DISTANCE
-        ) {
-          navigator.suspendForThreat(currentThreat);
-        }
-      } catch (error) {
-        console.warn("[MINEBRAIN PLANNER] Could not resume after block interaction:", error.message);
-      }
-    }
+    const interactionState = interactability ? interactability.observe() : null;
+    const windowOpen = Boolean(
+      interactionState && interactionState.window && interactionState.window.is_open
+    );
   }
 }
 
-function applyAction(action, policy, observationSequence) {
+async function runPlaceBlockAction(
+  observationSequence,
+  placementIndex,
+  inventorySlot,
+  observationSnapshot
+) {
   if (
-    !bot ||
-    !bot.entity ||
-    shuttingDown ||
+    !bot || !bot.entity || !bot.inventory ||
+    worldActionBusy || shuttingDown || userPaused ||
     (Number.isFinite(bot.health) && bot.health <= 0)
-  ) return;
+  ) {
+    return { success: false, reason: "block_placement_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+
+  const placementObservation = observationSnapshot && observationSnapshot.placement;
+  const placementCandidates = placementObservation &&
+    Array.isArray(placementObservation.candidates)
+    ? placementObservation.candidates
+    : [];
+  const observedCandidate = placementCandidates[placementIndex];
+  const observedInventoryCandidates = placementObservation &&
+    Array.isArray(placementObservation.inventory_candidates)
+    ? placementObservation.inventory_candidates
+    : [];
+  const observedInventoryCandidate = observedInventoryCandidates.find(entry =>
+    entry && entry.slot === inventorySlot
+  );
+  const inventorySlots = observationSnapshot && observationSnapshot.inventory &&
+    Array.isArray(observationSnapshot.inventory.slots)
+    ? observationSnapshot.inventory.slots
+    : [];
+  const observedSlot = inventorySlots.find(entry => entry && entry.slot === inventorySlot);
+  const currentItem = bot.inventory.slots[inventorySlot];
+
+  if (
+    !observedCandidate ||
+    !observedInventoryCandidate ||
+    !observedSlot ||
+    !observedSlot.item ||
+    !matchesItemIdentity(observedSlot.item, currentItem) ||
+    observedSlot.item.name !== observedInventoryCandidate.item_name ||
+    Number(observedSlot.item.count) <= 0
+  ) {
+    return { success: false, reason: "selected_placement_or_inventory_target_changed" };
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_policy_place_block");
+  recordEvent("block_placement_started", {
+    observation_sequence: observationSequence,
+    placement_index: placementIndex,
+    inventory_slot: inventorySlot,
+    item_name: observedSlot.item.name,
+    target_position: observedCandidate.target_position,
+    support_position: observedCandidate.support_position,
+    face_vector: observedCandidate.face_vector
+  });
+
+  try {
+    const result = await placeSelectedBlock(
+      bot,
+      inventorySlot,
+      observedCandidate
+    );
+    recordEvent(
+      result.success ? "block_placement_completed" : "block_placement_rejected",
+      { ...result, observation_sequence: observationSequence, placement_index: placementIndex }
+    );
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      reason: "block_placement_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("block_placement_failed", {
+      ...result,
+      observation_sequence: observationSequence,
+      placement_index: placementIndex,
+      inventory_slot: inventorySlot
+    });
+    return result;
+  } finally {
+    worldActionBusy = false;
+  }
+}
+
+async function runEntityAttackAction(observationSequence, entityIndex, observationSnapshot) {
+  if (
+    !bot || !bot.entity || !entityAttack ||
+    worldActionBusy || shuttingDown ||
+    (Number.isFinite(bot.health) && bot.health <= 0)
+  ) {
+    return { success: false, reason: "entity_attack_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+
+  const target = observationSnapshot && Array.isArray(observationSnapshot.nearby_entities)
+    ? observationSnapshot.nearby_entities[entityIndex]
+    : null;
+  if (
+    !target ||
+    target.username ||
+    target.type === "player" ||
+    !Number.isInteger(target.entity_id)
+  ) {
+    return { success: false, reason: "policy_selected_entity_unavailable" };
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_policy_entity_attack");
+  recordEvent("entity_attack_started", {
+    target_id: target.entity_id,
+    target_name: target.name || "unknown",
+    distance: target.distance,
+    observation_sequence: observationSequence
+  });
+
+  try {
+    const result = await entityAttack.attackTarget(target.entity_id);
+    recordEvent(
+      result.success ? "entity_attack_completed" : "entity_attack_rejected",
+      { ...result, observation_sequence: observationSequence }
+    );
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      reason: "entity_attack_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("entity_attack_failed", {
+      ...result,
+      observation_sequence: observationSequence
+    });
+    return result;
+  } finally {
+    worldActionBusy = false;
+  }
+}
+
+async function runEntityInteraction(entityIndex, observationSequence, observationSnapshot) {
+  if (
+    !bot || !bot.entity || !observationSnapshot ||
+    !Array.isArray(observationSnapshot.nearby_entities) ||
+    worldActionBusy || shuttingDown ||
+    (interactability && interactability.observe().window.is_open)
+  ) {
+    return { success: false, reason: "entity_interaction_unavailable" };
+  }
+  const target = observationSnapshot.nearby_entities[entityIndex];
+  if (!target || target.interactable !== true || !Number.isInteger(target.entity_id)) {
+    const result = { success: false, reason: "entity_target_not_allowlisted" };
+    recordEvent("entity_interaction_rejected", { entity_index: entityIndex, ...result });
+    return result;
+  }
+
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_entity_interaction");
+  recordEvent("entity_interaction_started", {
+    entity_index: entityIndex,
+    entity_id: target.entity_id,
+    entity_name: target.name,
+    observation_sequence: observationSequence
+  });
+  try {
+    const result = await activateEntity(bot, target.entity_id);
+    recordEvent(result.success ? "entity_interaction_completed" : "entity_interaction_rejected", {
+      entity_index: entityIndex,
+      ...result
+    });
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      reason: "entity_interaction_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("entity_interaction_failed", { entity_index: entityIndex, ...result });
+    return result;
+  } finally {
+    worldActionBusy = false;
+    const interactionState = interactability ? interactability.observe() : null;
+    const windowOpen = Boolean(interactionState && interactionState.window && interactionState.window.is_open);
+  }
+}
+
+async function runEatFoodAction(
+  observationSequence,
+  trigger = "neural_policy",
+  requestedSlot = null,
+  expectedFoodName = null
+) {
+  if (!bot || !bot.entity || !bot.inventory || worldActionBusy || shuttingDown) {
+    return { success: false, reason: "eating_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+  const items = typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
+  const availableFoods = (Array.isArray(items) ? items : [])
+    .filter(item => item && FOOD_ITEM_NAMES.has(item.name) && Number(item.count) > 0);
+  const food = Number.isInteger(requestedSlot)
+    ? availableFoods.find(item =>
+        item.slot === requestedSlot &&
+        (trigger === "user_command" || (
+          typeof expectedFoodName === "string" &&
+          item.name === expectedFoodName
+        ))
+      )
+    : trigger === "user_command" ? availableFoods[0] : null;
+  if (!food) return {
+    success: false,
+    reason: Number.isInteger(requestedSlot)
+      ? "selected_food_slot_unavailable"
+      : "neural_food_slot_required"
+  };
+  if (typeof bot.consume !== "function" || typeof bot.equip !== "function") {
+    return { success: false, reason: "consume_api_unavailable" };
+  }
+
+  const previousFood = Number(bot.food);
+  const itemName = food.name;
+  worldActionBusy = true;
+  if (actionTimer) clearTimeout(actionTimer);
+  actionTimer = null;
+  clearControls();
+  if (navigator) navigator.stop("neural_eat_food");
+  recordEvent("eating_started", {
+    item_name: itemName,
+    hunger_before: previousFood,
+    trigger,
+    observation_sequence: observationSequence
+  });
+  try {
+    await bot.equip(food, "hand");
+    await bot.consume();
+    if (typeof bot.waitForTicks === "function") await bot.waitForTicks(2);
+    const result = {
+      success: Number(bot.food) > previousFood,
+      item_name: itemName,
+      hunger_before: previousFood,
+      hunger_after: Number(bot.food),
+      reason: Number(bot.food) > previousFood ? "food_consumed" : "hunger_increase_not_observed"
+    };
+    recordEvent(result.success ? "eating_completed" : "eating_unverified", result);
+    return result;
+  } catch (error) {
+    const result = {
+      success: false,
+      item_name: itemName,
+      reason: "eating_failed",
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("eating_failed", result);
+    return result;
+  } finally {
+    worldActionBusy = false;
+  }
+}
+
+async function runCuriosityExperiment(
+  observationSequence,
+  trigger = "neural_policy",
+  questionIndex = null,
+  observationSnapshot = null
+) {
+  if (!curiosity || !bot || !bot.entity || worldActionBusy || userPaused ||
+      curiosityExperimentBusy || shuttingDown) {
+    return { success: false, reason: "curiosity_unavailable" };
+  }
+  if (interactability && interactability.observe().window.is_open) {
+    return { success: false, reason: "interaction_window_open" };
+  }
+  const observedQuestions = observationSnapshot && observationSnapshot.curiosity &&
+    Array.isArray(observationSnapshot.curiosity.questions)
+    ? observationSnapshot.curiosity.questions
+    : [];
+  const question = Number.isInteger(questionIndex)
+    ? observedQuestions[questionIndex]
+    : trigger === "user_command"
+      ? curiosity.chooseQuestion()
+      : null;
+  if (!question) return { success: false, reason: "policy_question_target_required" };
+
+  curiosityExperimentBusy = true;
+  try {
+    recordEvent("curiosity_question_selected", {
+      trigger,
+      question_id: question.id,
+      kind: question.kind,
+      subject: question.subject,
+      question: question.question,
+      observation_sequence: observationSequence
+    });
+    recordEvent("curiosity_hypothesis_attended", {
+      question_id: question.id,
+      kind: question.kind,
+      subject: question.subject,
+      reason: "selected_by_neural_policy"
+    });
+    // Selecting a question records attention only. It must not count as an
+    // experiment attempt or alter the question's evidence/status.
+    return {
+      success: true,
+      answered: false,
+      reason: "question_selected_for_policy_followup",
+      question_id: question.id,
+      attempts: Number(question.attempts) || 0
+    };
+  } finally {
+    curiosityExperimentBusy = false;
+  }
+}
+
+function dispatchWorldAction(actionName, observationSequence, operation) {
+  Promise.resolve()
+    .then(operation)
+    .then(result => {
+      const success = Boolean(result && result.success);
+      const reason = result && result.reason ? result.reason : null;
+      recordEvent("neural_action_outcome", {
+        source: "neural_policy",
+        action_name: actionName,
+        success,
+        answered: result && result.answered === true,
+        reason,
+        observation_sequence: observationSequence
+      });
+      recordEvent("action_applied", {
+        action_name: actionName,
+        success,
+        reason,
+        observation_sequence: observationSequence
+      });
+      policyObservationHistory.delete(observationSequence);
+    })
+    .catch(error => {
+      recordEvent("neural_action_outcome", {
+        source: "neural_policy",
+        action_name: actionName,
+        success: false,
+        reason: "action_failed",
+        observation_sequence: observationSequence
+      });
+      recordEvent("action_failed", {
+        action_name: actionName,
+        observation_sequence: observationSequence,
+        message: error && error.message ? error.message : String(error)
+      });
+      policyObservationHistory.delete(observationSequence);
+    });
+}
+
+function applyAction(action, policy, observationSequence) {
+  if (!bot || !bot.entity || shuttingDown) return;
+
+  if (!isBotAlive(bot.health)) {
+    recordEvent("control_override", {
+      controller: "death",
+      policy_action: action && typeof action.name === "string" ? action.name : null,
+      observation_sequence: observationSequence,
+      reason: "agent_dead"
+    });
+    return;
+  }
 
   if (!action || typeof action.name !== "string") {
     console.warn("[BODY] Rejected malformed action from Python.");
+    recordEvent("action_rejected", {
+      action_name: null,
+      observation_sequence: observationSequence,
+      reason: "malformed_policy_action"
+    });
+    return;
+  }
+
+  if (userPaused) {
+    recordEvent("control_override", {
+      controller: "user_pause",
+      policy_action: action.name,
+      observation_sequence: observationSequence,
+      reason: "user_paused"
+    });
+    return;
+  }
+
+  const policyObservation = policyObservationHistory.get(observationSequence);
+  if (!policyObservation) {
+    recordEvent("action_rejected", {
+      action_name: action.name,
+      observation_sequence: observationSequence,
+      reason: "policy_observation_snapshot_missing_or_expired"
+    });
+    return;
+  }
+
+  if (activeUserCommand !== null) {
+    recordEvent("control_override", {
+      controller: "manual_user_command",
+      policy_action: action.name,
+      observation_sequence: observationSequence,
+      reason: "manual_command_active"
+    });
+    return;
+  }
+
+  if (INTERACTION_ACTION_SET.has(action.name)) {
+    dispatchWorldAction(
+      action.name,
+      observationSequence,
+      () => runInteractionAction(action, policy, observationSequence, policyObservation)
+    );
+    return;
+  }
+
+  const windowOpen = interactability && interactability.observe().window.is_open;
+  const policyWorldActions = {
+    craft_item: () => {
+      const candidate = policyObservation.crafting &&
+        Array.isArray(policyObservation.crafting.candidates)
+        ? policyObservation.crafting.candidates[action.target_index]
+        : null;
+      const decision = craftingAutonomy && craftingAutonomy.decisionForCandidate(candidate);
+      return runCraftingCycle("neural_policy", decision);
+    },
+    gather_resource: () => {
+      const candidate = policyObservation.block_autonomy &&
+        Array.isArray(policyObservation.block_autonomy.candidates)
+        ? policyObservation.block_autonomy.candidates[action.target_index]
+        : null;
+      const decision = blockAutonomy && blockAutonomy.decisionForCandidate(candidate);
+      return runAutonomousBlockCycle("neural_policy", decision);
+    },
+    place_block: () => runPlaceBlockAction(
+      observationSequence,
+      action.target_index,
+      action.inventory_slot,
+      policyObservation
+    ),
+    eat_food: () => {
+      const slots = policyObservation.inventory && policyObservation.inventory.slots;
+      const selectedSlot = Array.isArray(slots)
+        ? slots.find(entry => entry && entry.slot === action.inventory_slot)
+        : null;
+      const expectedFoodName = selectedSlot && selectedSlot.item
+        ? selectedSlot.item.name
+        : null;
+      return runEatFoodAction(
+        observationSequence,
+        "neural_policy",
+        action.inventory_slot,
+        expectedFoodName
+      );
+    },
+    interact_entity: () => runEntityInteraction(action.entity_index, observationSequence, policyObservation),
+    investigate: () => runCuriosityExperiment(observationSequence, "neural_policy", action.target_index, policyObservation),
+    attack_entity: () => runEntityAttackAction(observationSequence, action.entity_index, policyObservation)
+  };
+  if (Object.prototype.hasOwnProperty.call(policyWorldActions, action.name)) {
+    if (windowOpen || worldActionBusy) {
+      recordEvent("action_rejected", {
+        action_name: action.name,
+        observation_sequence: observationSequence,
+        reason: windowOpen ? "interaction_window_open" : "world_action_busy"
+      });
+      return;
+    }
+    dispatchWorldAction(action.name, observationSequence, policyWorldActions[action.name]);
     return;
   }
 
@@ -272,6 +934,7 @@ function applyAction(action, policy, observationSequence) {
     console.warn("[BODY] Rejected non-allowlisted action:", action.name);
     recordEvent("action_rejected", {
       action_name: action.name,
+      observation_sequence: observationSequence,
       reason: "not_allowlisted"
     });
     return;
@@ -280,6 +943,11 @@ function applyAction(action, policy, observationSequence) {
   const rawDuration = Number(action.duration_ticks);
   if (!Number.isFinite(rawDuration)) {
     console.warn("[BODY] Rejected action with invalid duration.");
+    recordEvent("action_rejected", {
+      action_name: action.name,
+      observation_sequence: observationSequence,
+      reason: "invalid_action_duration"
+    });
     return;
   }
 
@@ -287,75 +955,44 @@ function applyAction(action, policy, observationSequence) {
     recordEvent("control_override", {
       controller: "block_interaction",
       policy_action: action.name,
+      observation_sequence: observationSequence,
       reason: "world_interaction"
     });
     return;
   }
 
-  if (navigator && navigator.isControlling()) {
+  if (
+    interactability &&
+    interactability.observe().window.is_open
+  ) {
     recordEvent("control_override", {
-      controller: "goal_pathfinder",
+      controller: "open_interaction_window",
       policy_action: action.name,
-      reason: "goal_navigation",
-      target: navigator.target
+      observation_sequence: observationSequence,
+      reason: "window_must_be_closed_before_movement"
     });
-    console.log(
-      "[MINEBRAIN PLANNER] A* navigation controls movement; policy action",
-      action.name,
-      "was recorded but not executed."
-    );
     return;
   }
 
-  let executedActionName = action.name;
-  let controlList = [...policyControls];
-  let durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
-  let safetyOverride = null;
-
-  if (lastObservation) {
-    safetyOverride = selectSafetyOverride(action.name, lastObservation);
+  if (navigator && navigator.isControlling()) {
+    const interruptedTarget = navigator.target;
+    navigator.stop("superseded_by_neural_policy");
+    recordEvent("movement_controller_handoff", {
+      from: "pathfinder",
+      to: "neural_policy",
+      policy_action: action.name,
+      interrupted_target: interruptedTarget,
+      reason: "policy_selected_a_direct_action"
+    });
   }
 
-  if (safetyOverride) {
-    executedActionName = safetyOverride.action_name;
-    const overrideControls = ACTION_CONTROLS[executedActionName];
-    if (!overrideControls) {
-      console.warn("[BODY] Safety layer returned an invalid action; stopping.");
-      executedActionName = "idle";
-      controlList = [];
-    } else {
-      controlList = [...overrideControls];
-    }
+  const executedActionName = action.name;
+  const controlList = [...policyControls];
+  const durationTicks = Math.max(1, Math.min(20, Math.floor(rawDuration)));
 
-    if (Number.isFinite(safetyOverride.heading)) {
-      bot.look(safetyOverride.heading, bot.entity.pitch, true).catch(error => {
-        console.warn("[BODY] Safety turn failed:", error.message);
-      });
-    }
-
-    if (safetyOverride.sprint && Number(bot.food) > 6) {
-      controlList.push("sprint");
-    }
-
-    const requestedDuration = Number(safetyOverride.duration_ticks);
-    if (Number.isFinite(requestedDuration)) {
-      durationTicks = Math.max(1, Math.min(20, Math.floor(requestedDuration)));
-    }
-
-    recordEvent("safety_override", {
-      policy_action: action.name,
-      executed_action: executedActionName,
-      reason: safetyOverride.reason,
-      direction: safetyOverride.direction || null,
-      hostile_name: safetyOverride.hostile_name || null,
-      hostile_distance: Number.isFinite(Number(safetyOverride.hostile_distance))
-        ? Number(Number(safetyOverride.hostile_distance).toFixed(2))
-        : null
-    });
-  } else if (action.name === "look_left" || action.name === "look_right") {
+  if (action.name === "look_left" || action.name === "look_right") {
     const direction = action.name === "look_left" ? -1 : 1;
     const nextYaw = bot.entity.yaw + direction * 0.35;
-
     bot.look(nextYaw, bot.entity.pitch, true).catch(error => {
       console.warn("[BODY] Look action failed:", error.message);
     });
@@ -363,6 +1000,26 @@ function applyAction(action, policy, observationSequence) {
 
   if (actionTimer) clearTimeout(actionTimer);
   clearControls();
+
+  const movementOwner = "neural_policy";
+  const movementLease = movementAuthority
+    ? movementAuthority.acquire(movementOwner, {
+        policy_action: action.name,
+        executed_action: executedActionName,
+        observation_sequence: observationSequence
+      })
+    : null;
+  if (movementAuthority && !movementLease) {
+    recordEvent("movement_action_rejected", {
+      policy_action: action.name,
+      executed_action: executedActionName,
+      active_controller: movementAuthority.snapshot(),
+      observation_sequence: observationSequence,
+      reason: "movement_control_not_granted"
+    });
+    return;
+  }
+  activeMovementLease = movementLease;
 
   for (const control of controlList) {
     bot.setControlState(control, true);
@@ -381,7 +1038,7 @@ function applyAction(action, policy, observationSequence) {
   console.log(
     "[MINEBRAIN ACTION]",
     executedActionName,
-    safetyOverride ? "(safety override from " + action.name + ")" : "",
+    "",
     "|",
     durationTicks,
     "ticks",
@@ -394,44 +1051,58 @@ function applyAction(action, policy, observationSequence) {
   recordEvent("action_applied", {
     action_name: executedActionName,
     policy_action_name: action.name,
-    safety_overridden: Boolean(safetyOverride),
+    safety_overridden: false,
     duration_ticks: durationTicks,
     observation_sequence: observationSequence
   });
+  policyObservationHistory.delete(observationSequence);
 }
 
 function getObservation() {
-  if (!bot || !bot.entity || !bot.entity.position) return null;
+  if (!bot || !bot.entity || !bot.entity.position || !isBotAlive(bot.health)) return null;
 
   const position = bot.entity.position;
   const blockBelow = bot.blockAt(position.offset(0, -1, 0));
   const velocity = bot.entity.velocity || { x: 0, y: 0, z: 0 };
 
-  const nearbyEntities = Object.values(bot.entities)
+  const nearbyEntitiesAll = Object.values(bot.entities)
     .filter(entity => {
       if (!entity || entity === bot.entity || !entity.position) return false;
       return entity.position.distanceTo(position) <= 8;
     })
-    .map(entity => ({
-      entity_id: entity.id,
-      name: entity.name || "unknown",
-      username: entity.username || null,
-      type: entity.type || "unknown",
-      hostile: isHostileEntity(entity),
-      position: {
-        x: Number(entity.position.x.toFixed(2)),
-        y: Number(entity.position.y.toFixed(2)),
-        z: Number(entity.position.z.toFixed(2))
-      },
-      distance: Number(entity.position.distanceTo(position).toFixed(2))
-    }));
-
-  const hostiles = nearbyEntities
-    .filter(entity => entity.hostile)
+    .map(entity => {
+      const registryEntity = bot.registry && bot.registry.entitiesByName
+        ? bot.registry.entitiesByName[entity.name]
+        : null;
+      const distance = entity.position.distanceTo(position);
+      return {
+        entity_id: entity.id,
+        entity_type_id: registryEntity && Number.isInteger(registryEntity.id)
+          ? registryEntity.id
+          : 0,
+        name: entity.name || "unknown",
+        username: entity.username || null,
+        type: entity.type || "unknown",
+        interactable: isInteractableEntity(entity) &&
+          distance <= 4.5 &&
+          (typeof bot.canSeeEntity !== "function" || bot.canSeeEntity(entity)),
+        position: {
+          x: Number(entity.position.x.toFixed(2)),
+          y: Number(entity.position.y.toFixed(2)),
+          z: Number(entity.position.z.toFixed(2))
+        },
+        distance: Number(distance.toFixed(2))
+      };
+    })
     .sort((a, b) => a.distance - b.distance);
+  const nearbyEntities = nearbyEntitiesAll.slice(0, 8);
   const navigation = scanNavigation(bot);
-  navigation.hostile_count = hostiles.length;
-  navigation.nearest_hostile = hostiles.length > 0 ? hostiles[0] : null;
+  navigation.entity_count = nearbyEntitiesAll.length;
+  navigation.nearest_entity = nearbyEntitiesAll.length > 0
+    ? nearbyEntitiesAll[0]
+    : null;
+  navigation.pathfinder_active = Boolean(navigator && navigator.isControlling());
+  navigation.movement_controller = movementAuthority ? movementAuthority.snapshot() : null;
 
   return {
     observation_id: ++observationNumber,
@@ -460,36 +1131,95 @@ function getObservation() {
 
     environment: {
       block_below: blockBelow ? blockBelow.name : null,
-      dimension: bot.game ? bot.game.dimension : null
+      block_below_type_id: blockBelow && Number.isInteger(blockBelow.type)
+        ? blockBelow.type
+        : null,
+      dimension: bot.game ? bot.game.dimension : null,
+      time_of_day: bot.time && Number.isFinite(Number(bot.time.timeOfDay))
+        ? Number(bot.time.timeOfDay)
+        : null,
+      day: bot.time && Number.isFinite(Number(bot.time.day))
+        ? Number(bot.time.day)
+        : null,
+      is_day: bot.time && typeof bot.time.isDay === "boolean"
+        ? bot.time.isDay
+        : null,
+      weather: bot.isRaining ? "rain" : "clear"
     },
 
+    inventory: createInventorySnapshot(bot),
+    placement: {
+      candidates: findPlacementCandidates(bot),
+      inventory_candidates: findPlaceableInventoryCandidates(bot)
+    },
+    interaction: interactability
+      ? interactability.observe()
+      : {
+          candidates: [],
+          window: {
+            is_open: false,
+            window_id: null,
+            window_type: null,
+            slot_count: 0,
+            cursor_item: null,
+            slots: []
+          }
+        },
+    curiosity: curiosity
+      ? { ...curiosity.summary(), ...(curiosity.latest || {}) }
+      : null,
+    crafting: craftingAutonomy
+      ? { available: true, candidates: craftingAutonomy.candidates() }
+      : { available: false, candidates: [] },
+    block_autonomy: blockAutonomy
+      ? { available: true, candidates: blockAutonomy.candidates() }
+      : { available: false, candidates: [] },
     navigation,
     nearby_entities: nearbyEntities
   };
 }
 
 function observe() {
+  if (curiosity && Date.now() - lastCuriosityObservationAt >= CURIOSITY_INTERVAL_MS) {
+    lastCuriosityObservationAt = Date.now();
+    runCuriosityObservation("sensor_cycle");
+  }
+  // Continue sensing while a bounded action runs. Policy requests pause until its result is recorded.
   const observation = getObservation();
   if (!observation) return;
 
   lastObservation = observation;
 
+  const inventory = observation.inventory || createInventorySnapshot(bot);
+  const signature = inventorySignature(inventory);
+  if (signature !== lastInventorySignature) {
+    recordEvent("inventory_snapshot", inventory);
+    lastInventorySignature = signature;
+  }
+
   if (navigator) {
-    const threat = observation.navigation.nearest_hostile;
-    if (threat && Number(threat.distance) <= HOSTILE_EVADE_DISTANCE) {
-      if (worldActionBusy && blockAutonomy && blockAutonomy.isDigging()) {
-        blockAutonomy.cancelCurrentDig("hostile_nearby");
-      } else if (worldActionBusy && blockInteraction && blockInteraction.isBusy()) {
-        blockInteraction.cancelCurrentDig("hostile_nearby");
-      } else if (!worldActionBusy) {
-        navigator.suspendForThreat(threat);
+    if (typeof navigator.checkProgress === "function") {
+      const progress = navigator.checkProgress(Date.now());
+      if (progress && progress.exhausted) {
+        recordEvent("navigation_control_released_to_policy", {
+          reason: "stuck_recovery_exhausted",
+          target: navigator.target
+        });
       }
-    } else if (navigator.isSuspended() && !worldActionBusy) {
-      if (actionTimer) clearTimeout(actionTimer);
-      actionTimer = null;
-      clearControls();
-      navigator.resumeAfterThreat();
     }
+  }
+
+  const movementState = {
+    controller: movementAuthority ? movementAuthority.snapshot() : null,
+    pathfinder_active: Boolean(navigator && navigator.isControlling()),
+    navigation_target: navigator ? navigator.target : null,
+    entity_count: observation.navigation.entity_count,
+    nearest_entity: observation.navigation.nearest_entity
+  };
+  const movementStateSignature = JSON.stringify(movementState);
+  if (movementStateSignature !== lastMovementStateSignature) {
+    lastMovementStateSignature = movementStateSignature;
+    recordEvent("movement_control_state", movementState);
   }
 
   console.log("\n[MINEBRAIN OBSERVATION]");
@@ -513,8 +1243,469 @@ function observe() {
   }
 
   previousNearbyEntityIds = currentNearbyIds;
-  memory.send("observation", observation);
+  if (shouldSendPolicyObservation(worldActionBusy, userPaused, activeUserCommand !== null)) {
+    const previousSequence = memory.lastSequence;
+    memory.send("observation", observation);
+    const sentSequence = memory.lastSequence;
+    if (sentSequence > previousSequence) {
+      policyObservationHistory.set(sentSequence, observation);
+      while (policyObservationHistory.size > 32) {
+        const oldestSequence = policyObservationHistory.keys().next().value;
+        policyObservationHistory.delete(oldestSequence);
+      }
+    }
+  }
 }
+
+
+function userCommandResourceCount(category) {
+  const items = inventoryItems(bot);
+  if (category === "wood") return countItems(items, name => isWoodStockItem(name));
+  if (category === "stone") return countItems(items, name => isStoneStockItem(name));
+  if (category === "terrain") return countItems(items, name => isTerrainStockItem(name));
+  return 0;
+}
+
+function findNearestUserCommandResource(category) {
+  if (
+    !bot || !bot.entity || !bot.entity.position ||
+    !blockAutonomy || typeof bot.findBlocks !== "function" ||
+    typeof bot.blockAt !== "function"
+  ) return null;
+
+  const catalogCategory = category === "wood"
+    ? "wood_raw"
+    : category === "stone"
+      ? "stone_raw"
+      : "terrain";
+  const allowedNames = new Set(
+    [...blockAutonomy.catalog.entries()]
+      .filter(([, definition]) => definition && definition.category === catalogCategory)
+      .map(([name]) => name)
+  );
+  if (allowedNames.size === 0) return null;
+
+  let positions = [];
+  try {
+    positions = bot.findBlocks({
+      matching: block => Boolean(block && allowedNames.has(block.name)),
+      maxDistance: 32,
+      count: 64
+    });
+  } catch (error) {
+    recordEvent("user_command_resource_scan_failed", {
+      category,
+      message: error && error.message ? error.message : String(error)
+    });
+    return null;
+  }
+
+  return (Array.isArray(positions) ? positions : [])
+    .map(position => {
+      const block = bot.blockAt(position);
+      if (!block || !allowedNames.has(block.name) || block.diggable === false) return null;
+      if (typeof bot.canSeeBlock === "function" && !bot.canSeeBlock(block)) return null;
+      const definition = blockAutonomy.catalog.get(block.name);
+      if (!definition || definition.structural) return null;
+      const distance = block.position.distanceTo(bot.entity.position);
+      return { block, distance };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.distance - b.distance)[0] || null;
+}
+
+
+function countKnownFood() {
+  return countItems(inventoryItems(bot), name => FOOD_ITEM_NAMES.has(name));
+}
+
+function findNearestRipeBerryBush() {
+  const result = findNearestRipeSweetBerryBush(bot, {
+    maxDistance: 32,
+    maxBlocks: 64
+  });
+  if (
+    !result &&
+    bot && bot.entity &&
+    Date.now() - lastFoodSearchEmptyEventAt >= 30000
+  ) {
+    lastFoodSearchEmptyEventAt = Date.now();
+    recordEvent("food_search_no_ripe_source", {
+      source: "sweet_berry_bush",
+      scan_distance: 32,
+      reason: "no_visible_ripe_bush_in_scan"
+    });
+  }
+  return result;
+}
+
+async function runManualFoodSearchStep() {
+  const command = activeUserCommand;
+  if (
+    !command || command.type !== "find_food" || userPaused ||
+    !bot || !bot.entity || worldActionBusy || shuttingDown ||
+    (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0)
+  ) return;
+
+  const currentCount = countKnownFood();
+  const targetCount = Number.isFinite(Number(command.targetCount))
+    ? Math.max(1, Math.min(16, Math.floor(Number(command.targetCount))))
+    : 4;
+  if (currentCount >= targetCount) {
+    recordEvent("user_command_completed", {
+      command: "find_food",
+      food_count: currentCount,
+      requested_count: targetCount
+    });
+    console.log("[MINEBRAIN COMMAND] Food goal complete:", currentCount);
+    activeUserCommand = null;
+    if (navigator) {
+      navigator.stop("user_food_search_complete");
+    }
+    return;
+  }
+
+  const source = findNearestRipeBerryBush();
+  if (!source) {
+    command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
+    if (command.searchAttempts >= 60) {
+      recordEvent("food_search_limit_reached", {
+        attempts: command.searchAttempts,
+        max_attempts: 60,
+        reason: "no_visible_ripe_sweet_berry_bush_found"
+      });
+      console.log("[MINEBRAIN COMMAND] Food search stopped: no ripe sweet-berry bush was found in the bounded search.");
+      activeUserCommand = null;
+      if (navigator) {
+        navigator.stop("food_search_limit_reached");
+      }
+      return;
+    }
+    return;
+  }
+  command.searchAttempts = 0;
+
+  if (source.distance > 4.5) {
+    const currentTarget = navigator && navigator.target;
+    const sameTarget = currentTarget &&
+      Math.abs(Number(currentTarget.x) - Number(source.block.position.x)) <= 2 &&
+      Math.abs(Number(currentTarget.z) - Number(source.block.position.z)) <= 2;
+    if (!sameTarget && navigator) {
+      navigator.goTo(source.block.position, "user_food_source");
+      recordEvent("food_search_navigation", {
+        block_name: source.block.name,
+        age: source.age,
+        distance: Number(source.distance.toFixed(2))
+      });
+    }
+    return;
+  }
+
+  if (typeof bot.activateBlock !== "function") {
+    recordEvent("food_search_source_unavailable", {
+      block_name: source.block.name,
+      reason: "block_activation_unavailable"
+    });
+    return;
+  }
+
+  const before = countKnownFood();
+  worldActionBusy = true;
+  if (navigator) navigator.stop("user_food_harvest");
+  recordEvent("food_harvest_started", {
+    block_name: source.block.name,
+    age: source.age,
+    food_before: before
+  });
+
+  try {
+    await bot.activateBlock(source.block);
+    if (typeof bot.waitForTicks === "function") await bot.waitForTicks(5);
+    if (!userPaused && !shuttingDown && typeof collectNearestItemDrop === "function") {
+      await collectNearestItemDrop(bot, bot.entity.position, recordEvent, {
+        maxDistance: 8
+      });
+    }
+    const after = countKnownFood();
+    recordEvent("food_harvest_result", {
+      block_name: source.block.name,
+      success: after > before,
+      food_before: before,
+      food_after: after,
+      food_item: "sweet_berries"
+    });
+    if (after <= before) {
+      console.log("[MINEBRAIN COMMAND] Activated a berry bush, but no food pickup was verified yet.");
+    } else {
+      console.log("[MINEBRAIN COMMAND] Collected sweet berries. Inventory food:", after);
+    }
+  } catch (error) {
+    recordEvent("food_harvest_failed", {
+      block_name: source.block.name,
+      message: error && error.message ? error.message : String(error)
+    });
+  } finally {
+    worldActionBusy = false;
+    if (canResumeNavigation()) {
+      navigator.stop("user_food_harvest_finished");
+    }
+  }
+}
+
+async function runManualGatherStep() {
+  const command = activeUserCommand;
+  if (!command || userPaused || !bot || !bot.entity || worldActionBusy || shuttingDown ||
+    (Number.isFinite(Number(bot.health)) && Number(bot.health) <= 0)) return;
+
+  if (command.type === "find_food") {
+    await runManualFoodSearchStep();
+    return;
+  }
+  if (command.type !== "gather") return;
+
+  const currentCount = userCommandResourceCount(command.category);
+  if (currentCount >= command.requestedCount) {
+    recordEvent("user_command_completed", {
+      command: "gather",
+      category: command.category,
+      requested_count: command.requestedCount,
+      inventory_count: currentCount
+    });
+    console.log("[MINEBRAIN COMMAND] Gather goal complete:", command.category, currentCount);
+    activeUserCommand = null;
+    if (navigator) {
+      navigator.stop("user_gather_complete");
+    }
+    return;
+  }
+
+  if (
+    blockAutonomy &&
+    Number.isFinite(Number(blockAutonomy.manualActionsCompleted)) &&
+    Number(blockAutonomy.manualActionsCompleted) >=
+      Number(blockAutonomy.maxUserCommandActions)
+  ) {
+    recordEvent("user_command_limit_reached", {
+      command: "gather",
+      category: command.category,
+      manual_actions_completed: blockAutonomy.manualActionsCompleted,
+      max_actions: blockAutonomy.maxUserCommandActions
+    });
+    console.log("[MINEBRAIN COMMAND] Gather command stopped at its bounded action limit.");
+    activeUserCommand = null;
+    if (navigator) {
+      navigator.stop("user_gather_action_limit");
+    }
+    return;
+  }
+
+  const nearest = findNearestUserCommandResource(command.category);
+  if (!nearest) {
+    command.searchAttempts = Math.max(0, Number(command.searchAttempts) || 0) + 1;
+    if (command.searchAttempts >= 120) {
+      recordEvent("user_command_search_limit_reached", {
+        command: "gather",
+        category: command.category,
+        attempts: command.searchAttempts,
+        max_attempts: 120
+      });
+      console.log("[MINEBRAIN COMMAND] Gather search stopped: no reachable resource was found.");
+      activeUserCommand = null;
+      if (navigator) {
+        navigator.stop("user_gather_search_limit");
+      }
+      return;
+    }
+    return;
+  }
+  command.searchAttempts = 0;
+
+  const { block, distance } = nearest;
+  if (distance > 6) {
+    const currentTarget = navigator && navigator.target;
+    const isSameTarget = currentTarget &&
+      Math.abs(Number(currentTarget.x) - Number(block.position.x)) <= 2 &&
+      Math.abs(Number(currentTarget.z) - Number(block.position.z)) <= 2;
+    if (!isSameTarget && navigator) {
+      navigator.goTo(block.position, "user_gather_resource");
+      recordEvent("user_command_navigation", {
+        category: command.category,
+        block_name: block.name,
+        distance: Number(distance.toFixed(2))
+      });
+    }
+    return;
+  }
+
+  const decision = blockAutonomy.chooseDecisionForBlockName(block.name);
+  if (!decision || decision.action !== "break") {
+    recordEvent("user_command_resource_unavailable", {
+      category: command.category,
+      block_name: block.name,
+      reason: decision && decision.reason ? decision.reason : "resource_not_gatherable"
+    });
+    return;
+  }
+
+  console.log("[MINEBRAIN COMMAND] Gathering", block.name, "|", currentCount,
+    "/", command.requestedCount);
+  await runAutonomousBlockCycle("user_command", decision);
+}
+
+function startCommandTimer() {
+  if (commandTimer || shuttingDown) return;
+  commandTimer = setInterval(() => {
+    void runManualGatherStep().catch(error => {
+      recordEvent("user_command_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    });
+  }, 2500);
+}
+
+function showCommandStatus() {
+  if (!bot || !bot.entity) {
+    console.log("[MINEBRAIN STATUS] Bot is not spawned yet.");
+    return;
+  }
+  const inventory = inventoryItems(bot);
+  const itemCount = inventory.reduce((sum, item) =>
+    sum + Math.max(0, Number(item && item.count) || 0), 0);
+  console.log("[MINEBRAIN STATUS]", {
+    health: bot.health,
+    hunger: bot.food,
+    position: {
+      x: Number(bot.entity.position.x.toFixed(1)),
+      y: Number(bot.entity.position.y.toFixed(1)),
+      z: Number(bot.entity.position.z.toFixed(1))
+    },
+    inventory_stacks: inventory.length,
+    inventory_items: itemCount,
+    offhand: bot.inventory && bot.inventory.slots[45]
+      ? bot.inventory.slots[45].name
+      : null,
+    paused: userPaused,
+    movement_controller: movementAuthority ? movementAuthority.snapshot() : null,
+    current_command: activeUserCommand
+  });
+}
+
+function handleUserInstruction(input) {
+  const command = parseUserInstruction(input);
+  if (!command.ok) {
+    console.log("[MINEBRAIN COMMAND] I don't recognize that command. Type help.");
+    recordEvent("user_command_rejected", {
+      input: String(input || "").slice(0, 160),
+      reason: command.reason
+    });
+    return;
+  }
+
+  if (command.type === "help") {
+    console.log(COMMAND_HELP);
+    return;
+  }
+  if (command.type === "status") {
+    showCommandStatus();
+    return;
+  }
+  if (!bot || !bot.entity) {
+    console.log("[MINEBRAIN COMMAND] Wait until MINEBRAIN has spawned.");
+    return;
+  }
+
+  if (command.type === "stop") {
+    userPaused = true;
+    activeUserCommand = null;
+    if (navigator) navigator.stop("user_command_stop");
+    if (blockAutonomy && blockAutonomy.isDigging()) {
+      blockAutonomy.cancelCurrentDig("user_pause");
+    }
+    if (blockInteraction && blockInteraction.isBusy()) {
+      blockInteraction.cancelCurrentDig("user_pause");
+    }
+    clearControls();
+    recordEvent("user_command_paused");
+    console.log("[MINEBRAIN COMMAND] Paused. Type resume to continue.");
+    return;
+  }
+
+  userPaused = false;
+  recordEvent("user_command_received", { command });
+
+  if (command.type === "resume" || command.type === "explore") {
+    activeUserCommand = null;
+    clearControls();
+    try {
+      if (worldActionBusy) {
+        recordEvent("navigation_resume_deferred", { command: command.type });
+        if (navigator) navigator.stop("neural_policy_resume_deferred");
+        console.log("[MINEBRAIN COMMAND] Neural policy control will resume after the active action finishes.");
+      } else {
+        if (navigator) navigator.stop("neural_policy_resumed");
+        console.log("[MINEBRAIN COMMAND] Neural policy control resumed. It will choose its next action.");
+      }
+    } catch (error) {
+      console.warn("[MINEBRAIN COMMAND] Could not resume navigation:", error.message);
+    }
+    return;
+  }
+
+  if (command.type === "gather") {
+    activeUserCommand = { ...command, searchAttempts: 0 };
+    clearControls();
+    if (blockAutonomy && typeof blockAutonomy.resetManualCommandBudget === "function") {
+      blockAutonomy.resetManualCommandBudget();
+    }
+    if (navigator) navigator.stop("user_gather_command");
+    console.log("[MINEBRAIN COMMAND] Gathering", command.category,
+      "until inventory reaches", command.requestedCount, "items.");
+    void runManualGatherStep();
+    return;
+  }
+
+  if (command.type === "find_food") {
+    activeUserCommand = { ...command, searchAttempts: 0 };
+    clearControls();
+    if (navigator) navigator.stop("user_food_search_command");
+    console.log("[MINEBRAIN COMMAND] Searching for ripe sweet-berry bushes and food drops.");
+    void runManualFoodSearchStep();
+    return;
+  }
+
+  activeUserCommand = null;
+  if (command.type === "craft") {
+    void runCraftingCycle("user_command");
+  } else if (command.type === "eat") {
+    void runEatFoodAction(null, "user_command");
+  } else if (command.type === "investigate") {
+    void runCuriosityExperiment(null, "user_command");
+  }
+}
+
+function startCommandInterface() {
+  if (commandInterface || !process.stdin || process.stdin.isTTY !== true) return;
+  commandInterface = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: true
+  });
+  console.log("\n[MINEBRAIN] Live command console ready. Type help for commands.");
+  commandInterface.setPrompt("MINEBRAIN> ");
+  commandInterface.prompt();
+  commandInterface.on("line", line => {
+    try {
+      handleUserInstruction(line);
+    } catch (error) {
+      console.error("[MINEBRAIN COMMAND] Command failed:", error.message);
+      recordEvent("user_command_failed", {
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    commandInterface.prompt();
+  });
+}
+
 
 function startBody() {
   memory.setActionHandler(applyAction);
@@ -534,7 +1725,7 @@ function startBody() {
   });
 
   bot.once("spawn", () => {
-    console.log("[MINEBRAIN] Spawned. Neural policy, A* goal navigation, and safety enabled.");
+    console.log("[MINEBRAIN] Spawned. Neural policy and world sensors enabled.");
 
     if (!blockInteraction) {
       blockInteraction = createBlockInteraction(bot, { recordEvent });
@@ -542,7 +1733,7 @@ function startBody() {
     if (!blockAutonomy) {
       blockAutonomy = createBlockAutonomy(bot, {
         recordEvent,
-        maxActions: 6,
+        maxActions: 12,
         searchDistance: 6,
         minimumResourceCount: 8,
         markerTravelDistance: 24,
@@ -550,18 +1741,53 @@ function startBody() {
       });
     }
 
+    if (!curiosity) {
+      curiosity = createCuriosity(bot, { recordEvent });
+    }
+    if (!craftingAutonomy) {
+      craftingAutonomy = createCraftingAutonomy(bot, { recordEvent });
+    }
+    if (!interactability) {
+      interactability = createInteractability(bot, { recordEvent });
+    }
+    if (!entityAttack) {
+      entityAttack = createEntityAttack(bot, { recordEvent });
+    }
+    lastInventorySignature = null;
+
+    if (!movementAuthority) {
+      movementAuthority = createMovementAuthority({ recordEvent });
+    }
     if (!navigator) {
       navigator = createGoalNavigator(bot, {
         recordEvent,
-        hostileEntityNames: [...HOSTILE_ENTITY_NAMES]
+        onControlChange(change) {
+          if (!movementAuthority || !change) return;
+          if (change.active) {
+            const lease = movementAuthority.acquire("pathfinder", {
+              reason: change.reason || "navigation_active"
+            });
+            if (lease) {
+              pathfinderMovementLease = lease;
+              if (activeMovementLease) {
+                if (actionTimer) clearTimeout(actionTimer);
+                actionTimer = null;
+                clearControls();
+              }
+            }
+          } else {
+            if (pathfinderMovementLease) {
+              movementAuthority.release(
+                pathfinderMovementLease,
+                change.reason || "navigation_inactive"
+              );
+            }
+            pathfinderMovementLease = null;
+          }
+        }
       });
     }
-    try {
-      navigator.start("spawn");
-    } catch (error) {
-      console.error("[MINEBRAIN PLANNER] Could not start goal navigation:", error.message);
-      recordEvent("navigation_start_failed", { message: error.message });
-    }
+    // The pathfinder remains idle until a concrete destination is explicitly supplied.
 
     previousHealth = Number.isFinite(bot.health) ? bot.health : null;
     previousFood = Number.isFinite(bot.food) ? bot.food : null;
@@ -575,18 +1801,10 @@ function startBody() {
     });
 
     observe();
+    startCommandInterface();
+    startCommandTimer();
 
-    if (BLOCK_AUTONOMY_MODE === "blocks") {
-      startBlockAutonomyLoop("spawn");
-    }
 
-    if (BLOCK_AUTONOMY_MODE !== "blocks" && BLOCK_TASK === "break_dirt" && !blockTaskStarted) {
-      blockTaskStarted = true;
-      blockTaskTimer = setTimeout(() => {
-        blockTaskTimer = null;
-        void runBlockBreakTrial("environment_task");
-      }, 1500);
-    }
 
     if (observationTimer) clearInterval(observationTimer);
     observationTimer = setInterval(observe, ACTION_INTERVAL_MS);
@@ -631,14 +1849,14 @@ function startBody() {
   });
 
   bot.on("death", () => {
-    clearBlockAutonomyTimers();
+    if (navigator) navigator.stop("death");
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("death");
-    if (blockTaskTimer) clearTimeout(blockTaskTimer);
-    blockTaskTimer = null;
+    if (blockInteraction && blockInteraction.isBusy()) {
+      blockInteraction.cancelCurrentDig("death");
+    }
     if (actionTimer) clearTimeout(actionTimer);
     actionTimer = null;
     clearControls();
-    if (navigator) navigator.stop("death");
     recordEvent("death");
   });
 
@@ -646,12 +1864,18 @@ function startBody() {
     previousNearbyEntityIds.clear();
     recordEvent("respawn");
 
+    lastInventorySignature = null;
     if (navigator) {
       setTimeout(() => {
         if (!shuttingDown && bot && bot.entity) {
           try {
-            navigator.start("respawn");
-            startBlockAutonomyLoop("respawn");
+            if (userPaused) {
+              navigator.stop("respawn_while_user_paused");
+            }
+            if (!userPaused && activeUserCommand &&
+              (activeUserCommand.type === "gather" || activeUserCommand.type === "find_food")) {
+              void runManualGatherStep();
+            }
           } catch (error) {
             console.warn("[MINEBRAIN PLANNER] Could not restart after respawn:", error.message);
           }
@@ -672,10 +1896,13 @@ function startBody() {
   bot.on("end", () => {
     console.log("[MINEBRAIN] Disconnected.");
 
-    clearBlockAutonomyTimers();
+    if (commandTimer) clearInterval(commandTimer);
+    commandTimer = null;
+    if (commandInterface) commandInterface.close();
     if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("adapter_disconnected");
-    if (blockTaskTimer) clearTimeout(blockTaskTimer);
-    blockTaskTimer = null;
+    if (blockInteraction && blockInteraction.isBusy()) {
+      blockInteraction.cancelCurrentDig("adapter_disconnected");
+    }
     if (observationTimer) clearInterval(observationTimer);
     if (actionTimer) clearTimeout(actionTimer);
 
@@ -683,6 +1910,7 @@ function startBody() {
     actionTimer = null;
     if (navigator) navigator.stop("adapter_disconnected");
     recordEvent("adapter_disconnected");
+    dashboardTelemetry.close();
     memory.close();
   });
 }
@@ -694,10 +1922,13 @@ process.once("SIGINT", () => {
   console.log("\n[MINEBRAIN] Shutdown requested.");
   recordEvent("shutdown_requested");
 
-  clearBlockAutonomyTimers();
+  if (commandTimer) clearInterval(commandTimer);
+  commandTimer = null;
+  if (commandInterface) commandInterface.close();
   if (blockAutonomy && blockAutonomy.isDigging()) blockAutonomy.cancelCurrentDig("shutdown");
-  if (blockTaskTimer) clearTimeout(blockTaskTimer);
-  blockTaskTimer = null;
+  if (blockInteraction && blockInteraction.isBusy()) {
+    blockInteraction.cancelCurrentDig("shutdown");
+  }
   if (observationTimer) clearInterval(observationTimer);
   if (actionTimer) clearTimeout(actionTimer);
   observationTimer = null;

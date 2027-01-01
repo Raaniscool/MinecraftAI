@@ -1,0 +1,69 @@
+# Neural Inventory, Entity, and Block Interaction
+
+## Authority boundary
+
+The neural policy chooses which action to take and which observed target or inventory slot to use. The body adapter exposes current observations and available operations, validates the exact selected target against live Minecraft state, executes the requested API call, and records the result. It does not decide what MINEBRAIN should equip, craft, store, eat, attack, or interact with.
+
+## Policy actions
+
+The current 23-action ActorCritic policy exposes:
+- Inventory selection, equip, and unequip.
+- Container/window opening, slot clicks, and closing.
+- Block activation and generic block interaction operations.
+- `gather_resource` and `craft_item` with policy-selected candidate indices.
+- `place_block` with a policy-selected nearby placement candidate and inventory slot. The placement sensor supplies up to eight empty target positions beside visible solid support blocks and reports registry-backed block items from inventory, including non-full blocks such as torches. The policy can choose from main inventory, hotbar, and offhand slots (9 through 45).
+- `eat_food` with a policy-selected inventory slot.
+- `interact_entity` and `attack_entity` with a policy-selected nearby entity index.
+- `investigate` with a policy-selected curiosity-question index.
+
+Dynamic masks report which parameter indices are currently available. They are validity checks, not preferences or priorities. The model chooses among the available actions and parameters.
+
+## Block placement
+
+The placement sensor reports candidate target coordinates, supporting block type and position, face direction, and distance. It separately reports inventory slots containing items that have matching block registry entries. This includes some non-full blocks, not only full cubes. The policy chooses a target index and inventory slot. The adapter does not decide where to build or which material to use. It rechecks that the support block is unchanged, the target is still empty, the same block item remains in the selected slot, the face geometry matches the target, and the target remains within reach. It then attempts that exact placement and checks the resulting block type.
+
+Some blocks have face-specific or state-specific placement rules. A candidate may therefore be rejected by Minecraft even though its support and target positions are geometrically valid. The adapter reports that failure rather than selecting a different material, face, or location.
+
+This is a primitive placement capability, not a house-building planner. It does not choose a building design, build sequence, wall shape, shelter location, or strategic purpose. Those decisions must emerge from the neural policy using the observations and available placement actions.
+
+## Entity interactions and attacks
+
+Nearby entities are exposed using their registry type ID, name, type, relative position, and distance. There is no hard-coded hostile/safe entity label in the policy observation. The interaction and attack actions can target any nearby non-player entity in range. Player entities are excluded as a basic multiplayer boundary.
+
+The adapters recheck that the selected entity still exists, is within reach, and is visible. They then call the corresponding Mineflayer API. They do not select a different entity, choose a weapon, equip an item, or decide whether an interaction is strategically useful. Some entity types will not support a particular API operation; that failure is recorded for the policy and evaluation.
+
+Attacking currently confirms that the attack command was issued, not that the target took damage. Reliable target-health or damage-event confirmation is still needed before combat outcomes can be accurately measured.
+
+## Gathering and crafting
+
+The block sensor supplies up to eight candidates from its current common-block catalog. The policy chooses the target index; the adapter revalidates and executes that exact target.
+
+The crafting sensor discovers currently craftable outputs from the supported output catalog and supplies up to eight candidates. The policy chooses the output index; the adapter revalidates the selected recipe and verifies inventory changes. This is not a general learned recipe system: the current catalog and candidate limit restrict what the policy can choose.
+
+No autonomous resource-priority or recipe-priority controller is used by the normal policy path. Manual console commands remain a separate operator-control path and may use helpers to fulfil a direct instruction. Manual outcomes are not neural-policy training examples.
+
+## Eating and survival
+
+Recognized food inventory slots are exposed as available parameters. The policy chooses a slot through `eat_food`; the adapter verifies that the same item remains in that slot and checks whether hunger increased. There is no automatic hunger threshold that decides when to eat.
+
+The food catalog is currently hand-maintained and finite. Items absent from it are not offered as food candidates yet. Expanding the food metadata is a perception improvement, not a reason to hard-code when MINEBRAIN should eat.
+
+## Curiosity
+
+The curiosity sensor records observed blocks, entities, items, regions, and environmental patterns, then stores questions derived from those discoveries. Up to eight open questions are exposed. The policy chooses which question to attend to through `investigate`.
+
+At present, selecting a question records attention only. It does not start a scripted experiment, navigate to a location, or choose a follow-up interaction. The policy must use its ordinary actions to gather further evidence.
+
+## Manual commands
+
+The terminal can accept explicit user instructions such as stop, resume, gather a specified resource category, find food, craft, eat, or investigate. Bounded helpers may execute those direct requests. They are not autonomous policy decisions, and their outcomes are kept separate from neural-policy training.
+
+## Current limitations
+
+- The observation and parameter heads expose at most eight resource, recipe, curiosity, placement, or nearby-entity candidates. Candidate generation and truncation can bias what the policy sees.
+- Resource, crafting-output, and food catalogs are finite and hand-maintained. Placement only offers inventory items with matching block registry entries.
+- Some block items have face-specific or state-specific placement restrictions. Minecraft may reject a policy-selected combination even when it is geometrically valid; the adapter reports the rejection rather than substituting another option.
+- Some Mineflayer interactions may not work for every entity or workstation type; adapters record failures instead of substituting another action.
+- The `investigate` action records attention only. The model must independently choose subsequent actions.
+- Attack execution does not yet confirm actual target damage.
+- A working adapter is not proof of a learned skill. Compare frozen untrained and trained checkpoints across repeated held-out scenarios and measure real outcomes.

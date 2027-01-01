@@ -9,6 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from brain.actions import ACTION_NAMES
 from brain.agent import BrainAgent
 from brain.server import BrainServer
 
@@ -69,20 +70,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             "payload": first_observation,
                         })
                         self.assertTrue(reply["ok"])
-                        self.assertIn(
-                            reply["action"]["name"],
-                            {
-                                "idle",
-                                "forward",
-                                "backward",
-                                "strafe_left",
-                                "strafe_right",
-                                "jump",
-                                "forward_jump",
-                                "look_left",
-                                "look_right",
-                            },
-                        )
+                        self.assertIn(reply["action"]["name"], ACTION_NAMES)
 
                         second_observation = {
                             **first_observation,
@@ -133,7 +121,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 connection.close()
 
 
-    def test_safety_override_discards_partial_rollout_and_skips_action(self) -> None:
+    def test_safety_override_preserves_prior_rollout_and_excludes_overridden_action(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             database_path = root / "memory.sqlite3"
@@ -203,15 +191,19 @@ class BrainServerIntegrationTests(unittest.TestCase):
                                 "policy_action": "forward",
                                 "executed_action": "strafe_left",
                                 "reason": "unsafe_path_forward",
+                                "observation_sequence": 3,
                             },
                         )
                         self.assertTrue(override["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
 
                         self.assertTrue(
                             send_message(5, "observation", observation_c)["ok"]
                         )
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        # The overridden action is persisted to SQLite but is not
+                        # appended to PPO. The earlier valid sample remains.
+                        self.assertEqual(len(agent.trainer.rollout), 1)
 
                         self.assertTrue(
                             send_message(6, "event", {"event_type": "run_ended"})["ok"]
@@ -231,11 +223,12 @@ class BrainServerIntegrationTests(unittest.TestCase):
             finally:
                 connection.close()
 
-            self.assertEqual(agent.trainer.update_count, 0)
+            self.assertEqual(agent.trainer.update_count, 1)
             self.assertEqual(agent.trainer.total_timesteps, 2)
+            self.assertTrue(Path(root / "trained.pt").exists())
 
 
-    def test_goal_navigation_control_override_excludes_policy_action_from_ppo(self) -> None:
+    def test_rejected_policy_actions_are_excluded_from_ppo(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             database_path = root / "memory.sqlite3"
@@ -257,7 +250,7 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             message = {
                                 "protocol_version": 1,
                                 "agent_id": "test-agent",
-                                "run_id": "goal-navigation-test-run",
+                                "run_id": "rejected-actions-test-run",
                                 "sequence": sequence,
                                 "sent_at_ms": 1_798_000_000_000 + sequence * 1000,
                                 "message_type": message_type,
@@ -282,24 +275,71 @@ class BrainServerIntegrationTests(unittest.TestCase):
                             send_message(1, "event", {"event_type": "run_started"})["ok"]
                         )
                         self.assertTrue(send_message(2, "observation", observation)["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
 
-                        override = send_message(
+                        # A stale rejection must not invalidate the current decision.
+                        stale_rejection = send_message(
                             3,
+                            "event",
+                            {
+                                "event_type": "movement_action_rejected",
+                                "policy_action": "forward",
+                                "observation_sequence": 1,
+                                "reason": "stale_event",
+                            },
+                        )
+                        self.assertTrue(stale_rejection["ok"])
+                        self.assertTrue(send_message(4, "observation", observation)["ok"])
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertFalse(agent.trainer.rollout[0]["trajectory_end"])
+
+                        control_override = send_message(
+                            5,
                             "event",
                             {
                                 "event_type": "control_override",
                                 "controller": "goal_pathfinder",
                                 "policy_action": "forward",
+                                "observation_sequence": 4,
                                 "reason": "goal_navigation",
                             },
                         )
-                        self.assertTrue(override["ok"])
-                        self.assertEqual(len(agent.trainer.rollout), 0)
+                        self.assertTrue(control_override["ok"])
+                        self.assertTrue(send_message(6, "observation", observation)["ok"])
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertTrue(agent.trainer.rollout[0]["trajectory_end"])
 
-                        self.assertTrue(
-                            send_message(4, "event", {"event_type": "run_ended"})["ok"]
+                        action_rejection = send_message(
+                            7,
+                            "event",
+                            {
+                                "event_type": "action_rejected",
+                                "action_name": "eat_food",
+                                "observation_sequence": 6,
+                                "reason": "world_action_busy",
+                            },
                         )
+                        self.assertTrue(action_rejection["ok"])
+                        self.assertTrue(send_message(8, "observation", observation)["ok"])
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+
+                        movement_rejection = send_message(
+                            9,
+                            "event",
+                            {
+                                "event_type": "movement_action_rejected",
+                                "policy_action": "strafe_left",
+                                "observation_sequence": 8,
+                                "reason": "movement_control_not_granted",
+                            },
+                        )
+                        self.assertTrue(movement_rejection["ok"])
+                        # The first valid action remains buffered; run_ended then
+                        # discards this undersized one-sample PPO batch by design.
+                        self.assertEqual(len(agent.trainer.rollout), 1)
+                        self.assertTrue(
+                            send_message(10, "event", {"event_type": "run_ended"})["ok"]
+                        )
+                        self.assertEqual(len(agent.trainer.rollout), 0)
             finally:
                 server.shutdown()
                 server.server_close()
@@ -311,12 +351,15 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 transition_count = connection.execute(
                     "SELECT COUNT(*) FROM transitions"
                 ).fetchone()[0]
-                self.assertEqual(transition_count, 1)
+                self.assertEqual(transition_count, 4)
             finally:
                 connection.close()
 
+            # The valid transition was buffered, but the undersized partial
+            # rollout was discarded instead of being trained at run end.
             self.assertEqual(agent.trainer.update_count, 0)
-            self.assertEqual(agent.trainer.total_timesteps, 0)
+            self.assertEqual(agent.trainer.total_timesteps, 1)
+
 
 
 if __name__ == "__main__":

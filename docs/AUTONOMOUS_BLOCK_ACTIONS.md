@@ -1,106 +1,27 @@
-# Autonomous Block Actions
+# Resource Perception and Block Actions
 
-## Purpose
+## Current policy path
 
-This milestone lets MINEBRAIN make bounded, rule-based decisions to break common resource blocks and place occasional route markers. It is separate from the neural movement policy and from A* path planning. The controller makes explicit decisions from the block registry, nearby world state, inventory contents, and recent travel distance.
+Normal autonomous gameplay has no background block-gathering scheduler or symbolic resource selector. The body reports a bounded set of visible, supported resource blocks to the Python policy. Each candidate includes the block name and registry ID, category, position, distance, and whether the current inventory contains a compatible tool.
 
-This is an initial autonomous decision layer, not a learned construction skill or a full survival planner.
+For the neural action `gather_resource`, the policy selects a candidate index. The body adapter rechecks that the same block is still present at the observed position, confirms that it remains in the supported catalog, and executes only that selected block break. It does not substitute a different resource, select a tool, or automatically navigate to or collect the resulting drop.
 
-## Enable
+A stale or unavailable candidate is rejected and reported. The policy must decide what to do next from a later observation.
 
-Start the Minecraft server and Python brain normally. In the third PowerShell window:
+## Perception and execution limits
 
-    cd "$HOME\Documents\MinecraftAI"
-    $env:MINEBRAIN_AUTONOMY = "blocks"
-    node .\src\body_agent.js
+- Resource perception uses a finite, hand-maintained catalog of common blocks. Blocks outside the catalog are not yet offered to the policy.
+- Candidate lists are bounded to eight entries to match the current policy parameter head. Candidate ordering and truncation can bias exposure; this is an observation limitation, not a learned preference.
+- The adapter checks the target and verifies the block interaction outcome. It does not decide whether gathering that resource is useful.
+- Item drops appear as nearby entities. The neural policy must choose its next movement or interaction action; there is no automatic post-break pickup in the neural path.
+- The pathfinder is not started by a neural gather action. It is available only when an explicit manual command has supplied a destination.
 
-The autonomous controller waits six seconds after spawning, then evaluates its next action every 20 seconds. It pauses A* only when it has selected a real block interaction. Idle evaluations leave the current route alone.
+## Explicit manual commands
 
-To turn it off, press Ctrl+C in the body-agent window. In that same PowerShell window, clear the setting before a normal restart:
+Console commands such as `collect wood 8`, `collect stone 8`, or `collect dirt 8` are operator instructions. The body may search for the requested category, navigate to a candidate, and repeat bounded gather cycles to fulfil that instruction. This is a separate manual-control path. Its choices and outcomes are not examples of neural-policy learning.
 
-    Remove-Item Env:MINEBRAIN_AUTONOMY -ErrorAction SilentlyContinue
+Legacy symbolic resource-selection helpers remain only for this manual-command path and compatibility tests. They are never the normal autonomous policy's decision-maker. There is no `MINEBRAIN_AUTONOMY=blocks` runtime mode.
 
-Then launch the body normally:
+## Validation
 
-    node .\src\body_agent.js
-
-Do not set `MINEBRAIN_TASK=break_dirt` at the same time. Autonomous mode takes precedence over that one-shot test.
-
-## What it can select
-
-The common-block catalog is built against the active Minecraft registry, so names that do not exist in the current game version are ignored.
-
-Catalog families include:
-
-- Overworld wood families: oak, spruce, birch, jungle, acacia, dark oak, mangrove, cherry, pale oak, and bamboo blocks.
-- Wood components: planks, stairs, slabs, fences, fence gates, doors, trapdoors, pressure plates, buttons, signs, hanging signs, leaves, and saplings.
-- Common stone: stone, cobblestone, stone bricks, granite, diorite, andesite, deepslate, tuff, calcite, sandstone, and related common variants.
-- Basic terrain: dirt, grass blocks, coarse/rooted dirt, mud, sand, gravel, and clay.
-- Selected ground cover and common utility-free blocks.
-
-The catalog knows about wood components such as planks, buttons, pressure plates, stairs, fences and doors, but the first autonomous resource selector does not dismantle those structural pieces. It currently chooses raw logs/bamboo, natural raw stone, and basic terrain for resource gathering. Processed stone blocks such as polished stone and stone bricks are also marked structural and are not automatic targets. The components remain available for future goal-specific actions. Containers and utility blocks such as chests, barrels, furnaces, crafting tables, hoppers, and dispensers are excluded.
-
-## Decision rules
-
-Each cycle checks inventory and nearby reachable blocks:
-
-1. If wood materials are below eight items, select a nearby log or wood block.
-2. If stone materials are below eight items and a compatible pickaxe is in inventory, select a nearby common stone block and equip a compatible tool when needed.
-3. If terrain materials are below eight items, select a nearby dirt, grass, sand, gravel, clay, or mud block.
-4. If no resource action is needed, and MINEBRAIN has traveled at least 24 horizontal blocks since its last marker, it may place one route marker using a surplus stack of at least four common building blocks.
-
-The controller searches within six blocks and requires blocks to be visible and diggable. It never selects the block directly supporting MINEBRAIN. Structural wood components are not automatic resource targets, and the protected utility-block list is not mined.
-
-## Limits and safety
-
-- Autonomous mode is opt-in with `MINEBRAIN_AUTONOMY=blocks`; regular navigation runs are unchanged.
-- Maximum of six successful autonomous block actions per body-agent run.
-- Decision interval is 20 seconds, after a six-second initial delay.
-- A recognized hostile within the existing evasion distance pauses new actions. An active dig is cancelled when the threat scan detects a nearby hostile.
-- A* is paused only while a selected break/place action executes, then resumes.
-- Block placement is limited to a single ground-supported route marker beside the bot. It will not build towers, bridge gaps, or place blocks inside the bot's own feet/head column.
-- Placement uses a common material stack with at least four items, preserving the remaining stack.
-- Every break and placement is checked against the resulting world block and recorded as a verified, failed, interrupted, or skipped event.
-- The controller does not yet walk to dropped items or verify that block drops were collected. Inventory-aware collection is a separate next milestone. This means the current resource counts can remain low after a successful break, so it can make up to six successful breaks per run without collecting the drops first.
-- The catalog can classify common blocks, but it cannot currently determine whether a raw log, stone, or terrain block was placed by a player or is part of a player-built structure. Do not enable autonomous mode near builds you want preserved. Test in an expendable area or a backed-up world.
-- This is a hand-authored decision policy. PPO does not yet choose block targets or placement locations.
-
-## Useful events
-
-- `block_autonomy_enabled`
-- `block_autonomy_decision`
-- `block_autonomy_idle`
-- `block_autonomy_paused`
-- `block_break_started`
-- `block_break_verified`
-- `block_break_failed`
-- `block_break_interrupted`
-- `block_place_started`
-- `block_place_verified`
-- `block_place_failed`
-- `block_autonomy_action_finished`
-- `block_autonomy_limit_reached`
-
-These events are stored in the existing SQLite event log and can be inspected by run ID.
-
-## Tests
-
-Run the autonomous block tests:
-
-    node --test .\tests\block_autonomy.test.js
-
-Run the block, navigation, and interaction regression tests:
-
-    node --test .\tests\block_autonomy.test.js .\tests\block_interaction.test.js .\tests\goal_navigation.test.js .\tests\navigation_safety.test.js
-
-## Acceptance test
-
-In a safe, expendable area, MINEBRAIN should:
-
-1. Start autonomous mode and record a `block_autonomy_decision`.
-2. Choose an accessible resource block based on a low inventory category.
-3. Break it and verify the position becomes air.
-4. Leave protected utility blocks and its supporting block untouched.
-5. Continue its planned route after the interaction.
-6. When given surplus common blocks and enough route travel, place one marker and verify the placed block.
-7. Stop after the configured action limit.
+Tests cover candidate construction, selected-target revalidation, protected blocks, tool affordances, block-break outcomes, and manual-command limits. These tests establish adapter behavior only. They do not show that MINEBRAIN has learned resource gathering. That requires training and held-out evaluation against a frozen baseline.

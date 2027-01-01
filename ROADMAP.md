@@ -136,11 +136,53 @@ See [docs/GOAL_BASED_NAVIGATION.md](docs/GOAL_BASED_NAVIGATION.md) for the waypo
 - Added optional route-marker placement when the agent has traveled far enough and has a surplus stack of common building blocks.
 - Added protected utility-block exclusions, support-block protection, tool compatibility checks, hostile interruption for active digging, and world-state verification for both breaking and placement.
 - Automatic selection intentionally does not dismantle structural components such as buttons, doors, trapdoors, pressure plates, signs, stairs, fences, or slabs without a future goal-specific intent. The catalog knows these blocks, but the initial selector focuses on resource gathering.
-- Inventory pickup, crafting, and learned target selection remain future milestones. The selector is a hand-authored rule set, not a learned policy.
+- A verified break now triggers one bounded approach attempt toward a nearby dropped-item entity; the pickup result is checked using Mineflayer's collection event and inventory changes. Long-range item collection and learned target selection remain future milestones. The selector is a hand-authored rule set, not a learned policy.
 
 See [docs/AUTONOMOUS_BLOCK_ACTIONS.md](docs/AUTONOMOUS_BLOCK_ACTIONS.md) for enablement, behavior, limits, events, and acceptance tests.
 
+
+### General curiosity, inventory, and crafting milestone
+
+**Prototype implemented on a feature branch; local regression tests and live field validation pending.**
+
+- Added persistent novelty memory for visited 16×16 regions, newly seen nearby block types, nearby entity types, and recurring local environment patterns.
+- Replaced the fixed four-direction waypoint choice with a goal-provider interface. In \`curious\` mode, the curiosity module selects among eight compass directions using prior region visits and direction history.
+- Added complete 46-slot inventory snapshots: crafting output, four crafting-grid slots, four armor slots, 27 main-inventory slots, nine hotbar slots, and offhand.
+- Added version-aware recipe discovery through Mineflayer's current registry and recipe lookup. Successful crafts are verified against inventory changes and recorded in local crafting memory.
+- Added bounded table placement and safe crafting output filtering. Combat equipment and armor are not selected as crafting goals.
+- The current 12-feature neural ActorCritic does not encode the complete inventory or local novelty details. These features currently drive symbolic body-side controllers and are included in persisted observations; a future model-input experiment is required before claiming learned curiosity or learned crafting.
+
+See [docs/CURIOSITY_AND_CRAFTING.md](docs/CURIOSITY_AND_CRAFTING.md) for mode enablement, slot mapping, timings, event records, tests, and limitations.
+
+### MINEBRAIN v0.3 — Independent Agency and Learning milestone
+
+**Feature-branch implementation added; automated checks and live field validation pending.**
+
+- Added an interactive PowerShell command console for bounded explore, pause/resume, status, resource-gathering, crafting, eating, and investigation requests.
+- Added one-shot A* targets so gather commands can route to a nearby resource without the regular waypoint planner immediately replacing the requested destination.
+- Added a conservative hunger fallback that eats known inventory food at very low hunger and reports when no food is available.
+- Added a bounded `find food` command for visible ripe sweet-berry bushes. It activates the bush, attempts nearby drop pickup, and verifies that food inventory increased. Other crop and food-source foraging remain future work.
+- Expanded Mineflayer interaction adapters for generic workstations, furnace-family windows, anvils, enchanting tables, and safe world-block activations. Dedicated workstation strategies and live compatibility tests remain required.
+- Increased the bounded post-break dropped-item scan and added repeatable manual gathering commands with inventory targets.
+- Added neural-policy-only task outcome shaping for selected gathering, crafting, eating, investigation, and interaction actions. User and symbolic-scheduler commands are not used as neural policy rewards.
+- Extended run evaluation to report neural action success/failure totals and notable world outcomes.
+- Corrected curiosity experiment bookkeeping: a successful probe is not automatically an answer; route-arrival observations are recorded as evidence, and three successful samples can mark a question `evidence_ready` without inventing a causal explanation.
+
+This milestone does **not** claim that MINEBRAIN has learned all these skills. Its crafting/resource selectors remain partly symbolic, task shaping is preliminary, and the expanded adapters still need local Minecraft 1.21.11 validation. Multi-agent independence and knowledge sharing remain later roadmap phases.
+
 ---
+
+### Movement control and recovery milestone
+
+**Implemented in the current v0.3.1 draft; automated and live validation pending.**
+
+- A priority-based movement authority makes pathfinder, neural-policy, and safety-override ownership explicit. Stale action timers cannot release a newer movement lease.
+- The navigator detects sustained lack of player movement, retries the current destination, and escalates to a bounded parkour/sprint profile without enabling digging or unsafe drops.
+- A* no-path and timeout results receive the same bounded recovery attempts before navigation relinquishes control.
+- When a policy-selected attack succeeds, MINEBRAIN keeps its selected weapon equipped and retains a short combat-engagement state. Ordinary proximity evasion no longer interrupts an active engagement, while critical safety conditions can still force retreat.
+- If local safety probes find no usable direction, MINEBRAIN performs a short jump probe and reassesses instead of silently idling.
+
+See [docs/MOVEMENT_CONTROL_AND_RECOVERY.md](docs/MOVEMENT_CONTROL_AND_RECOVERY.md) for priorities, thresholds, event names, safety limits, and the live validation checklist.
 
 ## Phase 3 — Untrained exploration baseline
 
@@ -213,7 +255,7 @@ Memory persists automatically and can be restored without silently mixing it wit
 
 **Implementation added:** The first PPO experiment uses a spatial-novelty objective, position-aware schema-v2 inputs, completed transitions in SQLite, PPO/GAE updates, a preserved untrained baseline checkpoint, a separate trained checkpoint with optimizer state, and persisted update metrics. A clean run end finalizes the outstanding transition and trains a smaller batch when at least eight samples are available.
 
-**Status:** Code and automated tests added; local test suite and live training run still need verification. No learning-performance claim is made until trained and baseline policies are compared over repeated runs.
+**Status:** Code and automated tests added; the v0.3 feature branch adds bounded action-outcome rewards and per-run outcome counts. Local test suite and live training run still need verification. No learning-performance claim is made until trained and baseline policies are compared over repeated runs.
 
 See [docs/LEARNING_EXPERIMENT.md](docs/LEARNING_EXPERIMENT.md) for the exact reward definition, PPO settings, and evaluation procedure.
 

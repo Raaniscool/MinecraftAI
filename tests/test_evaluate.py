@@ -8,6 +8,7 @@ from pathlib import Path
 
 from memory.evaluate import summarize_run
 from memory.store import open_database, record_decision, record_message, record_transition
+from brain.actions import ACTION_NAMES
 
 
 class EvaluationTests(unittest.TestCase):
@@ -53,13 +54,27 @@ class EvaluationTests(unittest.TestCase):
                 send("event", 1, {"event_type": "run_started"})
                 send("observation", 2, first)
                 send("observation", 3, second)
-                send("event", 4, {"event_type": "run_ended"})
+                send("event", 4, {
+                    "event_type": "neural_action_outcome",
+                    "source": "neural_policy",
+                    "action_name": "craft_item",
+                    "success": True,
+                })
+                send("event", 5, {
+                    "event_type": "block_break_verified",
+                    "block_name": "oak_log",
+                })
+                send("event", 6, {
+                    "event_type": "block_placement_completed",
+                    "item_name": "oak_planks",
+                })
+                send("event", 7, {"event_type": "run_ended"})
 
                 decision = {
                     "action_name": "forward",
                     "duration_ticks": 8,
                     "value_estimate": 0.0,
-                    "probabilities": [1.0 / 9.0] * 9,
+                    "probabilities": [1.0 / len(ACTION_NAMES)] * len(ACTION_NAMES),
                 }
                 record_decision(
                     connection, "evaluation-agent", "evaluation-run", 2, decision
@@ -75,13 +90,12 @@ class EvaluationTests(unittest.TestCase):
                     next_observation_sequence=3,
                     action_index=1,
                     action_name="forward",
+                    action_parameters={},
                     old_log_probability=-2.0,
                     value_estimate=0.0,
                     reward=0.99,
                     reward_components={"discovery": 1.0, "step_cost": -0.01},
                     done=False,
-                    observation=first,
-                    next_observation=second,
                 )
 
                 run = connection.execute(
@@ -98,6 +112,12 @@ class EvaluationTests(unittest.TestCase):
                 self.assertAlmostEqual(summary["hunger_points_lost"], 2.0)
                 self.assertAlmostEqual(summary["reward_sum"], 0.99)
                 self.assertEqual(summary["actions"], [("forward", 2)])
+                self.assertEqual(
+                    summary["neural_action_outcomes"]["craft_item"],
+                    {"attempts": 1, "successes": 1, "failures": 0},
+                )
+                self.assertEqual(summary["event_counts"]["block_break_verified"], 1)
+                self.assertEqual(summary["event_counts"]["block_placement_completed"], 1)
             finally:
                 connection.close()
 

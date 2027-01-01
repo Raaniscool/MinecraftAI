@@ -10,11 +10,12 @@ Each completed action transition receives:
 
 - +1.00 the first time the agent enters a new 4×4 horizontal X/Z cell during that run.
 - -0.01 per decision step, so remaining still forever is not neutral.
-- -0.10 per point of health lost.
-- -0.02 per point of hunger lost.
-- -2.00 when a death event closes the current episode.
+- -0.10 per point of health lost and -0.02 per point of hunger lost.
+- Up to -0.10 per decision while health remains below 10.
+- Up to -0.06 per decision while hunger remains below 6.
+- -8.00 when a death event closes the current episode.
 
-The starting cell receives no discovery reward. A cell can only award discovery once per run. This objective rewards spatial novelty; it does not reward crafting, combat, or surviving for a fixed duration.
+The starting cell receives no discovery reward. A cell can only award discovery once per run. Low-state penalties continue while health or hunger remains in a dangerous range, so feedback is not limited to the transition where the value first dropped. These are learning signals, not hard-coded action priorities; the neural policy still selects actions. The primary experiment remains spatial exploration, not general Minecraft competence.
 
 ## Learning algorithm
 
@@ -103,6 +104,31 @@ displacement, health and hunger decreases, deaths, reward, and action counts.
 Use the run ID and startup policy-mode log to identify which policy was tested.
 
 Do not run two brain servers simultaneously because both use port 8765.
+
+## Action outcome telemetry and state-based reward (feature branch)
+
+The body still records whether a neural-policy action was accepted, rejected, or completed. These events are telemetry for debugging and evaluation only. The reward function does not award points or apply penalties based on an action's name or whether its adapter returned success. This prevents the model from being taught that gathering, crafting, eating, attacking, or interacting is inherently good or bad.
+
+The current reward is based on measured state and terminal outcomes:
+- +1.00 once per newly visited 4x4 horizontal cell in a run.
+- -0.01 per decision step.
+- -0.10 per point of health lost.
+- -0.02 per point of hunger lost.
+- A bounded per-step cost for remaining at low health or hunger.
+- -8.00 on death.
+
+The death and low-state signals give negative value to those outcomes, but they do not issue commands or select a strategy. MINEBRAIN must learn which actions improve its future state. Action-level bonuses were removed because a successful API call is not necessarily a useful consequence. The six retired hostile-summary encoder positions are zero-filled for v8 checkpoint compatibility. The current v10 model uses observation schema v9 (805 features) and adds 64 placement-candidate features plus one zero-initialized `place_block` action row. Legacy v8/v9 model checkpoints are migrated by preserving their previous input/action weights and zero-initializing only the new placement inputs/action row; optimizer state is reset for the changed action/observation shape.
+
+The run evaluator reports neural action attempts/successes/failures and counts measured outcomes such as verified block breaks, item pickups, completed eating, and evidence-ready curiosity questions. These counts are evaluation telemetry, not direct intrinsic rewards. Use them alongside cells visited, distance, health/hunger loss, and deaths.
+
+The current reward remains an experiment, not a complete model of value. The spatial novelty bonus still defines exploration as desirable, and the low-health/low-hunger penalties are hand-designed signals. A later learning study should compare alternative reward designs and test whether improvements generalize beyond the specific reward objective.
+
+Evaluation still requires repeated comparable runs:
+1. Freeze a baseline checkpoint and a trained-policy checkpoint.
+2. Run each policy for comparable durations and world conditions.
+3. Compare successful action rates and underlying world outcomes, not reward alone.
+4. Keep evaluation runs separate from training runs and record checkpoint/run IDs.
+
 
 ## Evaluation discipline
 

@@ -1,0 +1,51 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const {
+  createInventorySnapshot,
+  inventorySignature,
+  slotDescriptor
+} = require("../src/inventory_perception");
+
+test("maps all player inventory areas including crafting, armor, hotbar, and offhand", () => {
+  assert.deepEqual(slotDescriptor(0), { area: "crafting_output", label: "crafting_output" });
+  assert.deepEqual(slotDescriptor(1), { area: "crafting_grid", position: 0 });
+  assert.deepEqual(slotDescriptor(4), { area: "crafting_grid", position: 3 });
+  assert.deepEqual(slotDescriptor(5), { area: "armor", label: "helmet" });
+  assert.deepEqual(slotDescriptor(6), { area: "armor", label: "chestplate" });
+  assert.deepEqual(slotDescriptor(7), { area: "armor", label: "leggings" });
+  assert.deepEqual(slotDescriptor(8), { area: "armor", label: "boots" });
+  assert.deepEqual(slotDescriptor(9), { area: "main_inventory", row: 0, column: 0 });
+  assert.deepEqual(slotDescriptor(35), { area: "main_inventory", row: 2, column: 8 });
+  assert.deepEqual(slotDescriptor(36), { area: "hotbar", position: 0 });
+  assert.deepEqual(slotDescriptor(44), { area: "hotbar", position: 8 });
+  assert.deepEqual(slotDescriptor(45), { area: "offhand", label: "offhand" });
+});
+
+test("captures all 46 slots and totals without losing empty-slot information", () => {
+  const slots = Array(46).fill(null);
+  slots[1] = { name: "oak_planks", displayName: "Oak Planks", count: 4, type: 1, metadata: 0 };
+  slots[5] = { name: "leather_helmet", count: 1, type: 2 };
+  slots[36] = { name: "stick", count: 2, type: 3 };
+  slots[45] = { name: "torch", count: 8, type: 4 };
+
+  const bot = {
+    inventory: { slots },
+    heldItem: slots[36],
+    quickBarSlot: 0
+  };
+
+  const snapshot = createInventorySnapshot(bot);
+
+  assert.equal(snapshot.slots.length, 46);
+  assert.equal(snapshot.crafting.grid[0].item.name, "oak_planks");
+  assert.equal(snapshot.equipment.helmet.name, "leather_helmet");
+  assert.equal(snapshot.equipment.offhand.name, "torch");
+  assert.equal(snapshot.equipment.main_hand.name, "stick");
+  assert.equal(snapshot.totals.oak_planks, 4);
+  assert.equal(snapshot.totals.torch, 8);
+  assert.equal(snapshot.slots[10].item, null);
+  assert.equal(inventorySignature(snapshot), inventorySignature(snapshot));
+});

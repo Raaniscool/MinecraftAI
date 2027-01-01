@@ -1,6 +1,7 @@
 "use strict";
 
 const { Vec3 } = require("vec3");
+const { goals: pathfinderGoals } = require("mineflayer-pathfinder");
 
 const WOOD_TYPES = [
   "oak",
@@ -194,6 +195,7 @@ const MARKER_ITEM_NAMES = new Set([
 
 const AIR_BLOCKS = new Set(["air", "cave_air", "void_air"]);
 const DEFAULT_MAX_ACTIONS = 6;
+const MAX_USER_COMMAND_ACTIONS = 64;
 const DEFAULT_SEARCH_DISTANCE = 6;
 const DEFAULT_MARKER_TRAVEL_DISTANCE = 24;
 const DEFAULT_MIN_RESOURCE_COUNT = 8;
@@ -352,6 +354,147 @@ function isPlayerSupportBlock(bot, block) {
     Math.floor(Number(block.position.z)) === Math.floor(Number(position.z)) &&
     Math.floor(Number(block.position.y)) === supportY
   );
+}
+
+
+
+function inventoryTotalsByName(bot) {
+  const totals = {};
+  for (const item of inventoryItems(bot)) {
+    if (!item || typeof item.name !== "string") continue;
+    totals[item.name] = (totals[item.name] || 0) + Math.max(0, Number(item.count) || 0);
+  }
+  return totals;
+}
+
+function inventoryDelta(before, after) {
+  const changes = {};
+  for (const [name, count] of Object.entries(after)) {
+    const difference = Number(count) - (Number(before[name]) || 0);
+    if (difference > 0) changes[name] = difference;
+  }
+  return changes;
+}
+
+async function collectNearestItemDrop(bot, origin, recordEvent, options = {}) {
+  const GoalNear = pathfinderGoals && pathfinderGoals.GoalNear;
+  if (
+    !bot ||
+    !bot.entity ||
+    !bot.entities ||
+    !bot.pathfinder ||
+    typeof bot.pathfinder.goto !== "function" ||
+    typeof GoalNear !== "function"
+  ) {
+    return { attempted: false, success: false, reason: "pickup_navigation_unavailable" };
+  }
+
+  await new Promise(resolve => setTimeout(resolve, 250));
+
+  const maxDistance = Number.isFinite(Number(options.maxDistance))
+    ? Math.max(2, Math.min(20, Number(options.maxDistance)))
+    : 8;
+  const drops = Object.values(bot.entities)
+    .filter(entity => {
+      if (!entity || !entity.position) return false;
+      return String(entity.name || "").toLowerCase() === "item" ||
+        String(entity.objectType || "").toLowerCase() === "item";
+    })
+    .map(entity => ({
+      entity,
+      distance: origin && typeof entity.position.distanceTo === "function"
+        ? entity.position.distanceTo(origin)
+        : entity.position.distanceTo(bot.entity.position)
+    }))
+    .filter(entry => Number.isFinite(entry.distance) && entry.distance <= maxDistance)
+    .sort((a, b) => a.distance - b.distance);
+
+  if (drops.length === 0) {
+    return { attempted: false, success: false, reason: "no_nearby_item_drop" };
+  }
+
+  const target = drops[0].entity;
+  const before = inventoryTotalsByName(bot);
+  let collectionEventSeen = false;
+  const onCollect = (collector, collected) => {
+    if (
+      collector &&
+      bot.entity &&
+      collector.id === bot.entity.id &&
+      collected &&
+      collected.id === target.id
+    ) {
+      collectionEventSeen = true;
+    }
+  };
+
+  if (typeof bot.on === "function") bot.on("playerCollect", onCollect);
+  recordEvent("item_pickup_started", {
+    entity_id: target.id,
+    distance: Number(drops[0].distance.toFixed(2)),
+    target: {
+      x: Number(target.position.x),
+      y: Number(target.position.y),
+      z: Number(target.position.z)
+    }
+  });
+
+  let timeoutId = null;
+  try {
+    const goal = new GoalNear(
+      Number(target.position.x),
+      Number(target.position.y),
+      Number(target.position.z),
+      1
+    );
+
+    await Promise.race([
+      bot.pathfinder.goto(goal),
+      new Promise((_, reject) => {
+        const timeoutMs = Math.max(4500, Math.min(10000, Math.round(maxDistance * 500)));
+        timeoutId = setTimeout(() => reject(new Error("pickup_navigation_timeout")), timeoutMs);
+      })
+    ]);
+
+    if (typeof bot.waitForTicks === "function") {
+      await bot.waitForTicks(10);
+    } else {
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+
+    const after = inventoryTotalsByName(bot);
+    const delta = inventoryDelta(before, after);
+    const entityGone = !bot.entities[target.id];
+    const verified = collectionEventSeen || (entityGone && Object.keys(delta).length > 0);
+    const result = {
+      attempted: true,
+      success: verified,
+      reason: verified ? "pickup_verified" : "pickup_not_verified",
+      entity_id: target.id,
+      inventory_delta: delta
+    };
+    recordEvent(verified ? "item_pickup_verified" : "item_pickup_unverified", result);
+    return result;
+  } catch (error) {
+    if (bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
+      bot.pathfinder.setGoal(null);
+    }
+
+    const result = {
+      attempted: true,
+      success: false,
+      reason: "pickup_navigation_failed",
+      entity_id: target.id,
+      message: error && error.message ? error.message : String(error)
+    };
+    recordEvent("item_pickup_failed", result);
+    return result;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (typeof bot.removeListener === "function") {
+      bot.removeListener("playerCollect", onCollect);
+    }
+  }
 }
 
 function findCompatibleTool(bot, block) {
@@ -629,6 +772,9 @@ function createBlockAutonomy(bot, options = {}) {
   let digging = false;
   let currentDigReason = null;
   let actionsCompleted = 0;
+  let manualActionsCompleted = 0;
+  let availabilityCachedAt = 0;
+  let availabilityCache = { available: false, action: "idle", intent: null, reason: "not_checked" };
   let lastMarkerPosition = bot && bot.entity && bot.entity.position
     ? bot.entity.position.clone()
     : null;
@@ -674,31 +820,15 @@ function createBlockAutonomy(bot, options = {}) {
       };
     }
 
-    const tool = findCompatibleTool(bot, latest);
-    if (tool.required && !tool.item) {
-      return {
-        success: false,
-        action: "break",
-        reason: "required_tool_missing",
-        target: position,
-        block_name: target.name
-      };
-    }
-
-    const previousHeldItem = bot.heldItem || null;
     recordEvent("block_break_started", {
       intent: decision.intent,
       reason: decision.reason,
       target: position,
       block_name: latest.name,
-      tool_name: tool.item ? tool.item.name : null
+      tool_name: bot.heldItem && bot.heldItem.name ? bot.heldItem.name : null
     });
 
     try {
-      if (tool.item && (!bot.heldItem || bot.heldItem.slot !== tool.item.slot)) {
-        await bot.equip(tool.item, "hand");
-      }
-
       digging = true;
       currentDigReason = null;
       await bot.dig(latest, true);
@@ -724,6 +854,10 @@ function createBlockAutonomy(bot, options = {}) {
           currentDigReason ? "block_break_interrupted" : "block_break_unverified",
         result
       );
+
+      // Item drops remain part of the world observation. The neural policy
+      // decides whether to approach them; the block adapter does not pathfind
+      // to a selected drop on its own.
       return result;
     } catch (error) {
       const result = {
@@ -742,7 +876,7 @@ function createBlockAutonomy(bot, options = {}) {
     } finally {
       digging = false;
       currentDigReason = null;
-      await restoreHeldItem(previousHeldItem);
+      // The policy owns equipment selection; the adapter does not swap tools.
     }
   }
 
@@ -801,6 +935,83 @@ function createBlockAutonomy(bot, options = {}) {
     }
   }
 
+  function candidates() {
+    const categories = ["wood_raw", "stone_raw", "terrain"].filter(category =>
+      [...catalog.values()].some(definition => definition && definition.category === category)
+    );
+    return findNearbyBlocks(bot, catalog, categories, {
+      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE,
+      count: 64
+    }).slice(0, 8).map(block => {
+      const definition = catalog.get(block.name);
+      const tool = findCompatibleTool(bot, block);
+      return {
+        block_name: block.name,
+        block_type: Number(block.type) || 0,
+        category: definition ? definition.category : "unknown",
+        position: {
+          x: Number(block.position.x),
+          y: Number(block.position.y),
+          z: Number(block.position.z)
+        },
+        distance: Number(blockDistance(block.position, bot.entity.position).toFixed(2)),
+        has_compatible_tool: Boolean(tool.item)
+      };
+    });
+  }
+
+  function decisionForCandidate(candidate) {
+    if (!candidate || !candidate.position || typeof candidate.block_name !== "string") {
+      return { action: "idle", reason: "invalid_policy_resource_target" };
+    }
+    const position = new Vec3(
+      Number(candidate.position.x),
+      Number(candidate.position.y),
+      Number(candidate.position.z)
+    );
+    const block = bot && typeof bot.blockAt === "function" ? bot.blockAt(position) : null;
+    if (!block || block.name !== candidate.block_name) {
+      return { action: "idle", reason: "policy_resource_target_changed" };
+    }
+    const definition = catalog.get(block.name);
+    if (!definition || !isSafeCommonBlock(bot, block, catalog)) {
+      return { action: "idle", reason: "policy_resource_target_not_safe_or_supported" };
+    }
+    const validated = findNearbyBlocks(bot, catalog, [definition.category], {
+      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE,
+      count: 64
+    }).find(entry =>
+      entry && entry.name === block.name &&
+      entry.position.x === block.position.x &&
+      entry.position.y === block.position.y &&
+      entry.position.z === block.position.z
+    );
+    if (!validated) return { action: "idle", reason: "policy_resource_target_not_available" };
+    return {
+      action: "break",
+      intent: "neural_policy_selected_resource",
+      reason: "policy_selected_candidate",
+      target: validated,
+      tool: null
+    };
+  }
+
+  function chooseDecisionForBlockName(blockName) {
+    const definition = catalog.get(String(blockName || ""));
+    if (!definition) return { action: "idle", reason: "block_not_in_safe_resource_catalog" };
+    const target = findNearbyBlocks(bot, catalog, [definition.category], {
+      maxDistance: options.searchDistance || DEFAULT_SEARCH_DISTANCE
+    }).find(block => block && block.name === blockName);
+    if (!target) return { action: "idle", reason: "safe_block_not_visible_or_reachable" };
+    return {
+      action: "break",
+      intent: "curiosity_investigate",
+      reason: "curiosity_block_hypothesis",
+      target,
+      tool: findCompatibleTool(bot, target).item
+    };
+  }
+
   function chooseDecision() {
     const breakDecision = chooseAutonomousBreakTarget(bot, catalog, options);
     if (breakDecision) return breakDecision;
@@ -842,6 +1053,20 @@ function createBlockAutonomy(bot, options = {}) {
     };
   }
 
+  function availability() {
+    if (Date.now() - availabilityCachedAt < 3000) return { ...availabilityCache };
+    const visibleCandidates = candidates();
+    availabilityCache = {
+      available: visibleCandidates.length > 0,
+      candidate_count: visibleCandidates.length,
+      action: visibleCandidates.length > 0 ? "break" : "idle",
+      intent: null,
+      reason: visibleCandidates.length > 0 ? "safe_resource_candidates_visible" : "no_safe_resource_candidates"
+    };
+    availabilityCachedAt = Date.now();
+    return { ...availabilityCache };
+  }
+
   async function runCycle(trigger = "scheduled", plannedDecision = null) {
     if (busy) {
       return { success: false, action: "idle", reason: "interaction_busy" };
@@ -849,15 +1074,22 @@ function createBlockAutonomy(bot, options = {}) {
     if (!bot || !bot.entity || !bot.entity.position) {
       return { success: false, action: "idle", reason: "bot_not_ready" };
     }
-    if (actionsCompleted >= maxActions) {
+    const isUserCommand = trigger === "user_command";
+    const actionLimit = isUserCommand ? MAX_USER_COMMAND_ACTIONS : maxActions;
+    const completed = isUserCommand ? manualActionsCompleted : actionsCompleted;
+    if (completed >= actionLimit) {
       recordEvent("block_autonomy_limit_reached", {
-        max_actions: maxActions,
-        actions_completed: actionsCompleted
+        trigger,
+        max_actions: actionLimit,
+        actions_completed: completed
       });
       return { success: false, action: "idle", reason: "action_limit_reached" };
     }
 
-    const decision = plannedDecision || chooseDecision();
+    const decision = plannedDecision || (trigger === "user_command" ? chooseDecision() : null);
+    if (!decision) {
+      return { success: false, action: "idle", reason: "neural_resource_target_required" };
+    }
     recordEvent("block_autonomy_decision", {
       trigger,
       action: decision.action,
@@ -889,16 +1121,26 @@ function createBlockAutonomy(bot, options = {}) {
         ? await executeBreak(decision)
         : await executePlace(decision);
 
-      if (result.success) actionsCompleted += 1;
+      if (result.success) {
+        if (isUserCommand) manualActionsCompleted += 1;
+        else actionsCompleted += 1;
+      }
       recordEvent("block_autonomy_action_finished", {
         ...result,
-        actions_completed: actionsCompleted,
-        max_actions: maxActions
+        actions_completed: isUserCommand ? manualActionsCompleted : actionsCompleted,
+        max_actions: actionLimit,
+        trigger,
+        autonomous_actions_completed: actionsCompleted
       });
       return result;
     } finally {
       busy = false;
+      availabilityCachedAt = 0;
     }
+  }
+
+  function resetManualCommandBudget() {
+    manualActionsCompleted = 0;
   }
 
   function cancelCurrentDig(reason = "cancelled") {
@@ -920,9 +1162,14 @@ function createBlockAutonomy(bot, options = {}) {
   return {
     runCycle,
     chooseDecision,
+    candidates,
+    decisionForCandidate,
+    chooseDecisionForBlockName,
+    availability,
     isBusy: () => busy,
     isDigging: () => digging,
     cancelCurrentDig,
+    resetManualCommandBudget,
     get catalog() {
       return catalog;
     },
@@ -931,6 +1178,12 @@ function createBlockAutonomy(bot, options = {}) {
     },
     get maxActions() {
       return maxActions;
+    },
+    get manualActionsCompleted() {
+      return manualActionsCompleted;
+    },
+    get maxUserCommandActions() {
+      return MAX_USER_COMMAND_ACTIONS;
     }
   };
 }
@@ -957,6 +1210,9 @@ module.exports = {
   isPlayerSupportBlock,
   isProtectedUtilityName,
   findCompatibleTool,
+  inventoryTotalsByName,
+  inventoryDelta,
+  collectNearestItemDrop,
   isSafeCommonBlock,
   findNearbyBlocks,
   chooseAutonomousBreakTarget,
