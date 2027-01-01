@@ -11,6 +11,7 @@ from pathlib import Path
 
 from brain.actions import ACTION_NAMES
 from brain.agent import BrainAgent
+from brain.encoder import OBSERVATION_SCHEMA_VERSION, OBSERVATION_SIZE
 from brain.server import BrainServer
 
 
@@ -157,8 +158,8 @@ class BrainServerIntegrationTests(unittest.TestCase):
                 ).fetchall()
                 self.assertEqual(len(decisions), 2)
                 policy_context = json.loads(decisions[0][1])
-                self.assertEqual(policy_context["encoder_schema_version"], 9)
-                self.assertEqual(policy_context["observation_size"], 12 + 8 * 6 + 46 * 3 + 8 * 5 + 90 * 3 + 5 + 6 + 5 + 8 * 7 + 8 * 6 + 8 * 5 + 8 * 8 + 3 + 4 * 7 + 10 + 8 * 4)
+                self.assertEqual(policy_context["encoder_schema_version"], OBSERVATION_SCHEMA_VERSION)
+                self.assertEqual(policy_context["observation_size"], OBSERVATION_SIZE)
                 self.assertEqual(len(policy_context["memory_features"]), 10)
                 self.assertEqual(len(policy_context["entity_features"]), 32)
             finally:
