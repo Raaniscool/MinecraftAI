@@ -1367,9 +1367,10 @@ function observe() {
     recordEvent("movement_control_state", movementState);
   }
 
-  // Full observation dumps are opt-in. Normal PowerShell output stays to
-  // one-line, high-value events emitted through the compact body logger.
-  if (process.env.MINEBRAIN_BODY_LOG_LEVEL === "verbose") {
+  // Full observation dumps require a separate, explicit opt-in. The normal
+  // diagnostic workflow exports complete observations from SQLite instead of
+  // printing one large JSON object every observation cycle.
+  if (process.env.MINEBRAIN_BODY_LOG_OBSERVATIONS === "1") {
     console.log("[OBSERVATION]", JSON.stringify(observation));
   }
 

@@ -111,6 +111,16 @@ The first prototype does **not** need to survive the first night, craft tools, o
 - `memory/` — SQLite memory schema, recorder, and inspection utility.
 - `tests/` and `tests_python/` — JavaScript body-adapter tests and Python neural/memory tests.
 
+## Diagnostic exports
+
+The body and brain already persist complete observations, events, policy decisions, transitions, and PPO update metrics in SQLite. To package one run for review without copying terminal output, use:
+
+~~~powershell
+.\tools\export-diagnostics.ps1
+~~~
+
+For an isolated test database, pass -DatabasePath "data\movement-trials\perception-test.sqlite3". The exporter creates a timestamped ZIP in diagnostics; see [diagnostic export documentation](docs/DIAGNOSTIC_EXPORT.md) for run selection and archive contents. Export is read-only and does not alter agent behavior.
+
 ## Fast-track first prototype
 
 The first integrated prototype is being built as a vertical slice rather than waiting for every phase to finish in strict order. The current implementation adds a CPU ActorCritic policy, a local two-way Node/Python bridge, allowlisted primitive movement, SQLite decision recording, and a separate initial model checkpoint. See [Fast-track prototype instructions](docs/FAST_TRACK_PROTOTYPE.md) for setup and tests.
