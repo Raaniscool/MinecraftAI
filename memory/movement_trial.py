@@ -1,0 +1,345 @@
+"""Export one MINEBRAIN run's movement and threat evidence without modifying its DB."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sqlite3
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from brain.actions import ACTION_NAMES
+from memory.store import DEFAULT_DB_PATH
+
+
+def open_readonly_database(path: str | Path) -> sqlite3.Connection:
+    """Open an existing SQLite database in read-only/query-only mode."""
+    database_path = Path(path)
+    if not database_path.is_file():
+        raise FileNotFoundError(f"Memory database does not exist: {database_path}")
+    connection = sqlite3.connect(database_path.resolve().as_uri() + "?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA query_only = ON")
+    return connection
+
+
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, allow_nan=False)
+
+
+def _decode_json(value: Any, fallback: Any) -> Any:
+    if not isinstance(value, str):
+        return fallback
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _nearest_entity(observation: dict[str, Any]) -> dict[str, Any]:
+    nearby = observation.get("nearby_entities")
+    if not isinstance(nearby, list):
+        return {}
+    candidates = [
+        entity for entity in nearby
+        if isinstance(entity, dict) and _finite(entity.get("distance")) is not None
+    ]
+    return min(candidates, key=lambda entity: float(entity["distance"])) if candidates else {}
+
+
+def _probability_map(raw: Any) -> tuple[list[float] | None, bool]:
+    values = _decode_json(raw, None)
+    if not isinstance(values, list) or len(values) != len(ACTION_NAMES):
+        return None, False
+    normalized: list[float] = []
+    for value in values:
+        number = _finite(value)
+        if number is None or number < 0.0:
+            return None, False
+        normalized.append(number)
+    if not math.isclose(sum(normalized), 1.0, abs_tol=1e-4):
+        return None, False
+    return normalized, True
+
+
+OBSERVATION_COLUMNS = [
+    "run_id", "agent_id", "sequence", "sent_at_ms", "observation_timestamp",
+    "x", "y", "z", "yaw", "pitch", "velocity_x", "velocity_y", "velocity_z",
+    "health", "hunger", "on_ground", "nearby_entity_count",
+    "nearest_entity_id", "nearest_entity_name", "nearest_entity_type",
+    "nearest_entity_type_id", "nearest_entity_distance",
+    "nearest_entity_dx", "nearest_entity_dy", "nearest_entity_dz",
+    "nearby_entities_json", "navigation_paths_json", "movement_controller_json",
+    "pathfinder_active", "selected_action", "duration_ticks", "value_estimate",
+    "action_parameters_json", "probabilities_valid", "probabilities_json",
+] + [f"p_{name}" for name in ACTION_NAMES]
+
+EVENT_COLUMNS = [
+    "run_id", "agent_id", "sequence", "sent_at_ms", "event_timestamp",
+    "event_type", "observation_sequence", "action_name", "controller", "details_json",
+]
+
+
+def export_run(
+    connection: sqlite3.Connection,
+    run_id: str,
+    output_dir: str | Path,
+    *,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """Export observations, decisions, and events for exactly one recorded run."""
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id must be a non-empty string.")
+
+    available_agents = [
+        row["agent_id"]
+        for row in connection.execute(
+            "SELECT DISTINCT agent_id FROM records WHERE run_id = ? ORDER BY agent_id",
+            (run_id,),
+        ).fetchall()
+    ]
+    if not available_agents:
+        raise ValueError(f"No recorded messages found for run {run_id!r}.")
+    if agent_id is None:
+        if len(available_agents) != 1:
+            raise ValueError(
+                f"Run ID {run_id!r} belongs to multiple agents; specify --agent-id."
+            )
+        agent_id = available_agents[0]
+    elif agent_id not in available_agents:
+        raise ValueError(f"Agent {agent_id!r} has no records for run {run_id!r}.")
+
+    records = connection.execute(
+        """
+        SELECT sequence, message_type, sent_at_ms, payload_json
+        FROM records
+        WHERE agent_id = ? AND run_id = ?
+        ORDER BY sequence
+        """,
+        (agent_id, run_id),
+    ).fetchall()
+    decisions = connection.execute(
+        """
+        SELECT observation_sequence, action_name, action_parameters_json,
+               duration_ticks, value_estimate, probabilities_json
+        FROM decisions
+        WHERE agent_id = ? AND run_id = ?
+        ORDER BY observation_sequence
+        """,
+        (agent_id, run_id),
+    ).fetchall()
+    decisions_by_sequence = {
+        int(row["observation_sequence"]): row for row in decisions
+    }
+
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    observation_path = destination / "observations.csv"
+    event_path = destination / "events.csv"
+    summary_path = destination / "summary.json"
+
+    event_counts: Counter[str] = Counter()
+    action_counts: Counter[str] = Counter()
+    entity_type_counts: Counter[str] = Counter()
+    observation_count = 0
+    observations_with_entities = 0
+    stall_count = 0
+    damage_count = 0
+    override_count = 0
+    handoff_count = 0
+    first_sent_at_ms: int | None = None
+    last_sent_at_ms: int | None = None
+
+    with observation_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=OBSERVATION_COLUMNS)
+        writer.writeheader()
+        for record in records:
+            if record["message_type"] != "observation":
+                continue
+            payload = _object(_decode_json(record["payload_json"], {}))
+            position = _object(payload.get("position"))
+            orientation = _object(payload.get("orientation"))
+            velocity = _object(payload.get("velocity"))
+            navigation = _object(payload.get("navigation"))
+            nearest = _nearest_entity(payload)
+            nearest_position = _object(nearest.get("position"))
+            entity_list = payload.get("nearby_entities")
+            if not isinstance(entity_list, list):
+                entity_list = []
+            entity_list = [entity for entity in entity_list if isinstance(entity, dict)]
+            observation_count += 1
+            if entity_list:
+                observations_with_entities += 1
+            for entity in entity_list:
+                raw_type_id = entity.get("entity_type_id")
+                if isinstance(raw_type_id, int) and not isinstance(raw_type_id, bool):
+                    entity_type_counts[str(raw_type_id)] += 1
+
+            sequence = int(record["sequence"])
+            decision = decisions_by_sequence.get(sequence)
+            probabilities, probabilities_valid = (
+                _probability_map(decision["probabilities_json"])
+                if decision is not None else (None, False)
+            )
+            action_name = decision["action_name"] if decision is not None else None
+            if action_name:
+                action_counts[action_name] += 1
+
+            sent_at_ms = int(record["sent_at_ms"])
+            first_sent_at_ms = sent_at_ms if first_sent_at_ms is None else min(first_sent_at_ms, sent_at_ms)
+            last_sent_at_ms = sent_at_ms if last_sent_at_ms is None else max(last_sent_at_ms, sent_at_ms)
+
+            row: dict[str, Any] = {
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "sequence": sequence,
+                "sent_at_ms": sent_at_ms,
+                "observation_timestamp": payload.get("timestamp"),
+                "x": position.get("x"),
+                "y": position.get("y"),
+                "z": position.get("z"),
+                "yaw": orientation.get("yaw"),
+                "pitch": orientation.get("pitch"),
+                "velocity_x": velocity.get("x"),
+                "velocity_y": velocity.get("y"),
+                "velocity_z": velocity.get("z"),
+                "health": payload.get("health"),
+                "hunger": payload.get("hunger"),
+                "on_ground": payload.get("on_ground"),
+                "nearby_entity_count": len(entity_list),
+                "nearest_entity_id": nearest.get("entity_id"),
+                "nearest_entity_name": nearest.get("name"),
+                "nearest_entity_type": nearest.get("type"),
+                "nearest_entity_type_id": nearest.get("entity_type_id"),
+                "nearest_entity_distance": nearest.get("distance"),
+                "nearest_entity_dx": (
+                    _finite(nearest_position.get("x")) - _finite(position.get("x"))
+                    if _finite(nearest_position.get("x")) is not None
+                    and _finite(position.get("x")) is not None else None
+                ),
+                "nearest_entity_dy": (
+                    _finite(nearest_position.get("y")) - _finite(position.get("y"))
+                    if _finite(nearest_position.get("y")) is not None
+                    and _finite(position.get("y")) is not None else None
+                ),
+                "nearest_entity_dz": (
+                    _finite(nearest_position.get("z")) - _finite(position.get("z"))
+                    if _finite(nearest_position.get("z")) is not None
+                    and _finite(position.get("z")) is not None else None
+                ),
+                "nearby_entities_json": _json(entity_list),
+                "navigation_paths_json": _json(navigation.get("paths", {})),
+                "movement_controller_json": _json(navigation.get("movement_controller")),
+                "pathfinder_active": navigation.get("pathfinder_active"),
+                "selected_action": action_name,
+                "duration_ticks": decision["duration_ticks"] if decision is not None else None,
+                "value_estimate": decision["value_estimate"] if decision is not None else None,
+                "action_parameters_json": decision["action_parameters_json"] if decision is not None else None,
+                "probabilities_valid": probabilities_valid,
+                "probabilities_json": decision["probabilities_json"] if decision is not None else None,
+            }
+            for index, name in enumerate(ACTION_NAMES):
+                row[f"p_{name}"] = probabilities[index] if probabilities is not None else None
+            writer.writerow(row)
+
+    with event_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=EVENT_COLUMNS)
+        writer.writeheader()
+        for record in records:
+            if record["message_type"] != "event":
+                continue
+            payload = _object(_decode_json(record["payload_json"], {}))
+            event_type = str(payload.get("event_type", "unknown"))
+            event_counts[event_type] += 1
+            stall_count += event_type == "policy_movement_stalled"
+            damage_count += event_type == "damage_taken"
+            override_count += event_type in {"control_override", "safety_override", "action_rejected", "movement_action_rejected"}
+            handoff_count += event_type == "movement_controller_handoff"
+            writer.writerow({
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "sequence": record["sequence"],
+                "sent_at_ms": record["sent_at_ms"],
+                "event_timestamp": payload.get("timestamp"),
+                "event_type": event_type,
+                "observation_sequence": payload.get("observation_sequence"),
+                "action_name": payload.get("action_name", payload.get("policy_action")),
+                "controller": payload.get("controller"),
+                "details_json": _json(payload),
+            })
+
+    summary = {
+        "run_id": run_id,
+        "agent_id": agent_id,
+        "record_count": len(records),
+        "observation_count": observation_count,
+        "observations_with_nearby_entities": observations_with_entities,
+        "decision_count": len(decisions),
+        "action_counts": dict(sorted(action_counts.items())),
+        "event_counts": dict(sorted(event_counts.items())),
+        "entity_type_observation_counts": dict(sorted(entity_type_counts.items())),
+        "policy_movement_stall_events": stall_count,
+        "damage_taken_events": damage_count,
+        "control_override_or_rejection_events": override_count,
+        "movement_controller_handoff_events": handoff_count,
+        "first_sent_at_ms": first_sent_at_ms,
+        "last_sent_at_ms": last_sent_at_ms,
+        "outputs": {
+            "observations_csv": str(observation_path),
+            "events_csv": str(event_path),
+            "summary_json": str(summary_path),
+        },
+        "notes": [
+            "Entity type IDs are exported without a hostile/passive label.",
+            "A nearby entity is not proof that it caused movement.",
+            "Decision probabilities describe the policy distribution; the sampled action is recorded separately.",
+            "Movement direction relative to an entity must be computed from yaw, action controls, and successive positions.",
+        ],
+    }
+    summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Export one MINEBRAIN run's movement, entity, policy, and override evidence."
+    )
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--agent-id")
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args()
+
+    if not args.run_id.strip() or any(char in args.run_id for char in ("/", "\\", "\0")):
+        parser.error("--run-id must be a non-empty ID without path separators.")
+    output_dir = args.output_dir or Path("data") / "movement-analysis" / args.run_id
+
+    connection = open_readonly_database(args.db)
+    try:
+        summary = export_run(
+            connection,
+            args.run_id,
+            output_dir,
+            agent_id=args.agent_id,
+        )
+    finally:
+        connection.close()
+
+    print(json.dumps(summary, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
