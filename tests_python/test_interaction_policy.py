@@ -238,7 +238,7 @@ def make_observation(*, window_open: bool = True) -> dict:
 
 
 class InteractionPolicyTests(unittest.TestCase):
-    def test_schema_v9_encodes_placement_navigation_candidates_entities_inventory_and_window(self) -> None:
+    def test_schema_v10_encodes_placement_navigation_candidates_entities_inventory_and_window(self) -> None:
         observation = make_observation()
         encoded = encode_observation(observation)
 
